@@ -8,7 +8,7 @@ Phase 1.5: MCP-Server (`uix mcp`).
 - **Wie** es gebaut ist: `docs/ARCHITECTURE.md`
 - **Manuelle Prüfungen** (Overlay, Picker, GUI, DPI): `docs/manual-tests.md`
 
-> Stand: Slices S1–S4 umgesetzt (Daemon, Picker, Overlay, Baum/Properties, Handle-Registry, Watchdog, Selektor-Engine in `Uix.Core`, `selector.parse/validate`, Multi-Highlight, Generator und `SelectorModel` mit `selector.generate/model/build`, Selektor im Pick; `uix daemon|pick|status|stop|tree|path|props|at|validate|highlight|generate`, `tools/smoke.py`) sowie S5 (Schema-Export, generierte TS-Typen, WebView2-Shell `Uix.Inspector` mit Bridge und `--dev-ws`, React-Gerüst mit TS-JSON-RPC-Client und Verbindungsstatus). Befehle mit (später) kommen erst mit dem genannten Slice.
+> Stand: Slices S1–S4 umgesetzt (Daemon, Picker, Overlay, Baum/Properties, Handle-Registry, Watchdog, Selektor-Engine in `Uix.Core`, `selector.parse/validate`, Multi-Highlight, Generator und `SelectorModel` mit `selector.generate/model/build`, Selektor im Pick; `uix daemon|pick|status|stop|tree|path|props|at|validate|highlight|generate`, `tools/smoke.py`) sowie S5 (Schema-Export, generierte TS-Typen, WebView2-Shell `Uix.Inspector` mit Bridge und `--dev-ws`, React-Gerüst mit TS-JSON-RPC-Client und Verbindungsstatus) und S6 (GUI: virtualisierter Baum mit Views, Filter und Tastatur, Property-Panel, Highlight, Live-Pick mit Pfad-Reveal und Selektor-Vorschau). Befehle mit (später) kommen erst mit dem genannten Slice.
 
 ## Befehle
 - Build: `dotnet build Uix.slnx` – Ausgaben landen in `artifacts/bin/<Projekt>/debug/` (z. B. `artifacts/bin/Uix.Cli/debug/uix.exe`)
@@ -50,6 +50,7 @@ Phase 1.5: MCP-Server (`uix mcp`).
 - Nichts von UiPath, Ranorex oder anderen proprietären Tools kopieren, dekompilieren oder als Vorlage nutzen (Code, Doku, Icons, Syntax). Erlaubt sind nur allgemein bekannte UX-Konzepte.
 - Die Selektor-Syntax ist eigenständig (CSS-artig, siehe SPEC §5). Nicht an UiPath-XML oder RxPath annähern.
 - Neue Abhängigkeiten nur mit permissiver Lizenz (MIT/Apache-2.0/BSD) und erst nach Rückfrage.
+  Indirekte, reine Build-/Dev-Abhängigkeiten, die nicht im ausgelieferten Produkt landen (z. B. `lightningcss` MPL-2.0, `caniuse-lite` CC-BY-4.0 unter Vite), sind in Ordnung.
 
 ## Konventionen
 - Code, Bezeichner, Kommentare, Commit-Messages: Englisch. Projektdoku und Specs: Deutsch.
@@ -61,7 +62,7 @@ Phase 1.5: MCP-Server (`uix mcp`).
 
 ## Arbeitsregeln (dauerhaft)
 1. **Autonomes Testen:** Der User testet erst am Ende von Phase 1 manuell. Nach einzelnen Slices keine manuellen Tests anfordern, sondern alles maximal über automatisierte Unit-, Contract-, Desktop- und CLI-Tests absichern (`tests/Uix.Cli.Tests` startet die echte `uix.exe`). Rein visuelle Prüfungen (Overlay-Optik, DPI, Multi-Monitor, Hover-Gefühl) nur in `docs/manual-tests.md` sammeln.
-2. **Sub-Agent-Driven Development:** Sub-Agents sind generell erlaubt, wann immer sie Vorteile bringen (Recherche, parallele Arbeit an getrennten Projekten, Code-Review gegen `CLAUDE.md` und `SPEC.md`). Einschränkungen: nie parallele Zugriffe auf den echten Desktop/Daemon (`Category=Desktop`-Tests, `uix daemon`/`pick`, `Uix.Cli.Tests`) und nie gleichzeitige Edits derselben Datei durch mehrere Sub-Agents.
+2. **Sub-Agent-Driven Development:** Sub-Agents sind generell erlaubt, wann immer sie Vorteile bringen (Recherche, parallele Arbeit an getrennten Projekten, Code-Review gegen `CLAUDE.md` und `SPEC.md`). Einschränkungen: nie parallele Zugriffe auf den echten Desktop/Daemon (`Category=Desktop`-Tests, `uix daemon`/`pick`, `Uix.Cli.Tests`) und nie gleichzeitige Edits derselben Datei durch mehrere Sub-Agents. Desktop-/CLI-Tests laufen auch nie, während ein Sub-Agent arbeitet (Last führt sonst zu unnötigen Timeouts): erst testen, dann den Review-Agenten starten bzw. auf ihn warten.
 3. **Saubere Slice-Übergabe:** Am Ende jedes Slices den Abschnitt „Übergabe“ in `docs/ARCHITECTURE.md` §9 aktualisieren (Slice in der Tabelle abhaken, Stand plus 2–3 Zeilen zu wichtigen Entscheidungen und offenen Punkten), damit ein frischer Chat direkt weitermachen kann. Danach committen.
 
 ## Verifikation
@@ -95,4 +96,7 @@ Phase 1.5: MCP-Server (`uix mcp`).
 - Test-Pipes ohne Puffer (`new NamedPipeServerStream(name, …)`): Ein Schreiben wartet, bis die Gegenseite liest – im Test den Lesevorgang vor dem Schreiben starten.
 - WPF-Projekte haben `System.IO` nicht in den Implicit Usings (`<Using Include="System.IO" />` im csproj).
 - Der Inspector darf keine Projekt-Referenz auf Core/Driver/Platform/Daemon bekommen; `ArchitectureTests` prüft das. Testprojekte dürfen den Daemon hosten (`TestDaemon`).
+- Die UIA-Elemente der Inspector-Seite gehören dem WebView2-Browserprozess (`msedgewebview2.exe`, Kind der Shell), nicht `Uix.Inspector.exe`. Die Shell meldet beide als `hostProcessIds`; ein Pick dort gilt als Abbruch (während des Picks schlucken die Hooks jeden Klick, auch auf „Cancel pick“).
+- GUI-Logik gehört in die React-freien Klassen (`src/tree`, `src/properties`, `src/picker`, `src/inspector`) und wird gegen `src/testing/fakeDaemon.ts` getestet; GUI-Desktop-Tests bedienen nur das Inspector-Fenster per UIA (`Invoke`) und spielen den Picker über die Fake-Plattform des `TestDaemon`.
+- TS verengt `this.state.status` auch über ein `await` hinweg: nach einem `await` den Zustand über `getState()` neu lesen.
 - UWP-Rechner, der im Hintergrund gestartet wurde, zeigt per UIA keinen Inhalt (CoreWindow ohne Kinder), bis er einmal im Vordergrund war. Der UWP-Desktop-Test überspringt sich dann.

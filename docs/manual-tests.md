@@ -107,7 +107,26 @@ Daemon-RPC-Host. Hier bleibt die Optik und der Dev-Workflow im Browser.
 - [ ] S5-11 Frontend fehlt (`artifacts\bin\Uix.Inspector\debug\wwwroot` umbenennen) → Fenster zeigt den Hinweis zum Bauen statt einer leeren Seite
 
 ## S6 – Tree + Properties + Pick in der GUI
-_(noch keine Einträge)_
+Automatisch abgesichert: Baum-Zustand, Filter, Tastaturnavigation, Abbruch veralteter Property-Requests und Pick-Ablauf (Vitest);
+die echte `Uix.Inspector.exe` mit Pick über die Fake-Plattform (Pfad aufgeklappt, Properties, Selektor, Highlight, Abbruch;
+`InspectorDesktopTests`); Hit-Test im Inspector-Fenster liefert einen Host-Prozess. Hier bleiben echte globale Hooks, Optik und Gefühl.
+Vorbereitung: WPF-TestApp offen, `Inspector` gestartet (Daemon startet automatisch).
+
+- [ ] S6-01 Baum: „Desktop 1“ aufklappen → Top-Level-Fenster erscheinen ohne spürbare Verzögerung; TestApp-Fenster aufklappen → Buttons, Liste; Scrollen in großen Listen (ListBox mit 500 Einträgen) bleibt flüssig, „Load … more“ erscheint erst bei mehr als 500 Kindern
+- [ ] S6-02 Tastatur: in den Baum klicken, dann ↑/↓ (Auswahl wandert, bleibt im Sichtfeld), → (aufklappen, dann erstes Kind), ← (zuklappen, dann Elternteil), Pos1/Ende; der Fokusrahmen ist sichtbar
+- [ ] S6-03 Schnell mit ↓ durch 20 Elemente blättern → das Property-Panel zeigt am Ende genau das ausgewählte Element (Name/AutomationId passen), kein Flackern alter Werte; Daemon-Log ohne Fehler
+- [ ] S6-04 Umschalter Control → Raw → Content → aufgeklappte Pfade bleiben offen, wo die Elemente in der neuen Ansicht vorkommen; Raw zeigt zusätzliche Panes
+- [ ] S6-05 Filter „Click“ → nur geladene Treffer samt Pfad, fett markiert, Zähler „n found“; nicht aufgeklappte Teile werden nicht durchsucht (Hinweis bei 0 Treffern); Filter leeren → normaler Baum
+- [ ] S6-06 „Pick“ → Statusleiste gelb „Move the mouse…“, beim Hovern über die TestApp `button · Click me #ClickTargetButton · Uix.TestApp.Wpf.exe`; Klick → Inspector kommt nach vorn, Pfad aufgeklappt, „Click me“ markiert und sichtbar, Properties geladen, Selektor-Vorschau `window[aid="MainWindow", process="Uix.TestApp.Wpf.exe"] > button[aid="ClickTargetButton"]` mit „unique“; Zähler der TestApp bleibt 0
+- [ ] S6-07 „Copy“ in der Selektor-Vorschau → „Copied“, Zwischenablage enthält genau den Selektor
+- [ ] S6-08 „Pick“, dann `Esc` → „Pick cancelled (Esc).“, kein Overlay, Hooks weg (normal klicken geht); „Pick“, dann in das Inspector-Fenster klicken → „Pick cancelled (clicked into the Inspector).“, nichts wird ausgewählt
+- [ ] S6-09 „Pick“, dann per Tab auf „Cancel pick“ und Leertaste → „Pick cancelled.“ (Mausklick auf den Button würde vom Picker geschluckt)
+- [ ] S6-10 Pick, während der Inspector minimiert ist (über die Taskleiste) → nach dem Klick ist der Inspector wiederhergestellt und vorn (Fokus evtl. nur blinkend in der Taskleiste: Windows-Regel, notieren)
+- [ ] S6-11 „Highlight“ → blauer Rahmen um das gewählte Element für ~3 s; TestApp schließen, dann „Highlight“ bzw. ein anderes Element der TestApp wählen → rote Meldung „no longer exists. Refresh the tree.“, Property-Panel mit „Refresh tree“-Button, der den Baum neu lädt
+- [ ] S6-12 Ein Fenster eines **als Administrator** gestarteten Programms aufklappen (Daemon nicht erhöht) → Fehlerzeile mit Hinweis auf den erhöhten Prozess und „Retry“, kein Absturz
+- [ ] S6-13 Pick in einer Raw-Ansicht → Pfad der Raw-Ansicht wird aufgeklappt (inkl. Panes, die die Control View überspringt)
+- [ ] S6-14 Daemon während der Arbeit stoppen (`uix stop`) → Ansicht wechselt auf den Verbindungsstatus; „Reconnect“ → Baum lädt neu (alte Auswahl ist weg)
+- [ ] S6-15 Optik hell/dunkel und 150 % DPI: Baumzeilen nicht abgeschnitten, Auswahl gut sichtbar, Statusleiste lesbar
 
 ## S7 – Editor + Attribut-Panel
 _(noch keine Einträge)_

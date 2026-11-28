@@ -256,18 +256,28 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S3 Selektoren** | Parser (inkl. `tech::`, offene Bezeichner), Formatter, Matcher gegen FakeTree (test-first), UIA-Bindung, `selector.parse/validate`, `highlight.show/clear` mit Overlay-Pool. CLI `uix validate`, `uix highlight`, `tools/smoke.py` | AK6, Highlight mehrerer Treffer |
 | ✅ | **S4 Generator & Modell** | `SelectorModel`, `selector.generate/model/build`, Selektor im `picker.picked`. Audit-Test über alle TestApp-Elemente | AK3 (Messung), `uix pick` zeigt Selektor |
 | ✅ | **S5 Inspector-Gerüst** | `tools/SchemaExport`, generierte TS-Typen, WPF-Shell mit WebView2-Bridge, React-App mit TS-Client und Verbindungsstatus, `--dev-ws` | Inspector startet, verbindet sich, zeigt `hello` |
-| ⬜ | **S6 Tree + Properties + Pick in der GUI** | Virtualisierter Baum (lazy, Control/Raw, Filter), Property-Panel, Pick-Button, Pfad wird aufgeklappt | AK1, AK2 |
+| ✅ | **S6 Tree + Properties + Pick in der GUI** | Virtualisierter Baum (lazy, Control/Raw, Filter), Property-Panel, Pick-Button, Pfad wird aufgeklappt | AK1, AK2 |
 | ⬜ | **S7 Editor + Attribut-Panel** | CodeMirror-Sprache mit Diagnosen und Segment-Ergebnissen, Validate/Highlight/Kopieren, Attribut-Panel (Panel → Text live, „Neu verknüpfen“) | AK4, AK7 |
 | ⬜ | **S8 Härtung (DoD Phase 1)** | Testmatrix komplett, UIA2-Option, F2-Freeze, NFR-Messungen, Doku-Abgleich | DoD Phase 1 |
 | ⬜ | **S9 MCP (Phase 1.5)** | `Uix.Mcp`, `uix mcp`, Tool-Schemas aus dem Export, `.mcp.json` | AK-M1, AK-M2 |
 
-### Übergabe (Stand nach S5 · 2026-11-28)
-- **Stand:** S1–S5 sind fertig und committet. Automatisierte Tests: Unit/Contract .NET 461 (u. a. Protocol 28, Inspector 64 ohne
-  Desktop), Web (Vitest) 55, dazu Desktop/CLI 88 inkl. zwei Desktop-Tests mit der echten `Uix.Inspector.exe`; alle grün, `dotnet build`
-  und `npm run lint` warnungsfrei. Abschluss-Review per Sub-Agent: ein Blocker (doppelter Retry-Timer, wenn die Verbindung während
-  `system.hello` fällt) und kleinere Punkte behoben, jeweils mit Regressionstest. AK3 wie nach S4 gemessen (TestApps 100 %). Als Nächstes kommt **S6 Tree + Properties + Pick in der
-  GUI**: virtualisierter Baum über `ConnectionManager.request('tree.children', …)`, Property-Panel, Pick-Button mit `picker.*`
-  (`onNotification` überlebt Reconnects), Pfad aufklappen (AK1, AK2).
+### Übergabe (Stand nach S6 · 2026-11-28)
+- **Stand:** S1–S6 sind fertig und committet. Automatisierte Tests: Unit/Contract .NET 462 (Inspector 65 ohne Desktop), Web (Vitest)
+  101, dazu Desktop/CLI 89 inkl. drei Desktop-Tests mit der echten `Uix.Inspector.exe` (hello/Reconnect, Autostart + Host-Prozess,
+  Pick-Ablauf über die Fake-Plattform); alle grün, `dotnet build` und `npm run lint` warnungsfrei. Abschluss-Review per Sub-Agent:
+  ein Blocker (ein Pick fand ein seit dem letzten Aufklappen neu geöffnetes Fenster nicht, weil die gecachte Kinderliste als
+  vollständig galt) und mehrere kleinere Punkte behoben, jeweils mit Regressionstest. AK1/AK2 sind in der GUI
+  automatisiert bis auf die echten Hooks und die Optik (manual-tests S6). Als Nächstes kommt **S7 Editor + Attribut-Panel**: CodeMirror 6
+  ersetzt `SelectorPreviewView` (`src/ui/DetailsPane.tsx`), Live-Diagnosen über `selector.parse` (AK4 ≤ 300 ms), Validate mit Treffern
+  pro Segment und Highlight, Attribut-Panel auf `selectorPreview` + `SelectorModel` (`picker.picked.model`, `selector.build/model`, AK7).
+  Einstieg: `Workspace.applyPick` (setzt die Vorschau) und `Workspace.select` – dort hängt S7 das Modell an.
+- **Entscheidungen S6:** Die GUI-Logik liegt in React-freien, getesteten Klassen (§10 „GUI-Struktur“); React rendert nur. Der Baum lädt
+  nur Wurzeln und aufgeklappte Knoten (Seiten à 500, „Load more“); der Filter durchsucht ausschließlich geladene Knoten. Aufklapp-Zustand
+  und Auswahl hängen an der `elementId` und überleben Refresh und Ansichtswechsel. Properties brechen den vorherigen Request per
+  `AbortSignal` ab (→ `$/cancelRequest`). Während des Picks schlucken die Hooks Klick und Esc systemweit: Ein Klick ins Inspector-Fenster
+  kommt als Pick eines Host-Prozesses an und gilt als Abbruch (Seiten-Elemente gehören dem WebView2-Browserprozess, per Desktop-Test
+  geprüft); „Cancel pick“ ist per Tastatur erreichbar. Nach dem Pick holt die Shell das Fenster per `activate` nach vorn (Restore,
+  kurz Topmost, `Activate`; ohne Eingabe-Injektion). Neue Abhängigkeiten: `@tanstack/react-virtual` (MIT), `lucide-react` (ISC).
 - **Entscheidungen S5:** Schema-Export über `ProtocolMethods` + `ProtocolSchema` (§5); das TS bekommt Typen, Methoden-Map und
   Fehlercodes generiert, ein Hash-Header koppelt es an das Schema. Die Shell hängt nur an `Uix.Client` (neu: `DaemonConnection` =
   rohe Pipe mit Autostart); Steuerung per `postMessage`-Objekt, JSON-RPC als String (§10). Automatische Reconnects starten den Daemon
@@ -278,7 +288,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   deckt `TryGetPathAsync` nicht ab (hängende App bis ~5 s); AK3 für die übrige Testmatrix nur manuell (S4-06); UWP live prüfen
   (S2-14/15, S4-05); `ElementStale` im Generator-Pfad entfernt die Id erst beim nächsten Zugriff. (2) `DaemonServer`: Ein Client, dessen
   Pipe sich unmittelbar vor `DisposeAsync` verbindet, entgeht dem Sweep und sieht erst beim Prozessende EOF (nur beim Shutdown
-  relevant; Tests warten deshalb auf `ConnectedClients`). (3) Ein Node-`net`-Pipe-Client bekam in Tests keine unaufgeforderten
+  relevant; Tests warten deshalb auf `ConnectedClients`) – geparkt für **S8**. (3) Ein Node-`net`-Pipe-Client bekam in Tests keine unaufgeforderten
   Notifications (C#-Clients und die Bridge schon; Ursache offen, kein Produktpfad). (4) Fehlt die WebView2-Runtime, zeigt das Fenster
   nur einen Hinweis (kein Bootstrapper). (5) Vite-Port fest 5173 (`strictPort`), passend zum Default von `--dev-url`.
 
@@ -292,8 +302,9 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 - **Shell = dumme Bridge:** `LineBridge` reicht Zeilen unverändert weiter und prüft nur das Framing (eine Nachricht mit rohem CR/LF
   ergäbe zwei NDJSON-Nachrichten und wird abgewiesen). JSON-RPC wird in der Shell nie geparst.
 - **postMessage-Protokoll** (`BridgeControl` ↔ `webViewTransport.ts`): JSON-RPC-Zeilen als **Strings**, Steuerung als **Objekte** mit
-  der Seiten-`session`. Seite → Shell: `connect { session, autoStart }`, `disconnect { session }`. Shell → Seite:
-  `connected { session, daemonStarted }`, `connectFailed { session, message }`, `disconnected { session, reason }`. `connected` geht vor
+  der Seiten-`session`. Seite → Shell: `connect { session, autoStart }`, `disconnect { session }`, `activate { session }` (ab S6: Fenster
+  nach vorn, nur für die verbundene Session). Shell → Seite: `connected { session, daemonStarted, hostProcessIds }` (Shell- und
+  WebView2-Browserprozess), `connectFailed { session, message }`, `disconnected { session, reason }`. `connected` geht vor
   der ersten weitergereichten Zeile raus. Nachrichten alter Sessions werden auf beiden Seiten verworfen: Die Shell prüft „Session noch
   aktuell“ erst auf dem UI-Thread unmittelbar vor dem Posten, und die Seite beginnt ihre Session-Nummern zufällig, damit eine neu
   geladene Seite keine Nummer der alten wiederverwendet.
@@ -322,3 +333,35 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 - **Build:** `Uix.Inspector.csproj` ruft inkrementell `npm ci` (falls nötig) und `npm run build` auf und kopiert `dist/` nach
   `wwwroot/`; `-p:SkipInspectorWeb=true` überspringt npm. `npm test` startet Vitest über `scripts/run-vitest.mjs` (normalisiert einen
   kleingeschriebenen Laufwerksbuchstaben im Arbeitsverzeichnis, sonst lädt Vitest sich doppelt).
+
+### 10.1 GUI-Struktur (ab S6)
+```
+ main.tsx ─ ConnectionManager ─ bindWorkspace ─► Workspace ─┬ TreeStore        (src/tree)       Baum, Filter, Reveal
+                                                           ├ PropertyLoader   (src/properties) element.properties mit Abbruch
+                                                           └ PickController   (src/picker)     picker.* + Host-Erkennung
+ App ─ Toolbar · TreePane (TanStack Virtual) · DetailsPane (Selektor-Vorschau, Properties) · StatusBar
+```
+- **Prinzip:** Zustand und Abläufe stecken in React-freien Klassen mit `subscribe`/`getVersion` bzw. `getState`
+  (`useSyncExternalStore`); sie bekommen nur eine `UixRequest`-Funktion und ein `onNotification`. Getestet werden sie gegen
+  `src/testing/fakeDaemon.ts` (In-Memory-Baum mit Views, Paging, Fehlern, haltbaren Requests). Komponenten rendern nur.
+- **`bindWorkspace`:** jeder (Re-)Connect lädt den Baum neu, ein Abbruch leert Baum, Properties und Pick (ein neu gestarteter Daemon
+  vergibt neue `elementId`s).
+- **`TreeStore`:** `tree.roots`, dann `tree.children` nur für aufgeklappte Knoten (Seiten à `CHILD_PAGE_SIZE` = 500, Zeile „Load more“),
+  gleichzeitige Expands desselben Knotens teilen sich einen Request. Ein Generationszähler verwirft Antworten nach Refresh oder
+  Ansichtswechsel. `rows(filter)` liefert die flachen Zeilen für den Virtualizer: ohne Filter der aufgeklappte Baum mit
+  Lade-/Fehler-/More-Zeilen, mit Filter alle **geladenen** Treffer (role/name/aid/class, ohne Groß-/Kleinschreibung) samt Pfad, ohne
+  Request. `reveal(path)` klappt einen Pfad (`picker.picked.ancestors` bzw. `tree.ancestors` für Raw/Content) auf, blättert bei Bedarf
+  durch Kinderseiten (max. 2000, deutlich unter der 4096er-Registry des Daemons, sonst würden die Ids des Baums verdrängt), wählt aus
+  und fordert das Scrollen an. Fehlt das nächste Glied in einer vollständig geladenen, älteren Kinderliste (z. B. ein seitdem geöffnetes
+  Fenster oder Popup), wird sie einmal neu geladen; fehlt es dann noch, wird der tiefste gefundene Vorfahre gewählt.
+  `Workspace.setView` klappt nach einem Ansichtswechsel die Auswahl über `tree.ancestors` der neuen Ansicht wieder auf; das
+  Property-Panel folgt immer der Auswahl (`syncProperties`).
+  Fehler pro Knoten (`ElementStale` → „Refresh“, `AccessDenied` → Hinweis auf erhöhten Prozess, `Timeout`) erscheinen als Zeile mit „Retry“.
+- **Tastatur** (`navigateTree`, WAI-ARIA-Tree): ↑/↓, Pos1/Ende, → (aufklappen bzw. erstes Kind), ← (zuklappen bzw. Elternteil);
+  `aria-activedescendant` auf dem fokussierbaren Baum.
+- **`PropertyLoader`:** jede neue Auswahl bricht den laufenden Request ab (`AbortSignal` → `$/cancelRequest`); nur das Ergebnis der
+  aktuellen Auswahl wird angezeigt, auch wenn eine ältere Antwort später kommt.
+- **`PickController`:** `picker.start` → `picking` (Hover aus `picker.hover`) → `picked`/`cancelled`. `PickerBusy` wird erklärt. Ein
+  Pick in `hostProcessIds` (Klick ins Inspector-Fenster) gilt als Abbruch. Am Ende ruft der Workspace `activateHost`.
+- **`Workspace.applyPick`:** Selektor-Vorschau (Text, `unique`) setzen, Properties laden, Pfad aufklappen. Die Vorschau ist der
+  Platzhalter für den Editor aus S7.
