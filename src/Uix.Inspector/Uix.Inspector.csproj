@@ -1,0 +1,58 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>Uix.Inspector</RootNamespace>
+    <AssemblyName>Uix.Inspector</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+
+  <!-- Invariant 5: the Inspector knows only the protocol. No reference to Core, Driver, Platform or Daemon. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Uix.Client\Uix.Client.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Uix.Inspector.Tests" />
+    <!-- The WPF SDK leaves System.IO out of the implicit usings (Path clashes with System.Windows.Shapes.Path). -->
+    <Using Include="System.IO" />
+  </ItemGroup>
+
+  <!--
+    Frontend: src/inspector-web is built with npm (vite) and copied to wwwroot/ next to the exe, which the shell serves
+    via SetVirtualHostNameToFolderMapping. Incremental: npm only runs when a frontend input is newer than dist/index.html.
+    Skip with -p:SkipInspectorWeb=true (an existing dist/ is still copied).
+  -->
+  <PropertyGroup>
+    <InspectorWebDir>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', 'inspector-web'))</InspectorWebDir>
+    <InspectorWebDist>$(InspectorWebDir)dist\</InspectorWebDist>
+  </PropertyGroup>
+  <ItemGroup>
+    <InspectorWebInput Include="$(InspectorWebDir)src\**\*" Exclude="$(InspectorWebDir)src\**\*.test.ts;$(InspectorWebDir)src\**\*.test.tsx" />
+    <InspectorWebInput Include="$(InspectorWebDir)index.html;$(InspectorWebDir)package.json;$(InspectorWebDir)package-lock.json;$(InspectorWebDir)vite.config.ts;$(InspectorWebDir)tsconfig*.json" />
+  </ItemGroup>
+
+  <Target Name="InstallInspectorWeb" Condition="'$(SkipInspectorWeb)' != 'true' And !Exists('$(InspectorWebDir)node_modules\.package-lock.json')">
+    <Message Importance="high" Text="inspector-web: npm ci" />
+    <Exec Command="npm ci --no-audit --no-fund" WorkingDirectory="$(InspectorWebDir)" />
+  </Target>
+
+  <Target Name="BuildInspectorWeb" BeforeTargets="CopyInspectorWeb" DependsOnTargets="InstallInspectorWeb" Condition="'$(SkipInspectorWeb)' != 'true'"
+          Inputs="@(InspectorWebInput)" Outputs="$(InspectorWebDist)index.html">
+    <Message Importance="high" Text="inspector-web: npm run build" />
+    <Exec Command="npm run build" WorkingDirectory="$(InspectorWebDir)" />
+  </Target>
+
+  <Target Name="CopyInspectorWeb" AfterTargets="Build">
+    <Error Condition="!Exists('$(InspectorWebDist)index.html')"
+           Text="The Inspector frontend is not built ($(InspectorWebDist)index.html missing). Run: npm --prefix src/inspector-web ci &amp;&amp; npm --prefix src/inspector-web run build" />
+    <ItemGroup>
+      <InspectorWebFile Include="$(InspectorWebDist)**\*" />
+    </ItemGroup>
+    <RemoveDir Directories="$(OutDir)wwwroot" />
+    <Copy SourceFiles="@(InspectorWebFile)" DestinationFiles="@(InspectorWebFile->'$(OutDir)wwwroot\%(RecursiveDir)%(Filename)%(Extension)')" />
+  </Target>
+</Project>

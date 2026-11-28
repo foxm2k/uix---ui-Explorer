@@ -1,0 +1,940 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:uix:protocol:v1",
+  "title": "Uix protocol v1",
+  "$defs": {
+    "Diagnostic": {
+      "title": "Diagnostic",
+      "type": "object",
+      "properties": {
+        "severity": {
+          "$ref": "#/$defs/DiagnosticSeverity"
+        },
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "start": {
+          "type": "integer"
+        },
+        "end": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "severity",
+        "code",
+        "message",
+        "start",
+        "end"
+      ]
+    },
+    "DiagnosticSeverity": {
+      "title": "DiagnosticSeverity",
+      "enum": [
+        "error",
+        "warning"
+      ]
+    },
+    "ElementFromPointParams": {
+      "title": "ElementFromPointParams",
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ]
+    },
+    "ElementFromPointResult": {
+      "title": "ElementFromPointResult",
+      "type": "object",
+      "properties": {
+        "node": {
+          "$ref": "#/$defs/NodeSummary"
+        }
+      },
+      "required": [
+        "node"
+      ]
+    },
+    "ElementPropertiesParams": {
+      "title": "ElementPropertiesParams",
+      "type": "object",
+      "properties": {
+        "elementId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "elementId"
+      ]
+    },
+    "ElementPropertiesResult": {
+      "title": "ElementPropertiesResult",
+      "type": "object",
+      "properties": {
+        "properties": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Property"
+          }
+        },
+        "patterns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "properties",
+        "patterns"
+      ]
+    },
+    "EmptyResult": {
+      "title": "EmptyResult",
+      "type": "object"
+    },
+    "FilterOp": {
+      "title": "FilterOp",
+      "enum": [
+        "eq",
+        "ne",
+        "regex",
+        "contains",
+        "prefix",
+        "suffix"
+      ]
+    },
+    "HelloParams": {
+      "title": "HelloParams",
+      "type": "object",
+      "properties": {
+        "client": {
+          "type": "string"
+        },
+        "protocolVersion": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "client",
+        "protocolVersion"
+      ]
+    },
+    "HelloResult": {
+      "title": "HelloResult",
+      "type": "object",
+      "properties": {
+        "serverVersion": {
+          "type": "string"
+        },
+        "protocolVersion": {
+          "type": "integer"
+        },
+        "drivers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "serverVersion",
+        "protocolVersion",
+        "drivers",
+        "capabilities"
+      ]
+    },
+    "HighlightClearParams": {
+      "title": "HighlightClearParams",
+      "type": "object",
+      "properties": {
+        "highlightId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "HighlightShowParams": {
+      "title": "HighlightShowParams",
+      "type": "object",
+      "properties": {
+        "targets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HighlightTarget"
+          }
+        },
+        "color": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "durationMs": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "targets"
+      ]
+    },
+    "HighlightShowResult": {
+      "title": "HighlightShowResult",
+      "type": "object",
+      "properties": {
+        "highlightId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "highlightId"
+      ]
+    },
+    "HighlightTarget": {
+      "title": "HighlightTarget",
+      "type": "object",
+      "properties": {
+        "elementId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rect": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rect"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "ModelAttribute": {
+      "title": "ModelAttribute",
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "op": {
+          "$ref": "#/$defs/FilterOp"
+        },
+        "value": {
+          "type": "string"
+        },
+        "included": {
+          "type": "boolean"
+        },
+        "caseInsensitive": {
+          "type": "boolean"
+        },
+        "volatile": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "op",
+        "value",
+        "included",
+        "caseInsensitive"
+      ]
+    },
+    "ModelSegment": {
+      "title": "ModelSegment",
+      "type": "object",
+      "properties": {
+        "elementId": {
+          "type": "string"
+        },
+        "included": {
+          "type": "boolean"
+        },
+        "tech": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "nth": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "attributes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModelAttribute"
+          }
+        }
+      },
+      "required": [
+        "elementId",
+        "included",
+        "tech",
+        "role",
+        "attributes"
+      ]
+    },
+    "NodeSummary": {
+      "title": "NodeSummary",
+      "type": "object",
+      "properties": {
+        "elementId": {
+          "type": "string"
+        },
+        "tech": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "aid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "class": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fw": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "process": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rect": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rect"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "isOffscreen": {
+          "type": "boolean"
+        },
+        "hasChildren": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "elementId",
+        "tech",
+        "role",
+        "pid",
+        "isOffscreen"
+      ]
+    },
+    "PickerCancelParams": {
+      "title": "PickerCancelParams",
+      "type": "object"
+    },
+    "PickerCancelReason": {
+      "title": "PickerCancelReason",
+      "enum": [
+        "user",
+        "request",
+        "shutdown"
+      ]
+    },
+    "PickerCancelledNotification": {
+      "title": "PickerCancelledNotification",
+      "type": "object",
+      "properties": {
+        "reason": {
+          "$ref": "#/$defs/PickerCancelReason"
+        }
+      },
+      "required": [
+        "reason"
+      ]
+    },
+    "PickerHoverNotification": {
+      "title": "PickerHoverNotification",
+      "type": "object",
+      "properties": {
+        "node": {
+          "$ref": "#/$defs/NodeSummary"
+        }
+      },
+      "required": [
+        "node"
+      ]
+    },
+    "PickerPickedNotification": {
+      "title": "PickerPickedNotification",
+      "type": "object",
+      "properties": {
+        "node": {
+          "$ref": "#/$defs/NodeSummary"
+        },
+        "ancestors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NodeSummary"
+          }
+        },
+        "selector": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unique": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "model": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SelectorModel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "node",
+        "ancestors"
+      ]
+    },
+    "PickerStartParams": {
+      "title": "PickerStartParams",
+      "type": "object"
+    },
+    "Property": {
+      "title": "Property",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "valueType": {
+          "$ref": "#/$defs/PropertyValueType"
+        }
+      },
+      "required": [
+        "name",
+        "valueType"
+      ]
+    },
+    "PropertyValueType": {
+      "title": "PropertyValueType",
+      "enum": [
+        "string",
+        "bool",
+        "int",
+        "double",
+        "rect",
+        "enum",
+        "other"
+      ]
+    },
+    "Rect": {
+      "title": "Rect",
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        },
+        "width": {
+          "type": "integer"
+        },
+        "height": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height"
+      ]
+    },
+    "SegmentResult": {
+      "title": "SegmentResult",
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        },
+        "candidates": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "index",
+        "text",
+        "candidates"
+      ]
+    },
+    "SelectorBuildParams": {
+      "title": "SelectorBuildParams",
+      "type": "object",
+      "properties": {
+        "model": {
+          "$ref": "#/$defs/SelectorModel"
+        }
+      },
+      "required": [
+        "model"
+      ]
+    },
+    "SelectorBuildResult": {
+      "title": "SelectorBuildResult",
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          }
+        }
+      },
+      "required": [
+        "text",
+        "diagnostics"
+      ]
+    },
+    "SelectorGenerateParams": {
+      "title": "SelectorGenerateParams",
+      "type": "object",
+      "properties": {
+        "elementId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "elementId"
+      ]
+    },
+    "SelectorGenerateResult": {
+      "title": "SelectorGenerateResult",
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "unique": {
+          "type": "boolean"
+        },
+        "alternatives": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "model": {
+          "$ref": "#/$defs/SelectorModel"
+        }
+      },
+      "required": [
+        "text",
+        "unique",
+        "alternatives",
+        "model"
+      ]
+    },
+    "SelectorModel": {
+      "title": "SelectorModel",
+      "type": "object",
+      "properties": {
+        "segments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModelSegment"
+          }
+        }
+      },
+      "required": [
+        "segments"
+      ]
+    },
+    "SelectorModelParams": {
+      "title": "SelectorModelParams",
+      "type": "object",
+      "properties": {
+        "elementId": {
+          "type": "string"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "elementId"
+      ]
+    },
+    "SelectorModelResult": {
+      "title": "SelectorModelResult",
+      "type": "object",
+      "properties": {
+        "model": {
+          "$ref": "#/$defs/SelectorModel"
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          }
+        }
+      },
+      "required": [
+        "model",
+        "diagnostics"
+      ]
+    },
+    "SelectorParseParams": {
+      "title": "SelectorParseParams",
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
+    "SelectorParseResult": {
+      "title": "SelectorParseResult",
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "canonical": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          }
+        }
+      },
+      "required": [
+        "ok",
+        "diagnostics"
+      ]
+    },
+    "SelectorSyntaxErrorData": {
+      "title": "SelectorSyntaxErrorData",
+      "type": "object",
+      "properties": {
+        "start": {
+          "type": "integer"
+        },
+        "end": {
+          "type": "integer"
+        },
+        "expected": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "expected"
+      ]
+    },
+    "SelectorValidateParams": {
+      "title": "SelectorValidateParams",
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "timeoutMs": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maxResults": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "highlight": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
+    "SelectorValidateResult": {
+      "title": "SelectorValidateResult",
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "durationMs": {
+          "type": "integer"
+        },
+        "segments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SegmentResult"
+          }
+        },
+        "matches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NodeSummary"
+          }
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          }
+        },
+        "highlightId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "count",
+        "truncated",
+        "durationMs",
+        "segments",
+        "matches",
+        "diagnostics"
+      ]
+    },
+    "ShutdownParams": {
+      "title": "ShutdownParams",
+      "type": "object"
+    },
+    "TreeAncestorsParams": {
+      "title": "TreeAncestorsParams",
+      "type": "object",
+      "properties": {
+        "elementId": {
+          "type": "string"
+        },
+        "view": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TreeView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "elementId"
+      ]
+    },
+    "TreeAncestorsResult": {
+      "title": "TreeAncestorsResult",
+      "type": "object",
+      "properties": {
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NodeSummary"
+          }
+        }
+      },
+      "required": [
+        "nodes"
+      ]
+    },
+    "TreeChildrenParams": {
+      "title": "TreeChildrenParams",
+      "type": "object",
+      "properties": {
+        "elementId": {
+          "type": "string"
+        },
+        "view": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TreeView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "offset": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "limit": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "elementId"
+      ]
+    },
+    "TreeChildrenResult": {
+      "title": "TreeChildrenResult",
+      "type": "object",
+      "properties": {
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NodeSummary"
+          }
+        },
+        "total": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "nodes",
+        "total"
+      ]
+    },
+    "TreeRootsParams": {
+      "title": "TreeRootsParams",
+      "type": "object",
+      "properties": {
+        "view": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TreeView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "TreeRootsResult": {
+      "title": "TreeRootsResult",
+      "type": "object",
+      "properties": {
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NodeSummary"
+          }
+        }
+      },
+      "required": [
+        "nodes"
+      ]
+    },
+    "TreeView": {
+      "title": "TreeView",
+      "enum": [
+        "control",
+        "raw",
+        "content"
+      ]
+    }
+  }
+}

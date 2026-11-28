@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsTestProject>true</IsTestProject>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <!-- Uix.Inspector is a WPF app; referencing it needs the WindowsDesktop framework. -->
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Uix.Inspector\Uix.Inspector.csproj" />
+    <!-- Tests host a real daemon RPC server with a fake platform (the Inspector itself must not reference it). -->
+    <ProjectReference Include="..\..\src\Uix.Daemon\Uix.Daemon.csproj" />
+    <ProjectReference Include="..\..\src\Uix.Client\Uix.Client.csproj" />
+    <!-- Build order only: a desktop test lets the Inspector auto-start artifacts/bin/Uix.Cli/<pivot>/uix.exe. -->
+    <ProjectReference Include="..\..\src\Uix.Cli\Uix.Cli.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="System.IO" />
+    <Compile Include="..\Shared\**\*.cs" Link="Shared\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="..\Uix.Daemon.Tests\Fakes\Fakes.cs" Link="Fakes\Fakes.cs" />
+  </ItemGroup>
+</Project>

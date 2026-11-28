@@ -1,0 +1,109 @@
+{
+  "protocolVersion": 1,
+  "methods": [
+    {
+      "name": "system.hello",
+      "params": "HelloParams",
+      "result": "HelloResult"
+    },
+    {
+      "name": "system.shutdown",
+      "params": "ShutdownParams",
+      "result": "EmptyResult"
+    },
+    {
+      "name": "tree.roots",
+      "params": "TreeRootsParams",
+      "result": "TreeRootsResult"
+    },
+    {
+      "name": "tree.children",
+      "params": "TreeChildrenParams",
+      "result": "TreeChildrenResult"
+    },
+    {
+      "name": "tree.ancestors",
+      "params": "TreeAncestorsParams",
+      "result": "TreeAncestorsResult"
+    },
+    {
+      "name": "element.properties",
+      "params": "ElementPropertiesParams",
+      "result": "ElementPropertiesResult"
+    },
+    {
+      "name": "element.fromPoint",
+      "params": "ElementFromPointParams",
+      "result": "ElementFromPointResult"
+    },
+    {
+      "name": "picker.start",
+      "params": "PickerStartParams",
+      "result": "EmptyResult"
+    },
+    {
+      "name": "picker.cancel",
+      "params": "PickerCancelParams",
+      "result": "EmptyResult"
+    },
+    {
+      "name": "highlight.show",
+      "params": "HighlightShowParams",
+      "result": "HighlightShowResult"
+    },
+    {
+      "name": "highlight.clear",
+      "params": "HighlightClearParams",
+      "result": "EmptyResult"
+    },
+    {
+      "name": "selector.parse",
+      "params": "SelectorParseParams",
+      "result": "SelectorParseResult"
+    },
+    {
+      "name": "selector.validate",
+      "params": "SelectorValidateParams",
+      "result": "SelectorValidateResult"
+    },
+    {
+      "name": "selector.generate",
+      "params": "SelectorGenerateParams",
+      "result": "SelectorGenerateResult"
+    },
+    {
+      "name": "selector.model",
+      "params": "SelectorModelParams",
+      "result": "SelectorModelResult"
+    },
+    {
+      "name": "selector.build",
+      "params": "SelectorBuildParams",
+      "result": "SelectorBuildResult"
+    }
+  ],
+  "notifications": [
+    {
+      "name": "picker.hover",
+      "params": "PickerHoverNotification"
+    },
+    {
+      "name": "picker.picked",
+      "params": "PickerPickedNotification"
+    },
+    {
+      "name": "picker.cancelled",
+      "params": "PickerCancelledNotification"
+    }
+  ],
+  "errorCodes": {
+    "InvalidParams": -32602,
+    "SelectorSyntax": -32001,
+    "ElementStale": -32002,
+    "Timeout": -32003,
+    "AccessDenied": -32004,
+    "PickerBusy": -32005,
+    "NotFound": -32006,
+    "UnsupportedTech": -32007
+  }
+}

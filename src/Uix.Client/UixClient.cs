@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.IO.Pipes;
 using StreamJsonRpc;
 using Uix.Protocol;
@@ -40,31 +39,9 @@ public sealed class UixClient : IAsyncDisposable
     public static async Task<UixClient> ConnectAsync(UixClientOptions? options = null, CancellationToken cancellationToken = default)
     {
         options ??= new UixClientOptions();
-        var started = false;
-        var stream = await TryConnectAsync(options.PipeName, options.ConnectTimeout, cancellationToken).ConfigureAwait(false);
-        if (stream is null)
-        {
-            if (!options.AutoStart)
-            {
-                throw new DaemonNotRunningException($"No Uix daemon is listening on \\\\.\\pipe\\{options.PipeName}.");
-            }
-
-            StartDaemon(options);
-            started = true;
-            var deadline = Stopwatch.StartNew();
-            while (stream is null && deadline.Elapsed < options.StartupTimeout)
-            {
-                stream = await TryConnectAsync(options.PipeName, options.ConnectTimeout, cancellationToken).ConfigureAwait(false);
-            }
-
-            if (stream is null)
-            {
-                throw new DaemonNotRunningException(
-                    $"The daemon was started but did not accept connections within {options.StartupTimeout.TotalSeconds:0}s. " +
-                    "See %LOCALAPPDATA%\\Uix\\logs\\daemon.log.");
-            }
-        }
-
+        var connection = await DaemonConnection.ConnectAsync(options, cancellationToken).ConfigureAwait(false);
+        var stream = connection.Stream;
+        var started = connection.DaemonWasStarted;
         var client = new UixClient(stream, started);
         try
         {
@@ -147,48 +124,6 @@ public sealed class UixClient : IAsyncDisposable
         _rpc.Dispose();
         await _stream.DisposeAsync().ConfigureAwait(false);
         await Completion.ConfigureAwait(false);
-    }
-
-    private static async Task<NamedPipeClientStream?> TryConnectAsync(string pipeName, TimeSpan timeout, CancellationToken ct)
-    {
-        var stream = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-        try
-        {
-            await stream.ConnectAsync(timeout, ct).ConfigureAwait(false);
-            return stream;
-        }
-        catch (TimeoutException)
-        {
-            await stream.DisposeAsync().ConfigureAwait(false);
-            return null;
-        }
-        catch
-        {
-            await stream.DisposeAsync().ConfigureAwait(false);
-            throw;
-        }
-    }
-
-    private static void StartDaemon(UixClientOptions options)
-    {
-        var exe = options.DaemonExecutablePath ?? Path.Combine(AppContext.BaseDirectory, "uix.exe");
-        if (!File.Exists(exe))
-        {
-            throw new DaemonNotRunningException($"No Uix daemon is running and the daemon executable was not found at '{exe}'.");
-        }
-
-        options.Status?.Invoke($"starting daemon ({exe})");
-
-        // ShellExecute (not CreateProcess with inherited handles): the daemon must not keep this process's
-        // stdout/stderr pipes open, or callers waiting for our output would hang until the daemon exits.
-        var startInfo = new ProcessStartInfo(exe, options.DaemonArguments)
-        {
-            UseShellExecute = true,
-            WindowStyle = ProcessWindowStyle.Hidden,
-            WorkingDirectory = Path.GetDirectoryName(exe)!,
-        };
-        using var process = Process.Start(startInfo)
-            ?? throw new DaemonNotRunningException($"Could not start '{exe}'.");
     }
 
     /// <summary>Receives server-to-client notifications.</summary>

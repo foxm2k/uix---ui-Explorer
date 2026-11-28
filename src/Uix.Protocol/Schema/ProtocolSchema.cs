@@ -1,0 +1,160 @@
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Schema;
+
+namespace Uix.Protocol.Schema;
+
+/// <summary>
+/// Builds the JSON Schema of the protocol from the DTOs with <see cref="JsonSchemaExporter"/> and <see cref="UixJson.Options"/>,
+/// so the schema describes exactly the wire format (ARCHITECTURE §5). Every DTO and enum becomes a named entry in
+/// <c>$defs</c>; nested uses are <c>$ref</c>s. The output is deterministic (sorted, LF, fixed indentation).
+/// </summary>
+public static class ProtocolSchema
+{
+    /// <summary>Relative path (from the repository root) of the exported type schema.</summary>
+    public const string TypesFile = "protocol/schema/protocol.schema.json";
+
+    /// <summary>Relative path (from the repository root) of the exported method list.</summary>
+    public const string MethodsFile = "protocol/schema/methods.json";
+
+    private const string DtoNamespace = "Uix.Protocol.Dtos";
+
+    private static readonly JsonSerializerOptions FileFormat = new()
+    {
+        WriteIndented = true,
+        IndentSize = 2,
+        NewLine = "\n",
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    /// <summary>The type schema: <c>$defs</c> with one entry per DTO/enum, sorted by name.</summary>
+    public static JsonObject BuildTypes()
+    {
+        var defs = new SortedDictionary<string, JsonNode>(StringComparer.Ordinal);
+        var pending = new Queue<Type>(RootTypes());
+        var seen = new HashSet<Type>();
+        while (pending.TryDequeue(out var type))
+        {
+            if (!seen.Add(type))
+            {
+                continue;
+            }
+
+            var schema = Export(type, nested => pending.Enqueue(nested));
+            var entry = new JsonObject { ["title"] = type.Name };
+            foreach (var (key, value) in schema.AsObject())
+            {
+                entry[key] = value?.DeepClone();
+            }
+
+            if (!defs.TryAdd(type.Name, entry))
+            {
+                throw new InvalidOperationException($"Two protocol types are named '{type.Name}'.");
+            }
+        }
+
+        var defsNode = new JsonObject();
+        foreach (var (name, schema) in defs)
+        {
+            defsNode[name] = schema;
+        }
+
+        return new JsonObject
+        {
+            ["$schema"] = "https://json-schema.org/draft/2020-12/schema",
+            ["$id"] = $"urn:uix:protocol:v{ProtocolInfo.Version}",
+            ["title"] = $"Uix protocol v{ProtocolInfo.Version}",
+            ["$defs"] = defsNode,
+        };
+    }
+
+    /// <summary>Methods, notifications and error codes with the names of their <c>$defs</c> types.</summary>
+    public static JsonObject BuildMethods()
+    {
+        var methods = new JsonArray();
+        foreach (var method in ProtocolMethods.Methods)
+        {
+            methods.Add(new JsonObject
+            {
+                ["name"] = method.Name,
+                ["params"] = method.ParamsType.Name,
+                ["result"] = method.ResultType.Name,
+            });
+        }
+
+        var notifications = new JsonArray();
+        foreach (var notification in ProtocolMethods.Notifications)
+        {
+            notifications.Add(new JsonObject { ["name"] = notification.Name, ["params"] = notification.ParamsType.Name });
+        }
+
+        var errorCodes = new JsonObject();
+        foreach (var (name, code) in ProtocolMethods.ErrorCodes)
+        {
+            errorCodes[name] = code;
+        }
+
+        return new JsonObject
+        {
+            ["protocolVersion"] = ProtocolInfo.Version,
+            ["methods"] = methods,
+            ["notifications"] = notifications,
+            ["errorCodes"] = errorCodes,
+        };
+    }
+
+    /// <summary>File content (indented, LF, trailing newline) of a schema document.</summary>
+    public static string Format(JsonNode document) => document.ToJsonString(FileFormat) + "\n";
+
+    private static IEnumerable<Type> RootTypes() =>
+        ProtocolMethods.Methods.SelectMany(m => new[] { m.ParamsType, m.ResultType })
+            .Concat(ProtocolMethods.Notifications.Select(n => n.ParamsType))
+            .Concat(ProtocolMethods.ExtraTypes);
+
+    private static JsonNode Export(Type type, Action<Type> onNested)
+    {
+        var options = new JsonSchemaExporterOptions
+        {
+            TreatNullObliviousAsNonNullable = true,
+            TransformSchemaNode = (context, node) =>
+            {
+                var nodeType = Nullable.GetUnderlyingType(context.TypeInfo.Type) ?? context.TypeInfo.Type;
+                if (context.Path.IsEmpty || nodeType.Namespace != DtoNamespace)
+                {
+                    return node;
+                }
+
+                // Nested DTO/enum: reference the shared definition. The exporter's own "$ref"s to earlier
+                // occurrences of the same type only ever sit inside nodes replaced here, so none survive.
+                onNested(nodeType);
+                var reference = new JsonObject { ["$ref"] = $"#/$defs/{nodeType.Name}" };
+                return AllowsNull(node)
+                    ? new JsonObject { ["anyOf"] = new JsonArray(reference, new JsonObject { ["type"] = "null" }) }
+                    : reference;
+            },
+        };
+        var schema = JsonSchemaExporter.GetJsonSchemaAsNode(UixJson.Options, type, options);
+        if (schema.ToJsonString().Contains("\"#/properties", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"Schema of {type.Name} still contains a positional $ref.");
+        }
+
+        return schema;
+    }
+
+    private static bool AllowsNull(JsonNode node)
+    {
+        if (node is not JsonObject obj)
+        {
+            return false;
+        }
+
+        if (obj["type"] is JsonArray types && types.Any(t => t?.GetValue<string>() == "null"))
+        {
+            return true;
+        }
+
+        return obj["enum"] is JsonArray values && values.Any(v => v is null);
+    }
+}

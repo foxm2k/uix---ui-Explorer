@@ -1,0 +1,46 @@
+using Uix.Daemon;
+using Uix.Daemon.Tests.Fakes;
+using Uix.Inspector.Bridge;
+
+namespace Uix.Inspector.Tests;
+
+/// <summary>A real daemon RPC host (pipe, StreamJsonRpc, picker/selector services) on a fake platform and element tree.</summary>
+internal sealed class TestDaemon : IAsyncDisposable
+{
+    private readonly Task _run;
+    private readonly StringWriter _log = new();
+
+    public TestDaemon(string? pipeName = null)
+    {
+        PipeName = pipeName ?? $"uix.test.{Guid.NewGuid():N}";
+        Server = new DaemonServer(
+            new DaemonServerOptions(PipeName, "9.9.9-test", ["uia"], ["picker", "tree"]), Platform, Elements,
+            new TextWriterLog(TextWriter.Synchronized(_log)));
+        _run = Server.RunAsync(CancellationToken.None);
+    }
+
+    public string PipeName { get; }
+
+    /// <summary>Daemon log so far (for failure messages).</summary>
+    public string LogText => _log.ToString();
+
+    public FakePickerPlatform Platform { get; } = new();
+
+    public FakeElementService Elements { get; } = new();
+
+    public DaemonServer Server { get; }
+
+    /// <summary>Connector for the bridge classes: connects to this daemon, never starts one.</summary>
+    public DaemonConnector Connector => async (_, ct) =>
+    {
+        var connection = await Uix.Client.DaemonConnection.ConnectAsync(
+            new Uix.Client.UixClientOptions { PipeName = PipeName, AutoStart = false }, ct);
+        return new DaemonLink(connection.Stream, connection.DaemonWasStarted);
+    };
+
+    public async ValueTask DisposeAsync()
+    {
+        await Server.DisposeAsync();
+        await _run;
+    }
+}
