@@ -1,0 +1,215 @@
+import type { NodeSummary, PickerPickedNotification, TreeView } from '../generated/protocol.ts';
+import { PickController, type Subscribe } from '../picker/pickController.ts';
+import { PropertyLoader } from '../properties/propertyLoader.ts';
+import { TreeStore } from '../tree/treeStore.ts';
+import { describeElementError, nodeLabel, type ElementError, type UixRequest } from './requests.ts';
+
+/** The generated selector of the last pick (read-only preview until the editor arrives in S7). */
+export interface SelectorPreview {
+  elementId: string;
+  label: string;
+  text: string | undefined;
+  unique: boolean | undefined;
+}
+
+export type Notice = { level: 'info' | 'error'; text: string; hint?: string | undefined } | undefined;
+
+/** What the workspace needs from the connection (implemented by `ConnectionManager`). */
+export interface WorkspaceConnection {
+  request: UixRequest;
+  onNotification: Subscribe;
+  hostProcessIds: () => readonly number[];
+  activateHost: () => void;
+}
+
+type Listener = () => void;
+
+/**
+ * Ties the inspector panes together: tree selection loads properties, a pick reveals its path in the tree, selects
+ * the element and shows its selector, the Highlight button marks the selected element. Lives as long as the page;
+ * `onConnected`/`onDisconnected` follow the connection (elementIds of an earlier daemon are meaningless).
+ */
+export class Workspace {
+  readonly tree: TreeStore;
+  readonly properties: PropertyLoader;
+  readonly pick: PickController;
+  private readonly connection: WorkspaceConnection;
+  private readonly listeners = new Set<Listener>();
+  private preview: SelectorPreview | undefined;
+  private notice: Notice;
+  private version = 0;
+
+  constructor(connection: WorkspaceConnection) {
+    this.connection = connection;
+    this.tree = new TreeStore(connection.request);
+    this.properties = new PropertyLoader(connection.request);
+    this.pick = new PickController({
+      request: connection.request,
+      onNotification: connection.onNotification,
+      hostProcessIds: connection.hostProcessIds,
+      onPicked: (pick) => {
+        void this.applyPick(pick);
+      },
+      onFinished: () => {
+        connection.activateHost();
+      },
+    });
+  }
+
+  subscribe = (listener: Listener): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  getVersion = (): number => this.version;
+
+  get selectorPreview(): SelectorPreview | undefined {
+    return this.preview;
+  }
+
+  get currentNotice(): Notice {
+    return this.notice;
+  }
+
+  async onConnected(): Promise<void> {
+    this.preview = undefined;
+    this.notice = undefined;
+    this.properties.clear();
+    this.changed();
+    await this.tree.refresh();
+  }
+
+  onDisconnected(): void {
+    this.pick.reset();
+    this.properties.clear();
+    this.tree.clear();
+    this.preview = undefined;
+    this.changed();
+  }
+
+  /** Tree selection (click or keyboard). The property panel always follows the selection. */
+  select(elementId: string | undefined): void {
+    this.tree.select(elementId);
+    this.syncProperties();
+  }
+
+  /**
+   * View switch (control/raw/content). If the selected element is not part of the reloaded tree, it is looked up in
+   * the new view (`tree.ancestors`) and revealed again; the property panel follows the selection.
+   */
+  async setView(view: TreeView): Promise<void> {
+    const selected = this.tree.selectedId;
+    await this.tree.setView(view);
+    if (selected !== undefined && this.tree.view === view) {
+      if (this.tree.selectedId === selected) {
+        this.tree.select(selected, true);
+      } else {
+        try {
+          const path = (await this.connection.request('tree.ancestors', { elementId: selected, view })).nodes;
+          await this.tree.reveal(path);
+        } catch {
+          // Not part of this view (or gone): nothing selected.
+        }
+      }
+    }
+    this.syncProperties();
+  }
+
+  /** Toolbar Refresh: reloads the tree (keeping expansion) and the properties of the selection. */
+  async refresh(): Promise<void> {
+    this.setNotice(undefined);
+    await this.tree.refresh();
+    const selected = this.tree.selectedId;
+    if (selected === undefined) {
+      this.properties.clear();
+    } else {
+      void this.properties.load(selected);
+    }
+  }
+
+  /** Pick button: a new pick replaces any older notice, so the status line shows the pick's own outcome. */
+  async startPick(): Promise<void> {
+    this.setNotice(undefined);
+    await this.pick.start();
+  }
+
+  /** Highlights the selected element on screen (F2) with the daemon's default colour and duration. */
+  async highlightSelected(): Promise<void> {
+    const node = this.tree.selectedNode;
+    if (!node) {
+      return;
+    }
+    try {
+      await this.connection.request('highlight.show', { targets: [{ elementId: node.summary.elementId }] });
+      this.setNotice({ level: 'info', text: `Highlighted ${nodeLabel(node.summary)}.` });
+    } catch (error) {
+      this.showError('Highlight failed', describeElementError(error));
+    }
+  }
+
+  dismissNotice(): void {
+    this.setNotice(undefined);
+  }
+
+  /** After `picker.picked`: expand the path, select and scroll to the element, load properties, show the selector. */
+  async applyPick(pick: PickerPickedNotification): Promise<void> {
+    const node = pick.node;
+    this.preview = { elementId: node.elementId, label: nodeLabel(node), text: pick.selector, unique: pick.unique };
+    this.setNotice(
+      pick.selector === undefined
+        ? { level: 'info', text: `Picked ${nodeLabel(node)}; the selector could not be generated in time.` }
+        : undefined,
+    );
+    void this.properties.load(node.elementId);
+
+    let path: readonly NodeSummary[] = pick.ancestors;
+    if (this.tree.view !== 'control' || path.length === 0) {
+      // picker.picked carries the Control-View path; other views (or a missing path) need their own.
+      try {
+        path = (await this.connection.request('tree.ancestors', { elementId: node.elementId, view: this.tree.view })).nodes;
+      } catch (error) {
+        this.showError('The picked element could not be located in the tree', describeElementError(error));
+        return;
+      }
+    }
+    const result = await this.tree.reveal(path);
+    // The user may have clicked elsewhere meanwhile, or only an ancestor could be selected: show what is selected.
+    this.syncProperties();
+    if (!result.complete) {
+      this.setNotice({
+        level: 'info',
+        text: `Picked ${nodeLabel(node)}, but it is not in the ${this.tree.view} view of the tree (the closest ancestor is selected).`,
+      });
+    }
+  }
+
+  /** Loads the properties of the selection unless they are already shown (an error is retried). */
+  private syncProperties(): void {
+    const selected = this.tree.selectedId;
+    if (selected === undefined) {
+      this.properties.clear();
+      return;
+    }
+    if (this.properties.elementId !== selected || this.properties.getState().status === 'error') {
+      void this.properties.load(selected);
+    }
+  }
+
+  private showError(text: string, error: ElementError): void {
+    this.setNotice({ level: 'error', text: `${text}: ${error.message}`, hint: error.hint });
+  }
+
+  private setNotice(notice: Notice): void {
+    this.notice = notice;
+    this.changed();
+  }
+
+  private changed(): void {
+    this.version++;
+    for (const listener of [...this.listeners]) {
+      listener();
+    }
+  }
+}

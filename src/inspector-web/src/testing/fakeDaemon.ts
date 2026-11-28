@@ -1,0 +1,290 @@
+// Test double of the daemon for the inspector logic (tree, properties, picker). Only imported by tests.
+import type { NodeSummary, UixMethodMap, UixNotificationMap } from '../generated/protocol.ts';
+import type { UixRequest } from '../inspector/requests.ts';
+import { RpcError } from '../rpc/errors.ts';
+import type { RequestOptions } from '../rpc/jsonRpcClient.ts';
+
+export interface FakeElement {
+  id: string;
+  role: string;
+  name?: string;
+  aid?: string;
+  pid?: number;
+  children?: FakeElement[];
+  /** Present only in the raw view (e.g. a pane the control view skips). */
+  rawOnly?: boolean;
+}
+
+export interface Call {
+  method: keyof UixMethodMap;
+  params: unknown;
+  signal: AbortSignal | undefined;
+}
+
+type AnyHandler = (params: unknown) => void;
+
+export function summary(element: FakeElement): NodeSummary {
+  return {
+    elementId: element.id,
+    tech: 'uia',
+    role: element.role,
+    ...(element.name === undefined ? {} : { name: element.name }),
+    ...(element.aid === undefined ? {} : { aid: element.aid }),
+    pid: element.pid ?? 100,
+    isOffscreen: false,
+    hasChildren: (element.children?.length ?? 0) > 0,
+  };
+}
+
+/**
+ * In-memory daemon: answers tree/element/picker/highlight requests from a fixed element tree. Requests can be held
+ * (`hold`) to test ordering and cancellation; `failures` makes a method fail for an elementId.
+ */
+export class FakeDaemon {
+  readonly calls: Call[] = [];
+  readonly failures = new Map<string, RpcError>();
+  private readonly byId = new Map<string, { element: FakeElement; parent: FakeElement | undefined }>();
+  private readonly handlers = new Map<string, Set<AnyHandler>>();
+  private holding = false;
+  private held: (() => void)[] = [];
+  readonly root: FakeElement;
+
+  constructor(root: FakeElement) {
+    this.root = root;
+    this.index(root, undefined);
+  }
+
+  /** The UI changed: a new element (e.g. a window or popup) appears under `parentId`. */
+  addChild(parentId: string, child: FakeElement): void {
+    const parent = this.element(parentId);
+    (parent.children ??= []).push(child);
+    this.index(child, parent);
+  }
+
+  private index(element: FakeElement, parent: FakeElement | undefined): void {
+    this.byId.set(element.id, { element, parent });
+    for (const child of element.children ?? []) {
+      this.index(child, element);
+    }
+  }
+
+  /** Requests wait until `release()` (in arrival order). */
+  hold(): void {
+    this.holding = true;
+  }
+
+  release(): void {
+    this.holding = false;
+    const held = this.held;
+    this.held = [];
+    for (const run of held) {
+      run();
+    }
+  }
+
+  callsOf(method: keyof UixMethodMap): Call[] {
+    return this.calls.filter((c) => c.method === method);
+  }
+
+  request: UixRequest = <K extends keyof UixMethodMap>(
+    method: K,
+    params: UixMethodMap[K]['params'],
+    options?: RequestOptions,
+  ): Promise<UixMethodMap[K]['result']> => {
+    const signal = options?.signal;
+    this.calls.push({ method, params, signal });
+    return new Promise((resolve, reject) => {
+      const run = (): void => {
+        if (signal?.aborted) {
+          reject(new RpcError(-32800, 'Request cancelled'));
+          return;
+        }
+        try {
+          resolve(this.answer(method, params));
+        } catch (error) {
+          reject(error instanceof Error ? error : new Error(String(error)));
+        }
+      };
+      signal?.addEventListener('abort', () => {
+        reject(new RpcError(-32800, 'Request cancelled'));
+      });
+      if (this.holding) {
+        this.held.push(run);
+      } else {
+        queueMicrotask(run);
+      }
+    });
+  };
+
+  onNotification = <K extends keyof UixNotificationMap>(
+    method: K,
+    handler: (params: UixNotificationMap[K]) => void,
+  ): (() => void) => {
+    let set = this.handlers.get(method);
+    if (!set) {
+      set = new Set();
+      this.handlers.set(method, set);
+    }
+    const wrapped = handler as AnyHandler;
+    set.add(wrapped);
+    return () => {
+      set.delete(wrapped);
+    };
+  };
+
+  notify<K extends keyof UixNotificationMap>(method: K, params: UixNotificationMap[K]): void {
+    for (const handler of [...(this.handlers.get(method) ?? [])]) {
+      handler(params);
+    }
+  }
+
+  /** Control-View path root → element, as `tree.ancestors`/`picker.picked.ancestors`. */
+  path(id: string, view: 'control' | 'raw' | 'content' = 'control'): NodeSummary[] {
+    const result: NodeSummary[] = [];
+    for (let entry = this.byId.get(id); entry; entry = entry.parent ? this.byId.get(entry.parent.id) : undefined) {
+      if (view !== 'raw' && entry.element.rawOnly) {
+        continue;
+      }
+      result.unshift(summary(entry.element));
+    }
+    return result;
+  }
+
+  element(id: string): FakeElement {
+    const entry = this.byId.get(id);
+    if (!entry) {
+      throw new Error(`unknown fake element ${id}`);
+    }
+    return entry.element;
+  }
+
+  private children(element: FakeElement, view: string): FakeElement[] {
+    const result: FakeElement[] = [];
+    for (const child of element.children ?? []) {
+      if (view !== 'raw' && child.rawOnly) {
+        result.push(...this.children(child, view)); // the view skips it and lifts its children
+      } else {
+        result.push(child);
+      }
+    }
+    return result;
+  }
+
+  private check(method: string, id: string): FakeElement {
+    const failure = this.failures.get(`${method}:${id}`) ?? this.failures.get(id);
+    if (failure) {
+      throw failure;
+    }
+    const entry = this.byId.get(id);
+    if (!entry) {
+      throw new RpcError(-32002, `Unknown or expired elementId '${id}'.`);
+    }
+    return entry.element;
+  }
+
+  private answer<K extends keyof UixMethodMap>(method: K, params: UixMethodMap[K]['params']): UixMethodMap[K]['result'] {
+    const p = params as Record<string, unknown>;
+    const id = typeof p.elementId === 'string' ? p.elementId : '';
+    const view = typeof p.view === 'string' ? p.view : 'control';
+    let result: unknown;
+    switch (method) {
+      case 'tree.roots':
+        result = { nodes: [summary(this.root)] };
+        break;
+      case 'tree.children': {
+        const all = this.children(this.check(method, id), view);
+        const offset = typeof p.offset === 'number' ? p.offset : 0;
+        const limit = typeof p.limit === 'number' ? p.limit : 1000;
+        result = { nodes: all.slice(offset, offset + limit).map(summary), total: all.length };
+        break;
+      }
+      case 'tree.ancestors':
+        this.check(method, id);
+        result = { nodes: this.path(id, view === 'raw' ? 'raw' : 'control') };
+        break;
+      case 'element.properties': {
+        const element = this.check(method, id);
+        result = {
+          properties: [
+            { name: 'Name', value: element.name ?? '', valueType: 'string' },
+            { name: 'AutomationId', value: element.aid ?? '', valueType: 'string' },
+          ],
+          patterns: ['Invoke'],
+        };
+        break;
+      }
+      case 'highlight.show': {
+        const targets = (p.targets ?? []) as { elementId?: string }[];
+        for (const target of targets) {
+          if (target.elementId) {
+            this.check(method, target.elementId);
+          }
+        }
+        result = { highlightId: 'h:1' };
+        break;
+      }
+      case 'picker.start':
+      case 'picker.cancel':
+        if (this.failures.has(method)) {
+          throw this.failures.get(method) as RpcError;
+        }
+        result = {};
+        break;
+      default:
+        throw new RpcError(-32601, `fake daemon does not implement ${method}`);
+    }
+    return result as UixMethodMap[K]['result'];
+  }
+}
+
+/** Desktop → window → pane(raw only) → 3 buttons, plus a list with many items for paging. */
+export function sampleTree(listItems = 3): FakeElement {
+  return {
+    id: 'e:1',
+    role: 'pane',
+    name: 'Desktop 1',
+    pid: 4,
+    children: [
+      {
+        id: 'e:2',
+        role: 'window',
+        name: 'Test App',
+        aid: 'MainWindow',
+        pid: 200,
+        children: [
+          {
+            id: 'e:3',
+            role: 'pane',
+            rawOnly: true,
+            pid: 200,
+            children: [
+              { id: 'e:10', role: 'button', name: 'OK', aid: 'OkButton', pid: 200 },
+              { id: 'e:11', role: 'button', name: 'Cancel', aid: 'CancelButton', pid: 200 },
+              { id: 'e:12', role: 'text', name: 'Status: ready', pid: 200 },
+            ],
+          },
+          {
+            id: 'e:20',
+            role: 'list',
+            aid: 'InvoiceList',
+            pid: 200,
+            children: Array.from({ length: listItems }, (_, i) => ({
+              id: `e:${1000 + i}`,
+              role: 'listitem',
+              name: `Rechnung ${i}`,
+              pid: 200,
+            })),
+          },
+        ],
+      },
+      { id: 'e:5', role: 'window', name: 'Other App', pid: 300 },
+    ],
+  };
+}
+
+/** Lets queued microtasks (fake responses) run. */
+export async function settle(rounds = 20): Promise<void> {
+  for (let i = 0; i < rounds; i++) {
+    await Promise.resolve();
+  }
+}

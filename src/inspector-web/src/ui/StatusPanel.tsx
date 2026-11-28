@@ -94,7 +94,7 @@ function StatusBody({ state, now }: { state: ConnectionState; now: number }) {
   }
 }
 
-function Chips({ items }: { items: readonly string[] }) {
+export function Chips({ items }: { items: readonly string[] }) {
   if (items.length === 0) {
     return <span className="muted">none</span>;
   }

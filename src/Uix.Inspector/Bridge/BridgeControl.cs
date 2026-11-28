@@ -4,14 +4,16 @@ namespace Uix.Inspector.Bridge;
 
 /// <summary>
 /// Control messages between page and shell over <c>postMessage</c> (JSON objects; JSON-RPC lines travel as plain strings
-/// and are never parsed by the shell). Page → shell: <c>connect { session, autoStart }</c>, <c>disconnect { session }</c>.
-/// Shell → page: <c>connected { session, daemonStarted }</c>, <c>connectFailed { session, message }</c>,
+/// and are never parsed by the shell). Page → shell: <c>connect { session, autoStart }</c>, <c>disconnect { session }</c>,
+/// <c>activate { session }</c> (bring the window to the front, e.g. after a pick).
+/// Shell → page: <c>connected { session, daemonStarted, hostProcessIds }</c>, <c>connectFailed { session, message }</c>,
 /// <c>disconnected { session, reason }</c>. Counterpart: <c>src/inspector-web/src/rpc/webViewTransport.ts</c>.
 /// </summary>
 internal static class BridgeControl
 {
     public const string Connect = "connect";
     public const string Disconnect = "disconnect";
+    public const string Activate = "activate";
 
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
@@ -34,6 +36,7 @@ internal static class BridgeControl
             {
                 Connect => new PageControl(Connect, sessionId, autoStart),
                 Disconnect => new PageControl(Disconnect, sessionId, false),
+                Activate => new PageControl(Activate, sessionId, false),
                 _ => null,
             };
         }
@@ -47,8 +50,9 @@ internal static class BridgeControl
         }
     }
 
-    public static string Connected(int session, bool daemonStarted) =>
-        JsonSerializer.Serialize(new { type = "connected", session, daemonStarted }, Json);
+    /// <param name="hostProcessIds">The shell and its WebView2 browser process: a "pick" inside them means a click into the Inspector.</param>
+    public static string Connected(int session, bool daemonStarted, IReadOnlyList<int> hostProcessIds) =>
+        JsonSerializer.Serialize(new { type = "connected", session, daemonStarted, hostProcessIds }, Json);
 
     public static string ConnectFailed(int session, string message) =>
         JsonSerializer.Serialize(new { type = "connectFailed", session, message }, Json);
@@ -57,5 +61,5 @@ internal static class BridgeControl
         JsonSerializer.Serialize(new { type = "disconnected", session, reason }, Json);
 }
 
-/// <param name="Type"><see cref="BridgeControl.Connect"/> or <see cref="BridgeControl.Disconnect"/>.</param>
+/// <param name="Type"><see cref="BridgeControl.Connect"/>, <see cref="BridgeControl.Disconnect"/> or <see cref="BridgeControl.Activate"/>.</param>
 internal sealed record PageControl(string Type, int Session, bool AutoStart);

@@ -12,6 +12,7 @@ describe('StatusPanel', () => {
           status: 'connected',
           transport: 'WebView2 bridge',
           daemonStarted: true,
+          hostProcessIds: [],
           hello: { serverVersion: '0.1.0', protocolVersion: 1, drivers: ['uia'], capabilities: ['picker', 'generator'] },
         }}
         onReconnect={noop}

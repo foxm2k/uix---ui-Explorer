@@ -129,6 +129,19 @@ describe('WebViewTransport', () => {
     expect(host.posted.at(-1)).toEqual({ type: 'disconnect', session: 1 });
   });
 
+  it('takes the host process ids from "connected" and asks the shell to activate only while connected', async () => {
+    const host = new FakeHost();
+    const transport = new WebViewTransport(host, 0);
+    transport.activateHost(); // not connected: nothing
+    expect(host.posted).toEqual([]);
+    const connecting = transport.connect(recorder().events, { autoStart: true });
+    host.fromShell({ type: 'connected', session: 1, daemonStarted: false, hostProcessIds: [10, 'x', 20] });
+    await connecting;
+    expect(transport.hostProcessIds).toEqual([10, 20]);
+    transport.activateHost();
+    expect(host.posted.at(-1)).toEqual({ type: 'activate', session: 1 });
+  });
+
   it('starts at a random session number so a reloaded page does not reuse the old one', () => {
     const first = new FakeHost();
     const second = new FakeHost();

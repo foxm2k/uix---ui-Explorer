@@ -124,6 +124,7 @@ public sealed class WebViewBridgeHostTests : IAsyncDisposable
         Assert.Equal("connected", control.GetProperty("type").GetString());
         Assert.Equal(session, control.GetProperty("session").GetInt32());
         Assert.False(control.GetProperty("daemonStarted").GetBoolean());
+        Assert.Equal([4711, 4712], control.GetProperty("hostProcessIds").EnumerateArray().Select(e => e.GetInt32()));
     }
 
     [Fact]
@@ -238,6 +239,19 @@ public sealed class WebViewBridgeHostTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Activate_brings_the_window_forward_only_for_the_connected_session()
+    {
+        await _host.OnControlAsync("""{"type":"activate","session":3}"""); // not connected
+        Assert.Equal(0, _page.Activations);
+
+        await ConnectAsync(3);
+        await _host.OnControlAsync("""{"type":"activate","session":2}"""); // stale session
+        Assert.Equal(0, _page.Activations);
+        await _host.OnControlAsync("""{"type":"activate","session":3}""");
+        Assert.Equal(1, _page.Activations);
+    }
+
+    [Fact]
     public async Task A_new_connect_replaces_the_old_session()
     {
         await ConnectAsync(1);
@@ -267,7 +281,8 @@ public sealed class WebViewBridgeHostTests : IAsyncDisposable
     [Fact]
     public void Control_messages_have_the_documented_shape()
     {
-        Assert.Equal("""{"type":"connected","session":4,"daemonStarted":true}""", BridgeControl.Connected(4, true));
+        Assert.Equal("""{"type":"connected","session":4,"daemonStarted":true,"hostProcessIds":[10,20]}""", BridgeControl.Connected(4, true, [10, 20]));
+        Assert.Equal(new PageControl("activate", 9, false), BridgeControl.Parse("""{"type":"activate","session":9}"""));
         Assert.Equal("""{"type":"connectFailed","session":4,"message":"x"}""", BridgeControl.ConnectFailed(4, "x"));
         Assert.Equal("""{"type":"disconnected","session":4,"reason":"y"}""", BridgeControl.Disconnected(4, "y"));
         Assert.Equal(new PageControl("connect", 9, true), BridgeControl.Parse("""{"type":"connect","session":9,"autoStart":true}"""));
@@ -321,6 +336,18 @@ internal sealed class FakeWebChannel : IWebChannel
     public Task PostLineAsync(string line, Func<bool> stillCurrent) => Post(() => Lines.Enqueue(line), stillCurrent);
 
     public Task PostControlAsync(string json, Func<bool>? stillCurrent = null) => Post(() => Controls.Enqueue(json), stillCurrent);
+
+    public IReadOnlyList<int> HostProcessIds { get; } = [4711, 4712];
+
+    public int Activations => Volatile.Read(ref _activations);
+
+    private int _activations;
+
+    public Task ActivateAsync()
+    {
+        Interlocked.Increment(ref _activations);
+        return Task.CompletedTask;
+    }
 
     private Task Post(Action post, Func<bool>? stillCurrent)
     {

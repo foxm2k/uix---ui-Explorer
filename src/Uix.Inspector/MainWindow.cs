@@ -93,7 +93,7 @@ internal sealed class MainWindow : Window
 #endif
         settings.AreDefaultContextMenusEnabled = settings.AreDevToolsEnabled;
 
-        _bridge = new WebViewBridgeHost(new WebViewChannel(core, Dispatcher, _log), ConnectDaemonAsync, _log);
+        _bridge = new WebViewBridgeHost(new WebViewChannel(core, Dispatcher, _log, BringToFront), ConnectDaemonAsync, _log);
         core.WebMessageReceived += OnWebMessageReceived;
         core.NavigationStarting += OnNavigationStarting;
         core.NewWindowRequested += (_, args) =>
@@ -233,6 +233,24 @@ internal sealed class MainWindow : Window
         _webView.Dispose();
     }
 
+    /// <summary>
+    /// After a pick the user is in another application; show the Inspector again. Windows only lets the foreground
+    /// process take the focus, so the window is raised (restore, briefly topmost) and activated where allowed.
+    /// </summary>
+    private void BringToFront()
+    {
+        if (WindowState == WindowState.Minimized)
+        {
+            // SC_RESTORE returns to the state before minimizing (e.g. maximized), unlike WindowState = Normal.
+            SystemCommands.RestoreWindow(this);
+        }
+
+        Topmost = true;
+        Topmost = false;
+        Activate();
+        _webView.Focus();
+    }
+
     private void ShowMessage(string text)
     {
         _message.Text = text;
@@ -241,8 +259,13 @@ internal sealed class MainWindow : Window
     }
 
     /// <summary>Posts to the page on the UI thread; drops messages once the WebView is gone.</summary>
-    private sealed class WebViewChannel(CoreWebView2 core, Dispatcher dispatcher, IInspectorLog log) : IWebChannel
+    private sealed class WebViewChannel(CoreWebView2 core, Dispatcher dispatcher, IInspectorLog log, Action bringToFront) : IWebChannel
     {
+        /// <summary>The shell and the WebView2 browser process (which provides the page's UI Automation elements).</summary>
+        public IReadOnlyList<int> HostProcessIds { get; } = [Environment.ProcessId, (int)core.BrowserProcessId];
+
+        public Task ActivateAsync() => PostAsync(bringToFront, stillCurrent: null);
+
         public Task PostLineAsync(string line, Func<bool> stillCurrent) =>
             PostAsync(() => core.PostWebMessageAsString(line), stillCurrent);
 

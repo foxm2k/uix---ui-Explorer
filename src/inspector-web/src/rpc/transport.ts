@@ -20,6 +20,10 @@ export interface Transport {
   readonly kind: string;
   /** Set by transports that know it: the shell started the daemon for the current connection. */
   readonly daemonStarted?: boolean;
+  /** Process ids of the hosting shell and its WebView2 (empty when unknown, e.g. in a normal browser). */
+  readonly hostProcessIds?: readonly number[];
+  /** Asks the hosting window to come to the front (no-op where there is no host window). */
+  activateHost?(): void;
   /**
    * Resolves once messages can be sent; rejects with a readable `Error` otherwise. The WebView2 bridge resolves after the
    * daemon pipe is connected; the dev WebSocket resolves on open and the shell connects the pipe right after (a failure

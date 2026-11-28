@@ -10,6 +10,12 @@ internal interface IWebChannel
     /// <summary>Posts a control message as an object (<c>PostWebMessageAsJson</c>).</summary>
     /// <param name="stillCurrent">As for <see cref="PostLineAsync"/>; <c>null</c> = always post.</param>
     Task PostControlAsync(string json, Func<bool>? stillCurrent = null);
+
+    /// <summary>Processes that render the page (shell, WebView2 browser process).</summary>
+    IReadOnlyList<int> HostProcessIds { get; }
+
+    /// <summary>Brings the window that shows the page to the front.</summary>
+    Task ActivateAsync();
 }
 
 /// <summary>
@@ -85,9 +91,26 @@ internal sealed class WebViewBridgeHost : IAsyncDisposable
             return Task.CompletedTask;
         }
 
-        return control.Type == BridgeControl.Connect
-            ? ConnectAsync(control.Session, control.AutoStart)
-            : DisconnectAsync(control.Session);
+        return control.Type switch
+        {
+            BridgeControl.Connect => ConnectAsync(control.Session, control.AutoStart),
+            BridgeControl.Disconnect => DisconnectAsync(control.Session),
+            _ => ActivateAsync(control.Session),
+        };
+    }
+
+    /// <summary>Only the connected page may bring the window forward (not a stale session).</summary>
+    private Task ActivateAsync(int id)
+    {
+        lock (_gate)
+        {
+            if (_current?.Id != id || _current.Bridge is null)
+            {
+                return Task.CompletedTask;
+            }
+        }
+
+        return _channel.ActivateAsync();
     }
 
     /// <summary>The page is going away (navigation, reload, renderer crash): close its pipe without telling it.</summary>
@@ -176,7 +199,7 @@ internal sealed class WebViewBridgeHost : IAsyncDisposable
         _log.Info($"bridge: session {id} connected{(link.DaemonStarted ? " (daemon started)" : "")}");
 
         // "connected" goes out before the first relayed line, so the page never sees a line it does not expect.
-        await _channel.PostControlAsync(BridgeControl.Connected(id, link.DaemonStarted), () => IsCurrent(session)).ConfigureAwait(false);
+        await _channel.PostControlAsync(BridgeControl.Connected(id, link.DaemonStarted, _channel.HostProcessIds), () => IsCurrent(session)).ConfigureAwait(false);
         bridge.Start();
         _ = WatchAsync(session, bridge);
     }

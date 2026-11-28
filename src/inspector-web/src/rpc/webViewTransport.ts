@@ -14,10 +14,11 @@ export interface WebViewHost {
  */
 export type BridgeControlToShell =
   | { type: 'connect'; session: number; autoStart: boolean }
-  | { type: 'disconnect'; session: number };
+  | { type: 'disconnect'; session: number }
+  | { type: 'activate'; session: number };
 
 export type BridgeControlFromShell =
-  | { type: 'connected'; session: number; daemonStarted: boolean }
+  | { type: 'connected'; session: number; daemonStarted: boolean; hostProcessIds: number[] }
   | { type: 'connectFailed'; session: number; message: string }
   | { type: 'disconnected'; session: number; reason: string };
 
@@ -61,6 +62,16 @@ export class WebViewTransport implements Transport {
 
   /** True after the shell confirmed the daemon was started for this connection. */
   daemonStarted = false;
+
+  /** Processes of the shell and its WebView2, from the `connected` message. */
+  hostProcessIds: readonly number[] = [];
+
+  /** Brings the Inspector window to the front (e.g. after a pick in another application). */
+  activateHost(): void {
+    if (this.state === 'connected') {
+      this.post({ type: 'activate', session: this.session });
+    }
+  }
 
   connect(events: TransportEvents, options: ConnectOptions): Promise<void> {
     this.disconnect();
@@ -122,6 +133,7 @@ export class WebViewTransport implements Transport {
         if (this.state === 'connecting') {
           this.state = 'connected';
           this.daemonStarted = control.daemonStarted;
+          this.hostProcessIds = control.hostProcessIds;
           const pending = this.pendingConnect;
           this.pendingConnect = undefined;
           if (pending) {
@@ -173,7 +185,14 @@ function parseControl(data: unknown): BridgeControlFromShell | undefined {
   }
   switch (m.type) {
     case 'connected':
-      return { type: 'connected', session: m.session, daemonStarted: m.daemonStarted === true };
+      return {
+        type: 'connected',
+        session: m.session,
+        daemonStarted: m.daemonStarted === true,
+        hostProcessIds: Array.isArray(m.hostProcessIds)
+          ? m.hostProcessIds.filter((p): p is number => typeof p === 'number')
+          : [],
+      };
     case 'connectFailed':
       return { type: 'connectFailed', session: m.session, message: typeof m.message === 'string' ? m.message : 'Connect failed' };
     case 'disconnected':

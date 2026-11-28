@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App.tsx';
 import { ConnectionManager } from './connection/connectionManager.ts';
 import { createTransport } from './connection/createTransport.ts';
+import { bindWorkspace } from './inspector/bindWorkspace.ts';
 import './index.css';
 
 const manager = new ConnectionManager(createTransport(), {
@@ -10,8 +11,11 @@ const manager = new ConnectionManager(createTransport(), {
     console.warn(`[uix] ${problem}`);
   },
 });
+const { workspace, unbind } = bindWorkspace(manager);
 manager.start();
 window.addEventListener('pagehide', () => {
+  unbind();
+  workspace.pick.dispose();
   manager.dispose();
 });
 
@@ -21,6 +25,6 @@ if (!root) {
 }
 createRoot(root).render(
   <StrictMode>
-    <App manager={manager} />
+    <App manager={manager} workspace={workspace} />
   </StrictMode>,
 );

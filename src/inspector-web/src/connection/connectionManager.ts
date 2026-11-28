@@ -13,7 +13,14 @@ export type UixRpcClient = JsonRpcClient<UixMethodMap, UixNotificationMap>;
 
 export type ConnectionState =
   | { status: 'connecting'; attempt: number; autoStart: boolean }
-  | { status: 'connected'; hello: HelloResult; transport: string; daemonStarted: boolean }
+  | {
+      status: 'connected';
+      hello: HelloResult;
+      transport: string;
+      daemonStarted: boolean;
+      /** Processes of the Inspector itself (shell + WebView2); empty in a normal browser. */
+      hostProcessIds: readonly number[];
+    }
   | { status: 'disconnected'; reason: string; attempt: number; nextRetryAt: number | undefined }
   | { status: 'incompatible'; hello: HelloResult; reason: string }
   | { status: 'unavailable'; reason: string };
@@ -121,6 +128,11 @@ export class ConnectionManager {
     };
   }
 
+  /** Brings the hosting Inspector window to the front (no-op in a normal browser). */
+  activateHost(): void {
+    this.transport?.activateHost?.();
+  }
+
   dispose(): void {
     this.disposed = true;
     this.clearRetry();
@@ -220,7 +232,13 @@ export class ConnectionManager {
 
     this.failures = 0;
     const daemonStarted = transport.daemonStarted === true;
-    this.setState({ status: 'connected', hello, transport: transport.kind, daemonStarted });
+    this.setState({
+      status: 'connected',
+      hello,
+      transport: transport.kind,
+      daemonStarted,
+      hostProcessIds: transport.hostProcessIds ?? [],
+    });
   }
 
   private dispatchNotification(method: string, params: unknown): void {
