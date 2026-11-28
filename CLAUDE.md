@@ -53,11 +53,17 @@ Phase 1.5: MCP-Server (`uix mcp`).
 - P/Invoke ausschließlich via CsWin32 (`NativeMethods.txt`), kein handgeschriebenes `DllImport`.
 - TypeScript: `strict`, kein `any`; Protokolltypen nur aus `src/inspector-web/src/generated/` (generiert, eingecheckt, nie von Hand editieren).
 - Parser, Matcher und Generator werden test-first gegen `FakeTree` entwickelt. Jeder Bugfix bekommt einen Regressionstest.
-- Gearbeitet wird in vertikalen Slices (siehe `docs/ARCHITECTURE.md` §9). Ein Slice ist fertig, wenn Build und Tests grün sind und die Einträge in `docs/manual-tests.md` ergänzt sind.
+- Gearbeitet wird in vertikalen Slices (siehe `docs/ARCHITECTURE.md` §9). Ein Slice ist fertig, wenn Build und alle automatisierten Tests (inkl. Desktop und CLI) grün sind, die Einträge in `docs/manual-tests.md` ergänzt sind und der Status übergeben ist (siehe Arbeitsregeln).
+
+## Arbeitsregeln (dauerhaft)
+1. **Autonomes Testen:** Der User testet erst am Ende von Phase 1 manuell. Nach einzelnen Slices keine manuellen Tests anfordern, sondern alles maximal über automatisierte Unit-, Contract-, Desktop- und CLI-Tests absichern (`tests/Uix.Cli.Tests` startet die echte `uix.exe`). Rein visuelle Prüfungen (Overlay-Optik, DPI, Multi-Monitor, Hover-Gefühl) nur in `docs/manual-tests.md` sammeln.
+2. **Sub-Agent-Driven Development:** Sub-Agents sind generell erlaubt, wann immer sie Vorteile bringen (Recherche, parallele Arbeit an getrennten Projekten, Code-Review gegen `CLAUDE.md` und `SPEC.md`). Einschränkungen: nie parallele Zugriffe auf den echten Desktop/Daemon (`Category=Desktop`-Tests, `uix daemon`/`pick`, `Uix.Cli.Tests`) und nie gleichzeitige Edits derselben Datei durch mehrere Sub-Agents.
+3. **Saubere Slice-Übergabe:** Am Ende jedes Slices den Abschnitt „Übergabe“ in `docs/ARCHITECTURE.md` §9 aktualisieren (Slice in der Tabelle abhaken, Stand plus 2–3 Zeilen zu wichtigen Entscheidungen und offenen Punkten), damit ein frischer Chat direkt weitermachen kann. Danach committen.
 
 ## Verifikation
-- Overlay-, Picker- und GUI-Verhalten kannst du nicht selbst visuell prüfen. Sag dann explizit, was der User manuell testen soll, und pflege `docs/manual-tests.md`.
-- Treiberlogik verifizierst du über die `uix`-CLI (ab Phase 1.5 auch über den `uix`-MCP-Server) gegen die TestApps (`tests/TestApps`).
+- Overlay-, Picker- und GUI-Verhalten kannst du nicht selbst visuell prüfen. Sichere das Prüfbare über interne Test-Hooks und Desktop-Tests ab (z. B. `HighlightOverlay.GetStateAsync`, UIA-Hit-Tests durch das Overlay) und sammle den rein visuellen Rest in `docs/manual-tests.md` (Arbeitsregel 1).
+- Treiberlogik verifizierst du über die `uix`-CLI (ab Phase 1.5 auch über den `uix`-MCP-Server) gegen die TestApps (`tests/TestApps`) – dauerhaft als Test in `tests/Uix.Cli.Tests`.
+- `uix pick` wird nicht automatisiert (globale Hooks schlucken den nächsten Klick des Users); Picker-Logik testen `PickerServiceTests`/`DaemonRpcTests` mit Fake-Plattform.
 - Desktop-Tests laufen nicht in Hintergrund- oder Headless-Sessions.
 
 ## Bekannte Fallstricke
