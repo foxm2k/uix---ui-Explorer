@@ -50,7 +50,12 @@ tests/
   TestApps/              Uix.TestApp.Wpf, Uix.TestApp.WinForms (bekannte AutomationIds, dynamische Fälle)
 ```
 
-**Abhängigkeitsrichtung:** `Core` ← `Driver.Uia` ← `Daemon` → `Platform.Windows`; `Protocol` wird von `Daemon` und `Client` genutzt.
+**Stand S1:** Angelegt sind `Protocol`, `Platform.Windows`, `Driver.Uia`, `Daemon`, `Client`, `Cli`, die WPF-TestApp und die Testprojekte
+`Uix.Protocol.Tests`, `Uix.Platform.Windows.Tests`, `Uix.Driver.Uia.Tests`, `Uix.Daemon.Tests` (gemeinsame Helfer in `tests/Shared`).
+`Uix.Core` folgt mit S3, `Inspector`/`inspector-web`/`tools/SchemaExport` mit S5, `Uix.Mcp` mit S9.
+
+**Abhängigkeitsrichtung:** `Core` ← `Driver.Uia` ← `Daemon`; `Driver.Uia` → `Platform.Windows` (Prozessnamen, Geometrie) und
+`Daemon` → `Platform.Windows` (Overlay, Hooks); `Protocol` wird von `Daemon` und `Client` genutzt.
 `Cli` hostet `Daemon` (Subcommand `daemon`) und nutzt `Client` für alle anderen Befehle. `Inspector` und `Mcp` hängen nur an
 `Client`/`Protocol`.
 
@@ -66,7 +71,7 @@ tests/
 | Bridge zu WebView | Die Shell reicht NDJSON-Zeilen **roh** durch | Das JS spricht selbst JSON-RPC, die Shell enthält keine Logik. Für die Entwicklung gibt es optional `--dev-ws` (WebSocket auf localhost mit Token) für Vite-HMR im Browser. |
 | Selektoren | Eigene CSS-artige Sprache, offene Bezeichner, reserviertes `tech::` (SPEC §5) | LLMs kennen CSS. Clean-Room. Vorwärtskompatibel zu Multi-Tech |
 | Element-Referenzen | Opake `elementId` (`"e:42"`), serverseitige Registry (LRU, RuntimeId) | COM-Objekte überqueren nie eine Grenze. Veraltete Elemente liefern einen sauberen Fehler |
-| Overlay | Eigene Win32-Layered-Windows (`UpdateLayeredWindow`, `WS_EX_LAYERED|TRANSPARENT|NOACTIVATE|TOPMOST|TOOLWINDOW`), Pool für Mehrfach-Highlight | Kein WPF im Daemon, pixelgenau, klickdurchlässig |
+| Overlay | Eigene Win32-Layered-Windows: Rahmen per Color-Key (Innenfläche transparent), Label mit Alpha; `WS_POPUP \| WS_DISABLED` + `WS_EX_LAYERED \| TRANSPARENT \| NOACTIVATE \| TOPMOST \| TOOLWINDOW`; Pool für Mehrfach-Highlight ab S3 | Kein WPF im Daemon, pixelgenau, klickdurchlässig. `WS_DISABLED` ist nötig, weil UIA-Hit-Testing `WS_EX_TRANSPARENT` bei undurchsichtigen Layered Windows ignoriert |
 | P/Invoke | CsWin32-Generator | Typsicher, kein handgeschriebenes `DllImport` |
 | Protokoll-Typen | C#-DTOs → JSON Schema → TS; flache DTOs | Schema dient zugleich als MCP-`inputSchema` |
 | MCP | Offizielles C#-SDK (`ModelContextProtocol`), Proxy-Prozess zum Daemon | Ein einziger Engine-Besitzer; der Picker funktioniert auch aus dem Agenten heraus |
@@ -127,9 +132,11 @@ interface INode
 1. **RPC-I/O** läuft asynchron auf dem Threadpool, eine `JsonRpc`-Instanz pro Pipe-Verbindung, und rührt UIA nie direkt an.
 2. **UIA-Worker (`UiaDispatcher`)** ist ein dedizierter MTA-Thread mit `Channel<Work>`. *Alle* FlaUI-Aufrufe laufen hier, serialisiert.
    - `ConnectionTimeout` und `TransactionTimeout` der Automation sind gesetzt (Start: 2 s und 5 s).
-   - Ein Watchdog greift ein, wenn ein Aufruf hängt (z. B. weil die Ziel-App eingefroren ist): Der Worker wird aufgegeben und ein neuer gestartet (höchstens N parallel aufgegebene Worker). Der Request liefert dann `Timeout`, und der Daemon lebt weiter. Handles des alten Workers werden invalidiert.
+   - Ein Watchdog (`WorkerDispatcher`) greift ein, wenn ein Aufruf hängt (z. B. weil die Ziel-App eingefroren ist): Der Worker wird aufgegeben, ein neuer gestartet, und noch wartende Aufträge ziehen dorthin um. Sind 3 Worker gleichzeitig blockiert, schlagen neue Aufrufe sofort mit `Timeout` fehl. Der Request liefert `Timeout`, der Daemon lebt weiter. UIA-Elemente sind MTA-Objekte und bleiben auch nach einem Worker-Wechsel gültig.
+   - Hit-Tests (`ElementFromPoint`) werden auf die Control View normalisiert; text/image ohne AutomationId in klickbaren Controls werden zum Control hochgezogen.
 3. **Win32-UI-Thread** betreibt die Message-Loop für die Overlay-Fenster und die `WH_MOUSE_LL`/`WH_KEYBOARD_LL`-Hooks.
-   - Hook-Callbacks schreiben nur die Koordinaten in einen „latest-wins“-Slot und kehren sofort zurück. Sonst entfernt Windows den Hook stillschweigend (`LowLevelHooksTimeout`).
+   - Hook-Callbacks führen nur die reine Entscheidungslogik `PickerInputFilter` aus, schreiben Bewegungen in einen „latest-wins“-Channel (Kapazität 1) und Klick/Esc in einen zweiten Channel und kehren sofort zurück. Sonst entfernt Windows den Hook stillschweigend (`LowLevelHooksTimeout`).
+   - Geschluckt werden der Linksklick samt Button-Up und `Esc` samt Key-Up; künstlich injizierte Eingaben (`LLMHF_INJECTED`) laufen immer durch. Beim Beenden warten die Hooks höchstens 500 ms auf ein noch ausstehendes Up, damit die Ziel-App nie ein verwaistes Button-Up sieht.
    - Auf diesem Thread werden **keine** UIA-Aufrufe gemacht, weil ein UIA-Client auf einem Thread mit eigenen Fenstern Deadlocks riskiert.
    - Overlay-Befehle kommen über eine Queue mit `PostThreadMessage`-Wakeup an.
 
@@ -138,8 +145,9 @@ interface INode
 1. Der Client ruft `picker.start` auf. Läuft schon ein Picker (anderer Client), antwortet der Daemon mit `PickerBusy`. Sonst installiert er die Hooks.
 2. Bei Mausbewegungen werden die Koordinaten zusammengefasst und der Worker ruft gedrosselt auf ca. 60 Hz `ElementFromPoint` auf. Bei einem neuen Element (RuntimeId verglichen) wird das Overlay mit dem Label „role · name“ verschoben, und es geht `picker.hover` an den startenden Client.
 3. Bei einem Linksklick wird das Down-*und*-Up-Ereignis geschluckt. Danach folgen `selector.generate` und die Notification `picker.picked` mit Element, Vorfahren, Selektor und Modell.
-4. `Esc` löst `picker.cancelled` aus. Mit `F2` friert der Picker 3 s ein (Should). Bricht die Client-Verbindung ab, wird der Picker automatisch beendet.
-5. Der Picker darf sich nicht selbst treffen: Overlays sind transparent. Zusätzlich verwirft der Treiber Treffer, deren ProcessId die eigene ist und deren Fenster ein Overlay ist.
+4. `Esc` löst `picker.cancelled` aus. Mit `F2` friert der Picker 3 s ein (Should, S8).
+5. **Sicherheitsregel:** Endet die Pipe-Verbindung des startenden Clients (Strg+C, Crash, Kill) oder schlägt eine Notification an ihn fehl, beendet der Daemon den Picker sofort: erst Hooks aushängen und Overlay verstecken, dann ggf. benachrichtigen. Gleiches gilt für den Daemon-Shutdown (`reason: "shutdown"`).
+6. Der Picker darf sich nicht selbst treffen: Overlays sind für Hit-Tests unsichtbar (`WS_DISABLED`, Color-Key). Zusätzlich verwirft der Treiber Treffer aus dem eigenen Prozess (`UiaDriverOptions.ExcludedProcessIds`).
 
 ## 8. Risiken und Gegenmaßnahmen
 

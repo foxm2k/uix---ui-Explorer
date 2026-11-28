@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>Uix.Daemon</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Uix.Protocol\Uix.Protocol.csproj" />
+    <ProjectReference Include="..\Uix.Platform.Windows\Uix.Platform.Windows.csproj" />
+    <ProjectReference Include="..\Uix.Driver.Uia\Uix.Driver.Uia.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Uix.Daemon.Tests" />
+  </ItemGroup>
+</Project>

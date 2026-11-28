@@ -1,0 +1,77 @@
+// Message loop / threading
+GetMessage
+PeekMessage
+TranslateMessage
+DispatchMessage
+PostThreadMessage
+PostQuitMessage
+GetCurrentThreadId
+WM_APP
+WM_QUIT
+PEEK_MESSAGE_REMOVE_TYPE
+
+// Windows
+RegisterClassEx
+UnregisterClass
+CreateWindowEx
+DestroyWindow
+DefWindowProc
+GetModuleHandle
+SetWindowPos
+ShowWindow
+SetLayeredWindowAttributes
+InvalidateRect
+GetWindowLong
+IsWindowVisible
+GetWindowThreadProcessId
+WM_PAINT
+WM_ERASEBKGND
+WM_NCHITTEST
+HTTRANSPARENT
+WINDOW_EX_STYLE
+WINDOW_STYLE
+
+// GDI
+BeginPaint
+EndPaint
+FillRect
+CreateSolidBrush
+DeleteObject
+SelectObject
+CreateFontIndirect
+SetTextColor
+SetBkMode
+DrawText
+GetDC
+ReleaseDC
+
+// DPI / monitors
+SetProcessDpiAwarenessContext
+GetThreadDpiAwarenessContext
+GetAwarenessFromDpiAwarenessContext
+MonitorFromPoint
+GetMonitorInfo
+GetDpiForMonitor
+
+// Low-level hooks
+SetWindowsHookEx
+UnhookWindowsHookEx
+CallNextHookEx
+MSLLHOOKSTRUCT
+KBDLLHOOKSTRUCT
+WM_MOUSEMOVE
+WM_LBUTTONDOWN
+WM_LBUTTONUP
+WM_KEYDOWN
+WM_KEYUP
+WM_SYSKEYDOWN
+WM_SYSKEYUP
+LLMHF_INJECTED
+KBDLLHOOKSTRUCT_FLAGS
+VIRTUAL_KEY
+
+// Processes
+OpenProcess
+QueryFullProcessImageName
+CloseHandle
+GetWindowRect

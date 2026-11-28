@@ -1,0 +1,128 @@
+using System.Reflection;
+using System.Text.Json;
+using Uix.Daemon.Windows;
+using Uix.Driver.Uia;
+using Uix.Platform.Windows;
+using Uix.Platform.Windows.Overlay;
+using Uix.Protocol;
+using Uix.Protocol.Dtos;
+
+namespace Uix.Daemon;
+
+/// <param name="PipeName">Defaults to the per-session pipe (<see cref="ProtocolInfo.CurrentPipeName"/>).</param>
+/// <param name="DiscoveryFilePath">Defaults to <see cref="ProtocolInfo.DefaultDiscoveryFilePath"/>; empty string disables it.</param>
+public sealed record DaemonHostOptions(IDaemonLog Log, string? PipeName = null, string? DiscoveryFilePath = null);
+
+/// <summary>Composes the real Windows daemon (UIA driver, hooks, overlay) and runs it until cancelled or shut down.</summary>
+public static class DaemonHost
+{
+    public const int ExitOk = 0;
+    public const int ExitAlreadyRunning = 3;
+
+    /// <summary>Named kernel object that marks "a daemon runs in this session" (no thread affinity, unlike a mutex).</summary>
+    public const string SingleInstanceName = @"Local\Uix.Daemon.v1";
+
+    public static string ServerVersion { get; } =
+        typeof(DaemonHost).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0]
+        ?? "0.0.0";
+
+    public static async Task<int> RunAsync(DaemonHostOptions options, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var log = options.Log;
+
+        using var instance = new EventWaitHandle(false, EventResetMode.ManualReset, SingleInstanceName, out var createdNew);
+        if (!createdNew)
+        {
+            log.Warn("another Uix daemon is already running in this session");
+            return ExitAlreadyRunning;
+        }
+
+        if (!DpiAwareness.EnsurePerMonitorV2())
+        {
+            log.Warn("process is not per-monitor DPI aware; coordinates may be wrong on scaled displays");
+        }
+
+        var pipeName = options.PipeName ?? ProtocolInfo.CurrentPipeName;
+        var discoveryPath = options.DiscoveryFilePath ?? ProtocolInfo.DefaultDiscoveryFilePath;
+
+        using var ui = await Win32UiThread.StartAsync().ConfigureAwait(false);
+        ui.UnhandledException += ex => log.Error($"UI thread: {ex}");
+        await using var overlay = await HighlightOverlay.CreateAsync(ui).ConfigureAwait(false);
+        using var driver = new UiaDriver();
+        driver.WorkerAbandoned += name => log.Warn($"UIA worker {name} abandoned after a hung call");
+
+        var registry = new ElementRegistry();
+        var serverOptions = new DaemonServerOptions(pipeName, ServerVersion, [UiaDriver.TechName], ["picker"]);
+        await using var server = new DaemonServer(
+            serverOptions, new WindowsPickerPlatform(ui, overlay), new UiaElementLocator(driver, registry), log);
+
+        var run = server.RunAsync(cancellationToken);
+        await server.Listening.ConfigureAwait(false);
+        log.Info($"Uix daemon {ServerVersion} listening on \\\\.\\pipe\\{pipeName} (pid {Environment.ProcessId})");
+        if (discoveryPath.Length > 0)
+        {
+            WriteDiscoveryFile(discoveryPath, pipeName, log);
+        }
+
+        try
+        {
+            await run.ConfigureAwait(false);
+        }
+        finally
+        {
+            if (discoveryPath.Length > 0)
+            {
+                DeleteDiscoveryFile(discoveryPath, log);
+            }
+
+            log.Info("Uix daemon stopped");
+        }
+
+        return ExitOk;
+    }
+
+    internal static void WriteDiscoveryFile(string path, string pipeName, IDaemonLog log)
+    {
+        try
+        {
+            var info = new DiscoveryInfo
+            {
+                Pipe = pipeName,
+                Pid = Environment.ProcessId,
+                ProtocolVersion = ProtocolInfo.Version,
+                ServerVersion = ServerVersion,
+                StartedAt = DateTimeOffset.Now,
+            };
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var temp = path + ".tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(info, UixJson.Options));
+            File.Move(temp, path, overwrite: true);
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"could not write discovery file '{path}': {ex.Message}");
+        }
+    }
+
+    internal static void DeleteDiscoveryFile(string path, IDaemonLog log)
+    {
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return;
+            }
+
+            var info = JsonSerializer.Deserialize<DiscoveryInfo>(File.ReadAllText(path), UixJson.Options);
+            if (info?.Pid == Environment.ProcessId)
+            {
+                File.Delete(path);
+            }
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"could not remove discovery file '{path}': {ex.Message}");
+        }
+    }
+}

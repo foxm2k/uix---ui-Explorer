@@ -1,0 +1,19 @@
+<Project>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <!-- CA1707: underscores in test names. xUnit1051: timing/cancellation tests pass explicit timeouts and tokens on purpose. -->
+    <NoWarn>$(NoWarn);CA1707;xUnit1051</NoWarn>
+  </PropertyGroup>
+
+  <!--
+    Test projects set <OutputType>Exe</OutputType> and <IsTestProject>true</IsTestProject> themselves
+    (xunit.v3 on Microsoft.Testing.Platform). Item conditions are evaluated after all properties,
+    so this sees the value set in the project file.
+  -->
+  <ItemGroup Condition="'$(IsTestProject)' == 'true'">
+    <PackageReference Include="xunit.v3" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>

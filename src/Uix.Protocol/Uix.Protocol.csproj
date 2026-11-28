@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Uix.Protocol</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The wire configuration (NDJSON handler + formatter) lives here so every endpoint uses the same one. -->
+    <PackageReference Include="StreamJsonRpc" />
+  </ItemGroup>
+</Project>

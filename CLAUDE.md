@@ -8,24 +8,29 @@ Phase 1.5: MCP-Server (`uix mcp`).
 - **Wie** es gebaut ist: `docs/ARCHITECTURE.md`
 - **Manuelle Prüfungen** (Overlay, Picker, GUI, DPI): `docs/manual-tests.md`
 
-> Stand: Es existiert noch kein Anwendungscode. Die Befehle unten sind das Ziel-Layout und werden mit Slice 1 real.
+> Stand: Slice S1 umgesetzt (Daemon, Picker, Overlay, `uix daemon|pick|status|stop`). Befehle mit (später) kommen erst mit dem genannten Slice.
 
 ## Befehle
-- Build: `dotnet build Uix.slnx`
-- Unit- & Contract-Tests: `dotnet test --filter "Category!=Desktop"`
-- Desktop-Integrationstests (brauchen interaktive Desktop-Sitzung): `dotnet test --filter "Category=Desktop"`
-- Daemon: `dotnet run --project src/Uix.Cli -- daemon`
-- Ohne GUI prüfen: `dotnet run --project src/Uix.Cli -- pick` / `-- tree --depth 2` / `-- validate "<selector>"` / `-- highlight "<selector>"`
-- MCP-Server (Phase 1.5): `dotnet run --project src/Uix.Cli -- mcp`
-- Web-UI: `npm --prefix src/inspector-web run dev | build | test | lint`
-- Protokoll-Typen regenerieren: `dotnet run --project tools/SchemaExport`
-- Protokoll-Smoke: `python tools/smoke.py`
+- Build: `dotnet build Uix.slnx` – Ausgaben landen in `artifacts/bin/<Projekt>/debug/` (z. B. `artifacts/bin/Uix.Cli/debug/uix.exe`)
+- Tests laufen über Microsoft.Testing.Platform (`global.json`), daher MTP-Filter statt `--filter`:
+  - Unit- & Contract-Tests: `dotnet test --solution Uix.slnx --filter-not-trait "Category=Desktop"`
+  - Desktop-Integrationstests (öffnen kurz die TestApp, brauchen interaktive Sitzung): `dotnet test --solution Uix.slnx --filter-trait "Category=Desktop"`
+  - Ein Projekt: `dotnet test --project tests/Uix.Daemon.Tests …`
+- Daemon im Vordergrund (Log auf stderr): `artifacts/bin/Uix.Cli/debug/uix.exe daemon`
+- CLI: `uix pick [--json]`, `uix status`, `uix stop`; Clients starten den Daemon bei Bedarf selbst (Log dann in `%LOCALAPPDATA%\Uix\logs\daemon.log`)
+- **Achtung:** `uix pick` installiert globale Maus-/Tastatur-Hooks und schluckt den nächsten Linksklick bzw. `Esc` des Users. Nur kurz und mit Ankündigung starten (z. B. `timeout -s KILL 2 uix pick`).
+- (S2/S3) `uix tree --depth 2`, `uix validate "<selector>"`, `uix highlight "<selector>"`
+- (S9) MCP-Server: `uix mcp`
+- (S5) Web-UI: `npm --prefix src/inspector-web run dev | build | test | lint`
+- (S5) Protokoll-Typen regenerieren: `dotnet run --project tools/SchemaExport`
+- (S3) Protokoll-Smoke: `python tools/smoke.py`
 
 ## Architektur-Invarianten – nicht verletzen
 1. `Uix.Core` hat keine Abhängigkeit zu Windows, FlaUI oder COM. Treiber implementieren `IDriver`/`INode`.
 2. Im Selektor-AST sind `role`, Attribut-Keys und `tech` **offene Strings** – keine UIA-Enums in `Uix.Core`. Die Bedeutung (bekannte Rollen/Keys, Mapping auf ControlType) liegt ausschließlich im Treiber.
 3. Alle FlaUI-/UIA-Aufrufe laufen über den UIA-Worker (`UiaDispatcher`) – nie im RPC-Handler direkt, nie auf dem Win32-UI-Thread, nie in Hook-Callbacks.
-4. Low-Level-Hook-Callbacks schreiben nur in den Koordinaten-Slot und kehren sofort zurück.
+4. Low-Level-Hook-Callbacks führen nur `PickerInputFilter` aus, schreiben in Channels und kehren sofort zurück.
+4a. Bricht die Verbindung des Clients ab, der `picker.start` aufgerufen hat, beendet der Daemon den Picker sofort: Hooks aushängen, Overlay schließen (abgesichert durch `DaemonRpcTests`).
 5. Inspector (Shell + Web) kennt nur das Protokoll. Keine Projekt-Referenz von `Uix.Inspector` oder `Uix.Mcp` auf Core/Driver/Daemon.
 6. Elemente werden nur als opake `elementId` nach außen gegeben. Veraltete Elemente → Fehler `ElementStale`, niemals Crash.
 7. Koordinaten sind immer physische Bildschirmpixel; der Daemon ist PerMonitorV2-aware.
@@ -58,3 +63,7 @@ Phase 1.5: MCP-Server (`uix mcp`).
 - Hängende Ziel-Apps blockieren UIA-Aufrufe → Timeouts und Watchdog im `UiaDispatcher`, nicht umgehen.
 - RuntimeIds sind nur für die Lebensdauer eines Elements stabil – nie persistieren.
 - NDJSON: Nachrichten dürfen keine rohen Zeilenumbrüche enthalten → niemals `WriteIndented = true` auf dem Wire.
+- Overlay-Fenster brauchen `WS_DISABLED`: UIA `ElementFromPoint` ignoriert `WS_EX_TRANSPARENT` bei undurchsichtigen Layered Windows und würde sonst das Label treffen (abgesichert durch `OverlayHitTestDesktopTests`).
+- UIA-Hit-Test liefert das tiefste Element (z. B. den TextBlock im WPF-Button). Der Treiber normalisiert auf die Control View und zieht text/image ohne AutomationId in klickbaren Controls zum Control hoch (`UiaRoles.IsContentHost`).
+- Prozesse aus Git-Bash/Tools starten den Daemon per ShellExecute (keine geerbten Handles) – sonst hängt der Aufrufer, bis der Daemon endet.
+- CsWin32 ist `internal`; Testprojekte bekommen kein eigenes CsWin32 (Typkollision über `InternalsVisibleTo`), sondern interne Test-Hooks wie `HighlightOverlay.GetStateAsync`.

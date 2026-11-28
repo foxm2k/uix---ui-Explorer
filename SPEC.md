@@ -17,7 +17,7 @@ Skripte (JSON-RPC) und KI-Agenten (MCP).
 ### Must
 | ID | Feature |
 |----|---------|
-| F1 | Live-Picker: Hover-Tracking mit Overlay, Klick wählt (Klick wird geschluckt), `Esc` bricht ab |
+| F1 | Live-Picker: Hover-Tracking mit Overlay, Klick wählt (Klick wird geschluckt), `Esc` bricht ab. Gewählt wird das Element der Control View; reine Inhaltselemente (text/image ohne AutomationId) in klickbaren Controls (button, listitem, menuitem, …) werden zum Control hochgezogen. Bricht die Verbindung des startenden Clients ab, endet der Picker sofort (Hooks und Overlay weg). |
 | F2 | Highlight-Overlay: einzelnes Element, Rechteck oder alle Treffer eines Selektors (max. 50), mit Label und Farbe; endet nach `durationMs` oder per `clear` |
 | F3 | Visual Tree: lazy geladen, virtualisiert, Ansicht Control/Raw umschaltbar, gewähltes Element wird aufgeklappt und markiert, Textfilter |
 | F4 | Property-Panel: alle UIA-Properties und unterstützten Patterns des Elements |
@@ -112,7 +112,7 @@ uia::window[class="CabinetWClass"] >> treeitem[name="Dieser PC" i]
 ### 6.1 Transport
 - JSON-RPC 2.0 als **NDJSON** (eine Nachricht pro Zeile, UTF-8, keine eingebetteten Zeilenumbrüche) über `\\.\pipe\uix.v1.<sessionId>`, ACL nur für den aktuellen Benutzer.
 - Serverseitig StreamJsonRpc mit `NewLineDelimitedMessageHandler` + `SystemTextJsonFormatter`.
-- Discovery über `%LOCALAPPDATA%\Uix\daemon.json` (`pipe`, `pid`, `protocolVersion`). Clients starten den Daemon bei Bedarf selbst (`uix daemon --background`). Pro Sitzung läuft genau eine Instanz (Named Mutex).
+- Discovery über `%LOCALAPPDATA%\Uix\daemon.json` (`pipe`, `pid`, `protocolVersion`, `serverVersion`, `startedAt`). Clients starten den Daemon bei Bedarf selbst (`uix daemon --background`). Pro Sitzung läuft genau eine Instanz (benanntes Kernel-Objekt `Local\Uix.Daemon.v1`; ein zweiter Start endet mit Exit-Code 3).
 - Lange Requests lassen sich mit `$/cancelRequest` abbrechen.
 
 ### 6.2 DTO-Regeln
@@ -141,7 +141,8 @@ TreeView        = "control" | "raw" | "content"                                 
 ### 6.4 Methoden
 | Methode | Params | Result |
 |---|---|---|
-| `system.hello` | `{ client, protocolVersion }` | `{ serverVersion, protocolVersion, drivers: string[], capabilities: string[] }` |
+| `system.hello` | `{ client, protocolVersion: int }` | `{ serverVersion, protocolVersion: int, drivers: string[], capabilities: string[] }` |
+| `system.shutdown` | `{}` | `{}` (Daemon beendet sich kurz nach der Antwort; ein aktiver Picker meldet `cancelled` mit `reason: "shutdown"`) |
 | `tree.roots` | `{ view? }` | `{ nodes: NodeSummary[] }` |
 | `tree.children` | `{ elementId, view?, offset?, limit? }` | `{ nodes: NodeSummary[], total: int }` |
 | `tree.ancestors` | `{ elementId }` | `{ nodes: NodeSummary[] }` (Desktop → Element) |
@@ -157,7 +158,9 @@ TreeView        = "control" | "raw" | "content"                                 
 | `selector.model` | `{ elementId, text? }` | `{ model: SelectorModel, diagnostics: Diagnostic[] }` |
 | `selector.build` | `{ model: SelectorModel }` | `{ text, diagnostics: Diagnostic[] }` |
 
-**Notifications (Server → Client):** `picker.hover { node }`, `picker.picked { node, ancestors: NodeSummary[], selector, model }`, `picker.cancelled {}`
+**Notifications (Server → Client, nur an den Client, der `picker.start` aufgerufen hat):** `picker.hover { node }`, `picker.picked { node, ancestors: NodeSummary[], selector, model }` (S1: nur `node`; `ancestors` ab S2, `selector`/`model` ab S4), `picker.cancelled { reason: "user" | "request" | "shutdown" }`
+
+Parameterlose Methoden akzeptieren `{}` oder fehlende `params`. `picker.cancel` darf jeder Client aufrufen.
 
 **Fehlercodes:** `-32602 InvalidParams` · `-32001 SelectorSyntax` (data: `start`, `end`, `expected`) · `-32002 ElementStale` · `-32003 Timeout` · `-32004 AccessDenied` · `-32005 PickerBusy` · `-32006 NotFound` · `-32007 UnsupportedTech`
 

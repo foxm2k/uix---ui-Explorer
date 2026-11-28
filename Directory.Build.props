@@ -1,0 +1,23 @@
+<Project>
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <!-- Required so IDE0005 (unused usings) is enforced on build; XML docs themselves are not mandatory. -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- CS1591/CS1573: XML docs (and complete param docs) not mandatory. CA1416: minimum OS is Windows 11 (SPEC §8), Win10+ API guards are noise. -->
+    <NoWarn>$(NoWarn);CS1591;CS1573;CA1416</NoWarn>
+    <Deterministic>true</Deterministic>
+    <!-- Predictable output paths: artifacts/bin/<Project>/<config>/ -->
+    <UseArtifactsOutput>true</UseArtifactsOutput>
+    <!-- Explicit, otherwise nested Directory.Build.props (tests/) would get their own artifacts folder. -->
+    <ArtifactsPath>$(MSBuildThisFileDirectory)artifacts</ArtifactsPath>
+
+    <Version>0.1.0</Version>
+    <Product>Uix</Product>
+    <Company>Uix</Company>
+    <Copyright>Uix contributors</Copyright>
+  </PropertyGroup>
+</Project>
