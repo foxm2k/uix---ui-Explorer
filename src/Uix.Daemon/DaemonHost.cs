@@ -23,7 +23,7 @@ public static class DaemonHost
     public const string SingleInstanceName = @"Local\Uix.Daemon.v1";
 
     /// <summary>Feature flags reported by <c>system.hello</c>.</summary>
-    public static IReadOnlyList<string> Capabilities { get; } = ["picker", "tree", "properties", "selectors", "highlight"];
+    public static IReadOnlyList<string> Capabilities { get; } = ["picker", "tree", "properties", "selectors", "highlight", "generator"];
 
     public static string ServerVersion { get; } =
         typeof(DaemonHost).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0]

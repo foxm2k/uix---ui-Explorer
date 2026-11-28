@@ -35,8 +35,9 @@ internal static class PickCommand
             client.PickerHover += n => Print(output, json, "hover", n, () => "  hover   " + CliOutput.Describe(n.Node));
             client.PickerPicked += n =>
             {
-                Print(output, json, "picked", n, () => "picked:  " + CliOutput.Describe(n.Node) + Environment.NewLine +
-                                                     "path:    " + DescribePath(n.Ancestors) + Environment.NewLine +
+                Print(output, json, "picked", n, () => "picked:   " + CliOutput.Describe(n.Node) + Environment.NewLine +
+                                                     "path:     " + DescribePath(n.Ancestors) + Environment.NewLine +
+                                                     "selector: " + DescribeSelector(n) + Environment.NewLine +
                                                      JsonSerializer.Serialize(n.Node, s_pretty));
                 done.TrySetResult(ExitPicked);
             };
@@ -89,6 +90,13 @@ internal static class PickCommand
             Console.Out.Flush();
         }
     }
+
+    internal static string DescribeSelector(PickerPickedNotification picked) => picked.Selector switch
+    {
+        null => "(could not be generated in time; use 'uix generate <elementId>')",
+        var text when picked.Unique == false => text + "   (not unique)",
+        var text => text,
+    };
 
     /// <summary><c>window "App" &gt; pane &gt; button "OK"</c> (without the desktop).</summary>
     internal static string DescribePath(IReadOnlyList<NodeSummary> path) =>

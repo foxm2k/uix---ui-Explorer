@@ -189,6 +189,51 @@ internal static class SelectorCommands
         return command;
     }
 
+    public static Command Generate()
+    {
+        var id = new Argument<string>("elementId") { Description = "Element id from pick/tree/validate output, e.g. e:42." };
+        var model = new Option<bool>("--model") { Description = "Also print the model: every ancestor segment and attribute, [x] = used." };
+        var json = CliOutput.JsonOption();
+        var command = new Command("generate", "Generate a robust selector for an element (selector.generate). Exit 2 = not unique.");
+        command.Arguments.Add(id);
+        command.Options.Add(model);
+        command.Options.Add(json);
+        command.SetAction((parse, ct) => CliOutput.RunAsync("generate", async (client, token) =>
+        {
+            var result = await client.SelectorGenerateAsync(parse.GetValue(id)!, token);
+            if (parse.GetValue(json))
+            {
+                Console.Out.WriteLine(CliOutput.Json(result));
+                return result.Unique ? CliOutput.ExitOk : ExitNoMatch;
+            }
+
+            Console.Out.WriteLine(result.Text);
+            if (!result.Unique)
+            {
+                Console.Error.WriteLine("uix: warning: the selector is not unique (it matches more than this element)");
+            }
+
+            foreach (var alternative in result.Alternatives)
+            {
+                Console.Out.WriteLine($"  alternative: {alternative}");
+            }
+
+            if (parse.GetValue(model))
+            {
+                foreach (var segment in result.Model.Segments)
+                {
+                    var attributes = string.Join("  ", segment.Attributes.Select(a =>
+                        $"{(a.Included ? "[x]" : "[ ]")} {a.Key}={CliOutput.Truncate(a.Value, 40)}{(a.Volatile == true ? " (volatile)" : "")}"));
+                    var nth = segment.Nth is { } n ? $" :nth({n})" : "";
+                    Console.Out.WriteLine($"  {(segment.Included ? "[x]" : "[ ]")} {segment.Role}{nth}  {segment.ElementId}  {attributes}");
+                }
+            }
+
+            return result.Unique ? CliOutput.ExitOk : ExitNoMatch;
+        }, ct));
+        return command;
+    }
+
     /// <summary><c>selector.parse</c> first: errors are printed with their position (exit 1), warnings come with the result.</summary>
     private static async Task<bool> CheckAsync(UixClient client, string text, bool json, CancellationToken token)
     {

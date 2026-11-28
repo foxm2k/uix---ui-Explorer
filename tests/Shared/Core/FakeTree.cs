@@ -68,8 +68,16 @@ public sealed class FakeNode : INode
 }
 
 /// <summary>Driver over a <see cref="FakeNode"/> tree. Returns all children/descendants unfiltered (a valid superset).</summary>
-public sealed class FakeDriver(FakeNode root, string tech = "uia", DriverVocabulary? vocabulary = null) : IDriver
+public sealed class FakeDriver(FakeNode root, string tech = "uia", DriverVocabulary? vocabulary = null, GeneratorProfile? generation = null) : IDriver
 {
+    /// <summary>Like the UIA profile, without the UWP frame rule (that one lives in the UIA driver and is tested there).</summary>
+    public static GeneratorProfile UiaLikeGeneration { get; } = new()
+    {
+        TargetKeys = ["aid", "name", "class"],
+        AnchorBaseKeys = ["process"],
+        AnchorKeys = ["aid", "class", "name"],
+    };
+
     public static DriverVocabulary UiaLikeVocabulary { get; } = new(
         ["window", "pane", "button", "edit", "document", "text", "list", "listitem", "tree", "treeitem", "checkbox", "group", "menu", "menuitem", "image"],
         ["aid", "name", "class", "fw", "process"],
@@ -78,6 +86,23 @@ public sealed class FakeDriver(FakeNode root, string tech = "uia", DriverVocabul
     public string Tech { get; } = tech;
 
     public DriverVocabulary Vocabulary { get; } = vocabulary ?? UiaLikeVocabulary;
+
+    public GeneratorProfile Generation { get; } = generation ?? UiaLikeGeneration;
+
+    /// <summary>Number of <see cref="FindAsync"/> calls (generator efficiency).</summary>
+    public int FindCount => FindCalls.Count;
+
+    public ValueTask<IReadOnlyList<INode>> GetPathAsync(INode node, CancellationToken cancellationToken)
+    {
+        var path = new List<INode>();
+        for (var current = (FakeNode?)node; current is not null; current = current.Parent)
+        {
+            path.Add(current);
+        }
+
+        path.Reverse();
+        return ValueTask.FromResult<IReadOnlyList<INode>>(path);
+    }
 
     public FakeNode Root { get; } = root;
 
@@ -151,6 +176,44 @@ public static class FakeTree
                     new FakeNode("button", ("name", "Click me"), ("aid", "NotepadButton")))));
 
         return new FakeNode("pane", ("name", "Desktop 1"), ("class", "#32769")).Add(wpf, winForms, notepad);
+    }
+
+    /// <summary>
+    /// <see cref="Desktop"/> plus generator edge cases in the WPF window (mirrors the TestApp's "Generator" group):
+    /// a GUID and a numeric aid, the same button name in two groups, three identical buttons without any stable key.
+    /// </summary>
+    public static FakeNode WithGeneratorCases(string volatileAid = "3f2504e0-4f89-11d3-9a0c-0305e82c3301")
+    {
+        var desktop = Desktop();
+        var wpf = desktop.Children[0];
+        wpf.Add(new FakeNode("group", ("aid", "GeneratorGroup"), ("name", "Generator"), ("fw", "WPF")).Add(
+            new FakeNode("button", ("aid", volatileAid), ("name", "Speichern"), ("class", "Button"), ("fw", "WPF")),
+            new FakeNode("button", ("aid", "4711"), ("name", "Drucken"), ("class", "Button"), ("fw", "WPF")),
+            new FakeNode("group", ("aid", "LeftGroup"), ("name", "Links")).Add(new FakeNode("button", ("name", "Übernehmen"), ("class", "Button"))),
+            new FakeNode("group", ("aid", "RightGroup"), ("name", "Rechts")).Add(new FakeNode("button", ("name", "Übernehmen"), ("class", "Button"))),
+            new FakeNode("pane").Add(
+                new FakeNode("button", ("name", "Löschen"), ("class", "Button")),
+                new FakeNode("button", ("name", "Löschen"), ("class", "Button")),
+                new FakeNode("button", ("name", "Löschen"), ("class", "Button")))));
+        return desktop;
+    }
+
+    /// <summary>A UWP app: frame window (ApplicationFrameHost.exe) → content window (CalculatorApp.exe) → buttons.</summary>
+    public static FakeNode WithUwpCalculator(int instances = 1)
+    {
+        var desktop = Desktop();
+        for (var i = 0; i < instances; i++)
+        {
+            desktop.Add(new FakeNode("window", ("name", "Rechner"), ("class", "ApplicationFrameWindow"), ("process", "ApplicationFrameHost.exe"), ("fw", "Win32")).Add(
+                new FakeNode("pane", ("aid", "TitleBar"), ("process", "ApplicationFrameHost.exe")).Add(
+                    new FakeNode("button", ("aid", "Close"), ("name", "Schließen"), ("process", "ApplicationFrameHost.exe"))),
+                new FakeNode("window", ("name", "Rechner"), ("class", "Windows.UI.Core.CoreWindow"), ("process", "CalculatorApp.exe"), ("fw", "XAML")).Add(
+                    new FakeNode("group", ("aid", "NumberPad"), ("name", "Ziffernblock"), ("process", "CalculatorApp.exe")).Add(
+                        new FakeNode("button", ("aid", "num7Button"), ("name", "Sieben"), ("class", "Button"), ("process", "CalculatorApp.exe")),
+                        new FakeNode("button", ("aid", "num8Button"), ("name", "Acht"), ("class", "Button"), ("process", "CalculatorApp.exe"))))));
+        }
+
+        return desktop;
     }
 
     private static FakeNode Item(string name) => new FakeNode("listitem", ("name", name)).Add(new FakeNode("text", ("name", name)));

@@ -1,5 +1,5 @@
 # SPEC – Uix Phase 1 (MVP) & Phase 1.5 (MCP)
-Status: v0.4 · 2026-11-28 · Basis für die Umsetzung
+Status: v0.5 · 2026-11-28 · Basis für die Umsetzung
 
 ## 1. Vision & Abgrenzung
 Uix ist ein moderner UI-Explorer und Selector-Daemon. Er macht UI-Elemente beliebiger Desktop-Technologien
@@ -113,11 +113,27 @@ uia::window[class="CabinetWClass"] >> treeitem[name="Dieser PC" i]
 
 **Generierung**
 1. Kette der Vorfahren vom Element bis zum Top-Level-Fenster bilden (Control View).
-2. Anker ist das Top-Level-Segment mit `process` plus `aid` oder `class` (bei UWP das App-Content-Fenster).
-3. Für das Zielsegment werden Attribute nach Priorität gewählt: `aid` (wenn nicht leer und nicht rein numerisch oder GUID-artig) → `name` → `class` → nur `role`. Es wird die minimale Menge genommen, die das Element unter dem Anker eindeutig macht.
-4. Zwischen-Segmente fallen weg (`>>`). Ist das Ergebnis nicht eindeutig, wird der nächstgelegene Vorfahre mit stabilen Attributen als Zwischenanker eingefügt.
-5. Letzter Ausweg ist `:nth(n)`.
-6. Das Ergebnis wird immer validiert. Die Antwort enthält `unique`, bis zu drei Alternativen und das zugehörige `SelectorModel` (§5.6).
+2. Anker ist das Top-Level-Segment mit `process` plus dem ersten stabilen Wert aus `aid`, `class` (sonst `name`). Bei UWP gehört das
+   Top-Level-Fenster `ApplicationFrameHost.exe`: Dann ist der Anker das App-Content-Fenster darunter (erstes Fenster eines anderen
+   Prozesses), und das Rahmenfenster behält nur `class` (`window[class="ApplicationFrameWindow"] > window[class=…, process="CalculatorApp.exe"]`).
+   Trifft der Anker mehrere Fenster (zwei Instanzen), kommt `name` (Titel) hinzu, wenn das die Treffer verringert.
+3. Für das Zielsegment werden Attributmengen in dieser Reihenfolge geprüft: je ein Key (`aid` → `name` → `class`), nur `role`, dann
+   Paare, dann alle drei. Die erste Menge, die das Element unter dem Anker eindeutig macht, gewinnt; weitere eindeutige Mengen werden
+   Alternativen. Es werden nur **stabile** Werte verwendet, also nicht leer und nicht flüchtig. Als flüchtig gelten GUIDs, rein
+   numerische Werte, Hex-Hashes mit Ziffern (`Button_3f9a2c7d`, WinForms-Klassen `…app.0.141b42a_r6_ad1`), lange Ziffernfolgen und
+   Zufallstoken mit vielen Ziffer-/Buchstabenwechseln. Das Modell markiert solche Attribute mit `volatile`.
+4. Zwischen-Segmente fallen weg. Ist das Ziel nur deshalb nicht eindeutig, weil der Anker mehrere Fenster trifft, das Ziel im
+   eigenen Fenster aber eindeutig ist, bekommt nur der Anker (bei UWP auch der Rahmen) ein `:nth`. Sonst wird der nächstgelegene
+   Vorfahre mit einem stabilen Key als Zwischenanker eingefügt. Keys, die mehr als 10 Kontexte treffen, werden dabei übersprungen.
+5. Letzter Ausweg ist `:nth(n)` mit der selektivsten Menge (Position pro Kontext wie im Matcher); ist der Anker mehrdeutig, bekommt
+   auch er (und bei UWP der Rahmen) ein `:nth`. Taucht das Ziel unter den Kandidaten gar nicht auf (kein Control-Element, Teilbaum
+   antwortet nicht), wird keine Position erfunden; das Ergebnis ist dann `unique: false`.
+6. Das Ergebnis wird immer validiert, mit einer vollen Auswertung, die beim zweiten Treffer abbricht. Die Antwort enthält `unique`,
+   bis zu drei Alternativen und das zugehörige `SelectorModel` (§5.6).
+- **Effizienz:** Gesucht wird nur unter dem Anker. Kandidaten einer Rolle werden pro Kontext **einmal** geholt (UIA: ein
+  `FindAll`), und alle Attributmengen werden lokal bewertet. Es gibt keinen Desktop-Scan. Budget: `selector.generate` 5 s, beim Pick 3 s.
+- Die Combinatoren folgen aus dem Modell: `>` zwischen direkt verwandten, verwendeten Segmenten, sonst `>>`. Gezählt und positioniert
+  (`:nth`) wird mit genau dem Combinator, den der fertige Selektor nutzt.
 
 ### 5.6 Selector-Model (Grundlage des Attribut-Panels)
 - Das `SelectorModel` beschreibt die **vollständige** Vorfahren-Kette eines Ziel-Elements: ein `ModelSegment` pro Vorfahre (Top-Level-Fenster → Ziel).
@@ -125,6 +141,23 @@ uia::window[class="CabinetWClass"] >> treeitem[name="Dieser PC" i]
 - `selector.build(model)` erzeugt daraus den kanonischen Text. Zwischen zwei aufeinanderfolgenden verwendeten Segmenten steht `>`, wenn sie direkt verwandt sind, sonst `>>`.
 - **Panel → Text** ist immer live.
 - **Text → Panel:** Editiert der User den Text frei, gilt das Panel als „entkoppelt“ (sichtbar markiert). „Neu verknüpfen“ ruft `selector.model { elementId, text }` auf: Das Modell wird für das (eindeutig) gematchte Element neu aufgebaut, und die Auswahl aus dem Text wird übernommen, soweit sich Segmente den Vorfahren zuordnen lassen (best effort). Nicht zuordenbare Teile werden als Diagnose gemeldet.
+- **Zuordnung (ab S4):** Gesucht wird zuerst eine strikte Zuordnung von rechts nach links mit Backtracking:
+  - Das letzte Segment ist das Element selbst.
+  - Jedes Segment muss zu seinem Kettenelement passen (Rolle und alle Filter).
+  - Vor `>` steht genau der Elternteil, vor `>>` ein beliebiger Vorfahre, wobei der nächstgelegene bevorzugt wird.
+  - Ohne führendes `>>` ist das erste Segment das Top-Level-Element.
+
+  Gibt es keine strikte Zuordnung, wird von rechts nach links nur über die Rolle zugeordnet. Das meldet die Warnung `LooseMapping`;
+  passt schon das letzte Segment nicht zum Element, kommt stattdessen `TargetNotMapped`, weil das Panel dann ein anderes Element
+  beschriebe. Werte, Operatoren, ` i` und `:nth` kommen aus dem Text, auch wenn sie nicht zum Element passen. Nicht zuordenbare
+  Segmente ergeben `UnmappedSegment`, ein zweiter Filter auf denselben Key ergibt `UnmappedFilter` (beides Warnungen, ein Attribut
+  pro Key im Panel). Filter auf Keys, die dem Element fehlen (z. B. `[aid=""]`), werden als zusätzliches Attribut übernommen.
+  Syntax- oder semantische Fehler im Text (z. B. `InvalidRegex`) werden als Diagnosen gemeldet; das Modell kommt dann ohne Auswahl.
+  „Das gematchte Element“ ist das per `elementId` übergebene: Der Text wird strukturell auf dessen Kette abgebildet, nicht neu
+  ausgewertet. Die Zuordnung ist polynomiell (Memoisierung), auch bei feindlich langen `>> *`-Ketten.
+- `selector.build` liefert für ein Modell ohne verwendetes Segment `text: ""` und die Diagnose `EmptyModel`. Diagnosen (z. B.
+  `UnknownKey`, ein ungültiger Regex oder eine Rolle, die kein Bezeichner ist) beziehen sich auf Positionen im gelieferten Text.
+  Ist der Text länger als 8192 Zeichen, kommt der Fehler `SelectorTooLong` (`selector.validate` würde ihn ablehnen).
 
 ## 6. Protokoll v1
 ### 6.1 Transport
@@ -153,7 +186,7 @@ Diagnostic      { severity: "error" | "warning", code: string, message: string, 
                 // code: SyntaxError | UnknownRole (warning) | UnknownKey | UnsupportedTech | InvalidRegex
                 //       | RegexTimeout (warning) | PartialResult (warning)
 FilterOp        = "eq" | "ne" | "regex" | "contains" | "prefix" | "suffix"
-ModelAttribute  { key, op: FilterOp, value, included: bool, caseInsensitive: bool }
+ModelAttribute  { key, op: FilterOp, value, included: bool, caseInsensitive: bool, volatile?: bool }   // volatile: Generator meidet den Wert
 ModelSegment    { elementId, included: bool, tech, role, nth?: int, attributes: ModelAttribute[] }
 SelectorModel   { segments: ModelSegment[] }                                    // Top-Level → Ziel
 TreeView        = "control" | "raw" | "content"                                 // Default "control"
@@ -175,11 +208,11 @@ TreeView        = "control" | "raw" | "content"                                 
 | `highlight.clear` | `{ highlightId? }` | `{}` (ohne Id: alles; mit veralteter Id: nichts) |
 | `selector.parse` | `{ text }` (≤ 8192 Zeichen) | `{ ok: bool, canonical?, diagnostics: Diagnostic[] }` (Syntaxfehler als Diagnose, kein RPC-Fehler) |
 | `selector.validate` | `{ text, timeoutMs? = 5000 (1–60000), maxResults? = 100 (1–1000), highlight? = false }` | `{ count, truncated, durationMs, segments: SegmentResult[], matches: NodeSummary[], diagnostics: Diagnostic[], highlightId? }` |
-| `selector.generate` | `{ elementId }` | `{ text, unique: bool, alternatives: string[], model: SelectorModel }` |
-| `selector.model` | `{ elementId, text? }` | `{ model: SelectorModel, diagnostics: Diagnostic[] }` |
-| `selector.build` | `{ model: SelectorModel }` | `{ text, diagnostics: Diagnostic[] }` |
+| `selector.generate` | `{ elementId }` | `{ text, unique: bool, alternatives: string[] (≤ 3), model: SelectorModel }` (Desktop-Wurzel → `InvalidParams`, > 5 s → `Timeout`) |
+| `selector.model` | `{ elementId, text? }` | `{ model: SelectorModel, diagnostics: Diagnostic[] }` (ohne `text`: die generierte Auswahl) |
+| `selector.build` | `{ model: SelectorModel }` (≤ 256 Segmente, `nth` ≥ 1) | `{ text, diagnostics: Diagnostic[] }` (`elementId` der Segmente wird hier nicht geprüft) |
 
-**Notifications (Server → Client, nur an den Client, der `picker.start` aufgerufen hat):** `picker.hover { node }`, `picker.picked { node, ancestors: NodeSummary[], selector, model }` (`ancestors` = Control-View-Pfad wie `tree.ancestors`, leer, wenn er nicht ermittelbar war; `selector`/`model` ab S4), `picker.cancelled { reason: "user" | "request" | "shutdown" }`
+**Notifications (Server → Client, nur an den Client, der `picker.start` aufgerufen hat):** `picker.hover { node }`, `picker.picked { node, ancestors: NodeSummary[], selector?, unique?, model? }` (`ancestors` = Control-View-Pfad wie `tree.ancestors`, leer, wenn er nicht ermittelbar war; `selector`/`unique`/`model` wie `selector.generate`, fehlen, wenn die Generierung scheitert oder länger als 3 s braucht – der Pick gilt trotzdem), `picker.cancelled { reason: "user" | "request" | "shutdown" }`
 
 Parameterlose Methoden akzeptieren `{}` oder fehlende `params`. `picker.cancel` darf jeder Client aufrufen.
 
@@ -206,7 +239,7 @@ Parameterlose Methoden akzeptieren `{}` oder fehlende `params`. `picker.cancel` 
 - `Timeout`: Die Ziel-App antwortet nicht (UIA-Transaktions-Timeout 5 s oder Watchdog). Andere Apps bleiben abfragbar.
 - `AccessDenied`: `tree.children` auf ein Element eines Prozesses mit höherer Integritätsstufe (UIPI, z. B. „als Administrator“ gestartet); die Meldung enthält den Hinweis, den Daemon erhöht zu starten.
 
-`system.hello` meldet ab S2 die Capabilities `picker`, `tree` und `properties`, ab S3 zusätzlich `selectors` und `highlight`.
+`system.hello` meldet ab S2 die Capabilities `picker`, `tree` und `properties`, ab S3 zusätzlich `selectors` und `highlight`, ab S4 `generator`.
 
 ## 7. Phase 1.5 – MCP-Server
 ### 7.1 Umfang
@@ -256,4 +289,4 @@ Uix.TestApp.Wpf, Uix.TestApp.WinForms, Notepad, Rechner (UWP), Datei-Explorer, E
 
 ## 12. Offene Fragen
 - Lizenz bzw. Open-Source-Strategie (beeinflusst nur die Auswahl der Abhängigkeiten; aktuell gilt: nur permissive Lizenzen)
-- Exakter Zuordnungsalgorithmus für „Text → Panel neu verknüpfen“ (§5.6) – wird im Slice des Attribut-Panels festgelegt
+- ~~Exakter Zuordnungsalgorithmus für „Text → Panel neu verknüpfen“ (§5.6)~~ – in S4 festgelegt (§5.6 „Zuordnung“); in S7 am echten Panel prüfen

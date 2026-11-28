@@ -20,6 +20,13 @@ public static class ProtocolLimits
     public const int DefaultValidateMaxResults = 100;
     public const int MaxValidateMaxResults = 1000;
 
+    /// <summary>Budget of <c>selector.generate</c>/<c>selector.model</c>; the picker uses <see cref="PickerGenerateTimeoutMs"/>.</summary>
+    public const int GenerateTimeoutMs = 5000;
+    public const int PickerGenerateTimeoutMs = 3000;
+
+    /// <summary>Most segments of a model passed to <c>selector.build</c> (the tree depth limit).</summary>
+    public const int MaxModelSegments = 256;
+
     /// <summary>Most rectangles one highlight shows (SPEC F2).</summary>
     public const int MaxHighlightTargets = 50;
 

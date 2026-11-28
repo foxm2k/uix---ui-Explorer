@@ -212,21 +212,43 @@ internal sealed class FakeElementService : IElementService
     /// <summary>Runs before every selector search of the fake driver (inject delays or failures).</summary>
     public Func<INode, CancellationToken, Task>? BeforeFind { get; set; }
 
-    /// <summary>The same tree as a <see cref="FakeTree"/>-style driver; nodes carry their <see cref="NodeSummary"/> as tag.</summary>
-    public DriverRegistry Drivers
-    {
-        get
-        {
-            var window = new FakeNode("window", ("aid", "FakeWindow"), ("name", "Fake App"), ("process", "fake.exe")) { Tag = Window };
-            window.Add(Enumerable.Range(0, ChildCount)
-                .Select(i => new FakeNode("button", ("aid", $"el{i}"), ("name", $"Element {i}{NamePadding}"), ("process", "fake.exe")) { Tag = Button(i) })
-                .ToArray());
-            var desktop = new FakeNode("pane", ("name", "Desktop 1"), ("class", "#32769")) { Tag = Desktop }.Add(window);
-            return new DriverRegistry([new FakeDriver(desktop) { BeforeFind = BeforeFind }], "uia");
-        }
-    }
+    private (string Key, DriverRegistry Drivers, FakeNode Desktop)? _tree;
+
+    /// <summary>
+    /// The same tree as a <see cref="FakeTree"/>-style driver; nodes carry their <see cref="NodeSummary"/> as tag. Built once
+    /// per configuration (<see cref="ChildCount"/>, <see cref="NamePadding"/>, <see cref="Offscreen"/>), so identities stay
+    /// stable across calls (the generator relies on that).
+    /// </summary>
+    public DriverRegistry Drivers => Tree().Drivers;
 
     public NodeSummary Register(INode node) => (NodeSummary)((FakeNode)node).Tag!;
+
+    public Task<INode> ResolveNodeAsync(string elementId, CancellationToken cancellationToken)
+    {
+        Calls.Enqueue(("resolve", elementId, TreeView.Control));
+        Check(elementId);
+        var desktop = Tree().Desktop;
+        INode node = elementId == DesktopId ? desktop : desktop.Descendants().Single(n => ((NodeSummary)n.Tag!).ElementId == elementId);
+        return Task.FromResult(node);
+    }
+
+    private (string Key, DriverRegistry Drivers, FakeNode Desktop) Tree()
+    {
+        var key = $"{ChildCount}|{NamePadding}|{string.Join(",", Offscreen.Order())}";
+        if (_tree is { } cached && cached.Key == key)
+        {
+            return cached;
+        }
+
+        var window = new FakeNode("window", ("aid", "FakeWindow"), ("name", "Fake App"), ("process", "fake.exe")) { Tag = Window };
+        window.Add(Enumerable.Range(0, ChildCount)
+            .Select(i => new FakeNode("button", ("aid", $"el{i}"), ("name", $"Element {i}{NamePadding}"), ("process", "fake.exe")) { Tag = Button(i) })
+            .ToArray());
+        var desktop = new FakeNode("pane", ("name", "Desktop 1"), ("class", "#32769")) { Tag = Desktop }.Add(window);
+        var driver = new FakeDriver(desktop) { BeforeFind = (node, ct) => BeforeFind?.Invoke(node, ct) ?? Task.CompletedTask };
+        _tree = (key, new DriverRegistry([driver], "uia"), desktop);
+        return _tree.Value;
+    }
 
     private void Check(string elementId)
     {

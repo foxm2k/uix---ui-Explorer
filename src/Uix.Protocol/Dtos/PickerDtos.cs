@@ -9,7 +9,6 @@ public sealed record PickerHoverNotification
     public required NodeSummary Node { get; init; }
 }
 
-/// <summary><c>selector</c>/<c>model</c> follow in S4.</summary>
 public sealed record PickerPickedNotification
 {
     public required NodeSummary Node { get; init; }
@@ -19,6 +18,15 @@ public sealed record PickerPickedNotification
     /// Empty if the path could not be determined (e.g. the element vanished right after the pick).
     /// </summary>
     public required IReadOnlyList<NodeSummary> Ancestors { get; init; }
+
+    /// <summary>Generated selector (as <c>selector.generate</c>); absent if generation failed or took too long.</summary>
+    public string? Selector { get; init; }
+
+    /// <summary>The generator validated that <see cref="Selector"/> matches exactly this element.</summary>
+    public bool? Unique { get; init; }
+
+    /// <summary>Model of <see cref="Selector"/> for the attribute panel; absent together with <see cref="Selector"/>.</summary>
+    public SelectorModel? Model { get; init; }
 }
 
 public enum PickerCancelReason

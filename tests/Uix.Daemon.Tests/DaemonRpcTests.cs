@@ -57,6 +57,12 @@ public sealed class DaemonRpcTests : IAsyncDisposable
         Assert.Equal("Element 1", result.Node.Name);
         Assert.Equal(new Rect(0, 100, 80, 100), result.Node.Rect);
         Assert.Equal(["desktop:pane", "FakeWindow:window", "el1:button"], result.Ancestors.Select(n => $"{n.AutomationId ?? "desktop"}:{n.Role}"));
+
+        // S4: the generated selector and its model come with the pick.
+        Assert.Equal("window[aid=\"FakeWindow\", process=\"fake.exe\"] > button[aid=\"el1\"]", result.Selector);
+        Assert.True(result.Unique);
+        Assert.Equal(["e:2", "e:101"], result.Model!.Segments.Select(s => s.ElementId));
+        Assert.All(result.Model.Segments, s => Assert.True(s.Included));
     }
 
     /// <summary>Safety rule (S1): a vanished owner must not leave hooks or the overlay behind.</summary>

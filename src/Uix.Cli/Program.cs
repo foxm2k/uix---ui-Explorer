@@ -13,6 +13,7 @@ root.Subcommands.Add(ElementCommands.Props());
 root.Subcommands.Add(ElementCommands.At());
 root.Subcommands.Add(SelectorCommands.Validate());
 root.Subcommands.Add(SelectorCommands.Highlight());
+root.Subcommands.Add(SelectorCommands.Generate());
 root.Subcommands.Add(StatusCommand.Create());
 root.Subcommands.Add(StopCommand.Create());
 

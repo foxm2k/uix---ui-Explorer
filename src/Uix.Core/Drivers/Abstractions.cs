@@ -34,6 +34,15 @@ public interface IDriver
     /// <summary>The root the first segment is evaluated against (UIA: the desktop).</summary>
     ValueTask<INode> GetRootAsync(CancellationToken cancellationToken);
 
+    /// <summary>How the generator builds selectors for this driver's elements (key priority, anchor, volatile values).</summary>
+    GeneratorProfile Generation { get; }
+
+    /// <summary>
+    /// Path from the root down to and including <paramref name="node"/>, in the same tree view the searches use
+    /// (UIA: Control View); consecutive entries are parent and child.
+    /// </summary>
+    ValueTask<IReadOnlyList<INode>> GetPathAsync(INode node, CancellationToken cancellationToken);
+
     /// <summary>
     /// Candidates for <paramref name="segment"/> below <paramref name="context"/>: its children
     /// (<see cref="Combinator.Child"/>) or all its descendants (<see cref="Combinator.Descendant"/>), in document order.

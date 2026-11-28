@@ -169,6 +169,52 @@ internal sealed class DaemonRpcTarget(ClientSession session, DaemonServer server
         });
     }
 
+    [JsonRpcMethod(UixMethods.SelectorGenerate, UseSingleObjectParameterDeserialization = true)]
+    public Task<SelectorGenerateResult> SelectorGenerateAsync(SelectorGenerateParams request, CancellationToken cancellationToken = default)
+    {
+        RequireElementId(request.ElementId);
+        return GuardAsync(UixMethods.SelectorGenerate, () => GuardTargetAsync(() => server.Selectors.GenerateAsync(
+            request.ElementId, TimeSpan.FromMilliseconds(ProtocolLimits.GenerateTimeoutMs), cancellationToken)));
+    }
+
+    [JsonRpcMethod(UixMethods.SelectorModel, UseSingleObjectParameterDeserialization = true)]
+    public Task<SelectorModelResult> SelectorModelAsync(SelectorModelParams request, CancellationToken cancellationToken = default)
+    {
+        RequireElementId(request.ElementId);
+        if (request.Text is { } text)
+        {
+            RequireSelectorText(text);
+        }
+
+        return GuardAsync(UixMethods.SelectorModel, () => GuardTargetAsync(() => server.Selectors.ModelAsync(
+            request.ElementId, request.Text, TimeSpan.FromMilliseconds(ProtocolLimits.GenerateTimeoutMs), cancellationToken)));
+    }
+
+    [JsonRpcMethod(UixMethods.SelectorBuild, UseSingleObjectParameterDeserialization = true)]
+    public SelectorBuildResult SelectorBuild(SelectorBuildParams request)
+    {
+        var segments = request.Model.Segments;
+        if (segments.Count > ProtocolLimits.MaxModelSegments)
+        {
+            throw InvalidParams($"model.segments may contain at most {ProtocolLimits.MaxModelSegments} entries.");
+        }
+
+        foreach (var segment in segments)
+        {
+            if (segment is null || segment.Attributes is null || segment.Attributes.Any(a => a is null))
+            {
+                throw InvalidParams("model.segments and their attributes must not contain null entries.");
+            }
+
+            if (segment.Nth is < 1)
+            {
+                throw InvalidParams("nth is 1-based and must be at least 1.");
+            }
+        }
+
+        return server.Selectors.Build(request.Model);
+    }
+
     [JsonRpcMethod(UixMethods.HighlightShow, UseSingleObjectParameterDeserialization = true)]
     public Task<HighlightShowResult> HighlightShowAsync(HighlightShowParams request, CancellationToken cancellationToken = default)
     {
@@ -231,6 +277,18 @@ internal sealed class DaemonRpcTarget(ClientSession session, DaemonServer server
     {
         await server.Highlights.ClearAsync(request?.HighlightId).ConfigureAwait(false);
         return EmptyResult.Instance;
+    }
+
+    private static async Task<T> GuardTargetAsync<T>(Func<Task<T>> call)
+    {
+        try
+        {
+            return await call().ConfigureAwait(false);
+        }
+        catch (SelectorTargetException ex)
+        {
+            throw InvalidParams(ex.Message);
+        }
     }
 
     /// <summary><c>#RRGGBB</c> → 0xRRGGBB.</summary>

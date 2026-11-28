@@ -18,6 +18,12 @@ public sealed class UiaElementService(UiaDriver driver, ElementRegistry registry
     public NodeSummary Register(INode node) =>
         node is UiaNode uia ? Register(uia.Element) : throw new ArgumentException($"Not a UIA node: {node?.GetType().Name ?? "null"}.", nameof(node));
 
+    public async Task<INode> ResolveNodeAsync(string elementId, CancellationToken cancellationToken)
+    {
+        var element = Resolve(elementId);
+        return new UiaNode(await ForgetIfStale(elementId, driver.DescribeAsync(element, requestTimeout, cancellationToken)).ConfigureAwait(false));
+    }
+
     public async Task<NodeSummary> DescribeAsync(string elementId, CancellationToken cancellationToken)
     {
         var element = Resolve(elementId);

@@ -1,0 +1,169 @@
+using Uix.Core.Drivers;
+using Uix.Core.Selectors;
+using Uix.Core.Selectors.Generation;
+using Uix.Core.Selectors.Model;
+using Uix.Protocol.Dtos;
+using CoreFilterOp = Uix.Core.Selectors.FilterOp;
+using CoreModel = Uix.Core.Selectors.Model.SelectorModel;
+using CoreModelAttribute = Uix.Core.Selectors.Model.ModelAttribute;
+using CoreModelSegment = Uix.Core.Selectors.Model.ModelSegment;
+using FilterOp = Uix.Protocol.Dtos.FilterOp;
+using ModelAttribute = Uix.Protocol.Dtos.ModelAttribute;
+using ModelSegment = Uix.Protocol.Dtos.ModelSegment;
+using Diagnostic = Uix.Protocol.Dtos.Diagnostic;
+using DiagnosticSeverity = Uix.Protocol.Dtos.DiagnosticSeverity;
+using SelectorModel = Uix.Protocol.Dtos.SelectorModel;
+
+namespace Uix.Daemon.Selectors;
+
+/// <summary>The element cannot be addressed by a selector (e.g. the desktop root) → <c>InvalidParams</c>.</summary>
+public sealed class SelectorTargetException(string message) : Exception(message);
+
+/// <summary><c>selector.generate</c>, <c>selector.model</c>, <c>selector.build</c> (SPEC §5.5/§5.6).</summary>
+public sealed partial class SelectorService
+{
+    /// <exception cref="SelectorTargetException">The element is the root.</exception>
+    /// <exception cref="SelectorTimeoutException">Generation took longer than <paramref name="timeout"/>.</exception>
+    public async Task<SelectorGenerateResult> GenerateAsync(string elementId, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        // One budget for resolving the element, reading its path and generating (the picker relies on that bound).
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        budget.CancelAfter(timeout);
+        GenerationResult result;
+        try
+        {
+            var node = await elements.ResolveNodeAsync(elementId, budget.Token).ConfigureAwait(false);
+            result = await SelectorGenerator.GenerateAsync(node, elements.Drivers, budget.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new SelectorTimeoutException($"Generating a selector took longer than {timeout.TotalMilliseconds:0} ms.");
+        }
+        catch (UnaddressableElementException ex)
+        {
+            throw new SelectorTargetException(ex.Message);
+        }
+
+        return new SelectorGenerateResult
+        {
+            Text = result.Text,
+            Unique = result.Unique,
+            Alternatives = result.Alternatives,
+            Model = ToDto(result.Model, result.Chain),
+        };
+    }
+
+    /// <summary>Without <paramref name="text"/>: the generated selection. With it: the text mapped onto the element's chain.</summary>
+    public async Task<SelectorModelResult> ModelAsync(string elementId, string? text, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        if (text is null)
+        {
+            var generated = await GenerateAsync(elementId, timeout, cancellationToken).ConfigureAwait(false);
+            return new SelectorModelResult { Model = generated.Model, Diagnostics = [] };
+        }
+
+        var node = await elements.ResolveNodeAsync(elementId, cancellationToken).ConfigureAwait(false);
+        var driver = elements.Drivers.TryGet(node.Tech, out var d) ? d : throw new SelectorTargetException($"No driver for tech '{node.Tech}'.");
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        budget.CancelAfter(timeout);
+        IReadOnlyList<INode> path;
+        try
+        {
+            path = await driver.GetPathAsync(node, budget.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new SelectorTimeoutException($"Reading the element's ancestors took longer than {timeout.TotalMilliseconds:0} ms.");
+        }
+
+        if (path.Count < 2)
+        {
+            throw new SelectorTargetException("The root element itself cannot be addressed by a selector.");
+        }
+
+        var chain = path.Skip(1).ToArray();
+        var empty = SelectorModelMapper.Create(chain, driver);
+        var analysis = SelectorEngine.Analyze(text, elements.Drivers);
+        if (analysis.Ast is not { } ast || !analysis.Ok)
+        {
+            // Syntax or semantic errors (unknown key, invalid regex): report them; mapping needs an evaluable selector.
+            return new SelectorModelResult { Model = ToDto(empty, chain), Diagnostics = analysis.Diagnostics.Select(ToDto).ToArray() };
+        }
+
+        var (model, findings) = SelectorModelMapper.Map(ast, chain, empty, driver);
+        return new SelectorModelResult
+        {
+            Model = ToDto(model, chain),
+            Diagnostics = analysis.Diagnostics.Concat(findings).OrderBy(f => f.Span.Start).Select(ToDto).ToArray(),
+        };
+    }
+
+    public SelectorBuildResult Build(SelectorModel model)
+    {
+        var result = SelectorModelBuilder.Build(FromDto(model), elements.Drivers);
+        var diagnostics = result.Diagnostics.Select(ToDto).ToList();
+        if (result.Text.Length > Protocol.ProtocolLimits.MaxSelectorLength)
+        {
+            diagnostics.Add(new Diagnostic
+            {
+                Severity = DiagnosticSeverity.Error,
+                Code = "SelectorTooLong",
+                Message = $"The selector has {result.Text.Length} characters; selector.validate accepts at most {Protocol.ProtocolLimits.MaxSelectorLength}.",
+                Start = 0,
+                End = result.Text.Length,
+            });
+        }
+
+        return new SelectorBuildResult { Text = result.Text, Diagnostics = diagnostics };
+    }
+
+    private SelectorModel ToDto(CoreModel model, IReadOnlyList<INode> chain) => new()
+    {
+        Segments = model.Segments.Select((s, i) => new ModelSegment
+        {
+            ElementId = elements.Register(chain[i]).ElementId,
+            Included = s.Included,
+            Tech = s.Tech,
+            Role = s.Role,
+            Nth = s.Nth,
+            Attributes = s.Attributes.Select(a => new ModelAttribute
+            {
+                Key = a.Key,
+                Op = ToDto(a.Op),
+                Value = a.Value,
+                Included = a.Included,
+                CaseInsensitive = a.CaseInsensitive,
+                Volatile = a.Volatile ? true : null,
+            }).ToArray(),
+        }).ToArray(),
+    };
+
+    internal static CoreModel FromDto(SelectorModel model) => new(model.Segments.Select(s => new CoreModelSegment(
+        s.Included,
+        s.Tech,
+        s.Role,
+        s.Nth,
+        s.Attributes.Select(a => new CoreModelAttribute(a.Key, FromDto(a.Op), a.Value, a.Included, a.CaseInsensitive, a.Volatile ?? false)).ToArray())).ToArray());
+
+    internal static FilterOp ToDto(CoreFilterOp op) => op switch
+    {
+        CoreFilterOp.Equals => FilterOp.Eq,
+        CoreFilterOp.NotEquals => FilterOp.Ne,
+        CoreFilterOp.Regex => FilterOp.Regex,
+        CoreFilterOp.Contains => FilterOp.Contains,
+        CoreFilterOp.StartsWith => FilterOp.Prefix,
+        CoreFilterOp.EndsWith => FilterOp.Suffix,
+        _ => throw new ArgumentOutOfRangeException(nameof(op), op, null),
+    };
+
+    internal static CoreFilterOp FromDto(FilterOp op) => op switch
+    {
+        FilterOp.Eq => CoreFilterOp.Equals,
+        FilterOp.Ne => CoreFilterOp.NotEquals,
+        FilterOp.Regex => CoreFilterOp.Regex,
+        FilterOp.Contains => CoreFilterOp.Contains,
+        FilterOp.Prefix => CoreFilterOp.StartsWith,
+        FilterOp.Suffix => CoreFilterOp.EndsWith,
+        _ => throw new ArgumentOutOfRangeException(nameof(op), op, null),
+    };
+}

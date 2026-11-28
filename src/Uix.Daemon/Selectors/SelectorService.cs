@@ -27,7 +27,7 @@ public sealed class SelectorTimeoutException(string message) : TimeoutException(
 /// <c>selector.parse</c> and <c>selector.validate</c> on top of <see cref="Core"/> and the element service's drivers.
 /// Platform-independent: tests run it against <c>FakeTree</c>; the daemon against the UIA driver.
 /// </summary>
-public sealed class SelectorService(IElementService elements, HighlightService highlights)
+public sealed partial class SelectorService(IElementService elements, HighlightService highlights)
 {
     public SelectorParseResult Parse(string text)
     {

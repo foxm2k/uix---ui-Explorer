@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Uix TestApp (WPF)"
         AutomationProperties.AutomationId="MainWindow"
-        Width="460" Height="560" WindowStartupLocation="CenterScreen">
+        Width="460" Height="700" WindowStartupLocation="CenterScreen">
   <DockPanel Margin="12">
     <TextBlock DockPanel.Dock="Top" Margin="0,0,0,8" TextWrapping="Wrap"
                AutomationProperties.AutomationId="IntroText"
@@ -35,6 +35,28 @@
         <CheckBox Grid.Row="1" Grid.Column="1" Margin="0,6" Content="Subscribe to newsletter"
                   AutomationProperties.AutomationId="NewsletterCheckBox" />
       </Grid>
+    </GroupBox>
+
+    <!-- Generator cases (S4): a GUID aid that changes on every start (set in code), a numeric aid, the same name in two
+         groups, identical siblings. Buttons without AutomationId have no x:Name either (WPF would use it as AutomationId). -->
+    <GroupBox DockPanel.Dock="Top" Header="Generator" AutomationProperties.AutomationId="GeneratorGroup" Margin="0,0,0,8">
+      <StackPanel Margin="4">
+        <StackPanel Orientation="Horizontal">
+          <Button x:Name="VolatileButton" Content="Speichern" Margin="0,0,6,0" Padding="6,2" />
+          <Button AutomationProperties.AutomationId="4711" Content="Drucken" Margin="0,0,6,0" Padding="6,2" />
+          <GroupBox Header="Links" AutomationProperties.AutomationId="LeftGroup" Margin="0,0,6,0">
+            <Button Content="Übernehmen" Padding="6,2" />
+          </GroupBox>
+          <GroupBox Header="Rechts" AutomationProperties.AutomationId="RightGroup">
+            <Button Content="Übernehmen" Padding="6,2" />
+          </GroupBox>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+          <Button Content="Löschen" Margin="0,0,6,0" Padding="6,2" />
+          <Button Content="Löschen" Margin="0,0,6,0" Padding="6,2" />
+          <Button Content="Löschen" Padding="6,2" />
+        </StackPanel>
+      </StackPanel>
     </GroupBox>
 
     <!-- Regex-timeout bait: "(a+)+$" backtracks exponentially on a long run of 'a' followed by '!'. -->

@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using Uix.Daemon.Elements;
+using Uix.Daemon.Selectors;
 using Uix.Platform.Windows;
 using Uix.Platform.Windows.Input;
+using Uix.Protocol;
 using Uix.Protocol.Dtos;
 
 namespace Uix.Daemon.Picker;
@@ -11,7 +13,9 @@ namespace Uix.Daemon.Picker;
 /// Safety rule: whenever the owning client disconnects, the picker is cancelled immediately —
 /// hooks removed, overlay hidden (SPEC F1, ARCHITECTURE §7).
 /// </summary>
-public sealed class PickerService(IPickerPlatform platform, IElementService elements, IDaemonLog log) : IAsyncDisposable
+/// <param name="selectors">Generates the selector of <c>picker.picked</c>; <c>null</c> = no selector (tests).</param>
+public sealed class PickerService(IPickerPlatform platform, IElementService elements, IDaemonLog log, SelectorService? selectors = null)
+    : IAsyncDisposable
 {
     /// <summary>Minimum interval between two hover lookups (~60 Hz).</summary>
     public static readonly TimeSpan HoverInterval = TimeSpan.FromMilliseconds(16);
@@ -234,6 +238,26 @@ public sealed class PickerService(IPickerPlatform platform, IElementService elem
         }
     }
 
+    /// <summary>Selector for the picked element within a short budget; failures only cost the selector, never the pick.</summary>
+    private async Task<SelectorGenerateResult?> TryGenerateAsync(NodeSummary node)
+    {
+        if (selectors is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return await selectors.GenerateAsync(node.ElementId, TimeSpan.FromMilliseconds(ProtocolLimits.PickerGenerateTimeoutMs), CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"picker: no selector for the picked element ({ex.GetType().Name}: {ex.Message})");
+            return null;
+        }
+    }
+
     private async Task ShowAsync(NodeSummary node)
     {
         try
@@ -320,8 +344,15 @@ public sealed class PickerService(IPickerPlatform platform, IElementService elem
                 case OutcomeKind.Picked:
                     // The path is resolved only now, after hooks and overlay are gone (teardown first).
                     var ancestors = await TryGetPathAsync(outcome.Node!).ConfigureAwait(false);
-                    await session.Owner.NotifyPickedAsync(new PickerPickedNotification { Node = outcome.Node!, Ancestors = ancestors })
-                        .ConfigureAwait(false);
+                    var generated = await TryGenerateAsync(outcome.Node!).ConfigureAwait(false);
+                    await session.Owner.NotifyPickedAsync(new PickerPickedNotification
+                    {
+                        Node = outcome.Node!,
+                        Ancestors = ancestors,
+                        Selector = generated?.Text,
+                        Unique = generated?.Unique,
+                        Model = generated?.Model,
+                    }).ConfigureAwait(false);
                     break;
                 case OutcomeKind.Cancelled:
                     await session.Owner.NotifyCancelledAsync(outcome.Reason).ConfigureAwait(false);

@@ -187,6 +187,51 @@ public class SerializationContractTests
     }
 
     [Fact]
+    public void Selector_model_shape_and_filter_op_names()
+    {
+        var model = new SelectorModel
+        {
+            Segments =
+            [
+                new ModelSegment
+                {
+                    ElementId = "e:2", Included = true, Tech = "uia", Role = "window",
+                    Attributes = [new ModelAttribute { Key = "aid", Op = FilterOp.Eq, Value = "Main", Included = true, CaseInsensitive = false }],
+                },
+                new ModelSegment
+                {
+                    ElementId = "e:9", Included = false, Tech = "uia", Role = "button", Nth = 2,
+                    Attributes = [new ModelAttribute { Key = "aid", Op = FilterOp.Regex, Value = "x", Included = false, CaseInsensitive = true, Volatile = true }],
+                },
+            ],
+        };
+        Assert.Equal(
+            """{"segments":[{"elementId":"e:2","included":true,"tech":"uia","role":"window","attributes":[{"key":"aid","op":"eq","value":"Main","included":true,"caseInsensitive":false}]},""" +
+            """{"elementId":"e:9","included":false,"tech":"uia","role":"button","nth":2,"attributes":[{"key":"aid","op":"regex","value":"x","included":false,"caseInsensitive":true,"volatile":true}]}]}""",
+            Json(model));
+        Assert.Equal(["eq", "ne", "regex", "contains", "prefix", "suffix"], Enum.GetValues<FilterOp>().Select(v => Json(v).Trim('"')));
+        Assert.Throws<JsonException>(() => Parse<ModelAttribute>("""{"key":"aid","op":"equals","value":"x","included":true,"caseInsensitive":false}"""));
+        Assert.Throws<JsonException>(() => Parse<ModelSegment>("""{"included":true,"tech":"uia","role":"window","attributes":[]}"""));
+    }
+
+    [Fact]
+    public void Generate_model_build_and_picked_shapes()
+    {
+        var model = new SelectorModel { Segments = [] };
+        Assert.Equal("""{"elementId":"e:1"}""", Json(new SelectorGenerateParams { ElementId = "e:1" }));
+        Assert.Equal("""{"text":"window","unique":true,"alternatives":[],"model":{"segments":[]}}""",
+            Json(new SelectorGenerateResult { Text = "window", Unique = true, Alternatives = [], Model = model }));
+        Assert.Equal("""{"elementId":"e:1"}""", Json(new SelectorModelParams { ElementId = "e:1" }));
+        Assert.Equal("""{"model":{"segments":[]},"diagnostics":[]}""", Json(new SelectorModelResult { Model = model, Diagnostics = [] }));
+        Assert.Equal("""{"text":"","diagnostics":[]}""", Json(new SelectorBuildResult { Text = "", Diagnostics = [] }));
+
+        var node = new NodeSummary { ElementId = "e:2", Tech = "uia", Role = "button", Pid = 1, IsOffscreen = false };
+        Assert.EndsWith(""","ancestors":[],"selector":"window","unique":true,"model":{"segments":[]}}""",
+            Json(new PickerPickedNotification { Node = node, Ancestors = [], Selector = "window", Unique = true, Model = model }));
+        Assert.EndsWith(""","ancestors":[]}""", Json(new PickerPickedNotification { Node = node, Ancestors = [] }));
+    }
+
+    [Fact]
     public void Method_names_of_S3()
     {
         Assert.Equal("selector.parse", UixMethods.SelectorParse);

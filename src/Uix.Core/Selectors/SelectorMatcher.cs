@@ -5,7 +5,8 @@ using Uix.Core.Drivers;
 namespace Uix.Core.Selectors;
 
 /// <param name="RegexTimeout">Match timeout per <c>=~</c> evaluation, so expensive patterns cannot block the daemon.</param>
-public sealed record MatchOptions(TimeSpan RegexTimeout)
+/// <param name="StopAfter">Stop as soon as the last segment has this many matches (e.g. 2 for a uniqueness check).</param>
+public sealed record MatchOptions(TimeSpan RegexTimeout, int? StopAfter = null)
 {
     public static readonly TimeSpan DefaultRegexTimeout = TimeSpan.FromMilliseconds(200);
 
@@ -45,8 +46,10 @@ public static class SelectorMatcher
         var counts = new List<int>(plan.Count);
 
         IReadOnlyList<INode> contexts = [await plan[0].Driver.GetRootAsync(cancellationToken).ConfigureAwait(false)];
-        foreach (var step in plan)
+        for (var stepIndex = 0; stepIndex < plan.Count; stepIndex++)
         {
+            var step = plan[stepIndex];
+            var limit = stepIndex == plan.Count - 1 ? options.StopAfter : null;
             if (contexts.Count == 0)
             {
                 counts.Add(0);
@@ -58,6 +61,11 @@ public static class SelectorMatcher
             var skipped = new List<string>();
             foreach (var context in contexts)
             {
+                if (next.Count >= limit)
+                {
+                    break; // early exit: enough matches for the caller's question
+                }
+
                 cancellationToken.ThrowIfCancellationRequested();
                 var found = await step.Driver.FindAsync(context, step.Segment, step.Combinator, cancellationToken).ConfigureAwait(false);
                 skipped.AddRange(found.Skipped);
@@ -81,7 +89,7 @@ public static class SelectorMatcher
                         next.Add(candidate);
                     }
 
-                    if (step.Segment.Nth is not null)
+                    if (step.Segment.Nth is not null || next.Count >= limit)
                     {
                         break;
                     }
@@ -132,7 +140,8 @@ public static class SelectorMatcher
         return plan;
     }
 
-    private sealed class CompiledStep
+    /// <summary>Role and filter check of one segment (also used by the generator to evaluate candidates locally).</summary>
+    internal sealed class CompiledStep
     {
         private readonly string _role;
         private readonly StringComparison _roleComparison;

@@ -41,7 +41,7 @@ public sealed class CliDesktopTests : IDisposable
 
         var after = Uix("status");
         Assert.Equal(0, after.Exit);
-        Assert.Contains("capabilities: picker, tree, properties, selectors, highlight", after.Out);
+        Assert.Contains("capabilities: picker, tree, properties, selectors, highlight, generator", after.Out);
     }
 
     [Fact]

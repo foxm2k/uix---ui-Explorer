@@ -32,6 +32,9 @@ public interface IElementService
 
     /// <summary>Gives a node found by one of the <see cref="Drivers"/> an <c>elementId</c>.</summary>
     NodeSummary Register(INode node);
+
+    /// <summary>Fresh snapshot of a registered element as a node of its driver (for the generator).</summary>
+    Task<INode> ResolveNodeAsync(string elementId, CancellationToken cancellationToken);
 }
 
 /// <param name="IdentityKey">Stable per element; used to detect "hovered element changed".</param>

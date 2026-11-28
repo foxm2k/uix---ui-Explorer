@@ -1,0 +1,386 @@
+using Uix.Core.Drivers;
+using Uix.Core.Selectors.Model;
+
+namespace Uix.Core.Selectors.Generation;
+
+/// <summary>The element cannot be addressed by a selector (the root itself).</summary>
+public sealed class UnaddressableElementException(string message) : Exception(message);
+
+/// <summary>How the generated selector became unique (for diagnostics and tests).</summary>
+public enum GenerationStrategy
+{
+    /// <summary>Anchor plus attributes of the target.</summary>
+    Attributes,
+
+    /// <summary>An ancestor with stable attributes was added between anchor and target.</summary>
+    IntermediateAnchor,
+
+    /// <summary>Last resort: <c>:nth(n)</c>.</summary>
+    Nth,
+}
+
+/// <param name="Chain">The element's chain (top-level → target), parallel to <see cref="SelectorModel.Segments"/>.</param>
+/// <param name="Unique">The final selector was validated and matches exactly the target.</param>
+/// <param name="Alternatives">Up to three further unique selectors (other attribute choices).</param>
+public sealed record GenerationResult(
+    SelectorModel Model,
+    IReadOnlyList<INode> Chain,
+    string Text,
+    bool Unique,
+    IReadOnlyList<string> Alternatives,
+    GenerationStrategy Strategy);
+
+/// <summary>
+/// Generates a selector for one element (SPEC §5.5):
+/// <list type="number">
+/// <item>Anchor: the top-level segment with the profile's base keys (UIA: <c>process</c>) plus the first stable anchor key
+/// (UIA: <c>aid</c> or <c>class</c>); the profile can move it below a frame window (UWP). If the anchor matches several
+/// windows, further stable keys (<c>name</c>) narrow it.</item>
+/// <item>Target: attribute sets in priority order (single keys, role only, pairs, triple); only stable values are used.
+/// The candidates under the anchor are fetched <b>once</b> per role and every set is evaluated locally – no desktop scan.</item>
+/// <item>If no set is unique, the nearest ancestor with a stable attribute becomes an intermediate anchor.</item>
+/// <item>Last resort: <c>:nth(n)</c> (on the anchor too, if it is ambiguous).</item>
+/// <item>The result is always validated with a full evaluation that stops at the second match.</item>
+/// </list>
+/// </summary>
+public static class SelectorGenerator
+{
+    public const int MaxAlternatives = 3;
+
+    /// <summary>An intermediate-anchor key that matches more contexts than this is too weak to be worth the searches.</summary>
+    public const int MaxIntermediateContexts = 10;
+
+    public static async Task<GenerationResult> GenerateAsync(INode target, DriverRegistry drivers, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(drivers);
+        if (!drivers.TryGet(target.Tech, out var driver))
+        {
+            throw new NotSupportedException($"No driver for tech '{target.Tech}'.");
+        }
+
+        var path = await driver.GetPathAsync(target, cancellationToken).ConfigureAwait(false);
+        if (path.Count < 2)
+        {
+            throw new UnaddressableElementException("The root element itself cannot be addressed by a selector.");
+        }
+
+        return await new Run(driver, drivers, path[0], path.Skip(1).ToArray(), cancellationToken).ExecuteAsync().ConfigureAwait(false);
+    }
+
+    private sealed class Run(IDriver driver, DriverRegistry drivers, INode root, IReadOnlyList<INode> chain, CancellationToken ct)
+    {
+        private readonly GeneratorProfile _profile = driver.Generation;
+        private readonly Dictionary<string, IReadOnlyList<INode>> _candidates = new(StringComparer.Ordinal);
+        private readonly List<SelectorDiagnostic> _ignored = [];
+        private SelectorModel _model = SelectorModelMapper.Create(chain, driver);
+
+        private int Target => chain.Count - 1;
+
+        public async Task<GenerationResult> ExecuteAsync()
+        {
+            var anchor = Math.Clamp(_profile.FindAnchor(chain), 0, Target);
+            if (anchor > 0)
+            {
+                Include(0, StableKeys(chain[0], _profile.FrameKeys));
+            }
+
+            var anchorKeys = AnchorKeys(chain[anchor]);
+            Include(anchor, anchorKeys);
+            var contexts = await MatchPrefixAsync(anchor).ConfigureAwait(false);
+
+            // An ambiguous anchor (two windows of the same app) is narrowed with further stable keys, e.g. the title.
+            foreach (var key in _profile.AnchorKeys.Where(k => !anchorKeys.Contains(k) && _profile.IsStable(k, chain[anchor].GetAttribute(k))))
+            {
+                if (contexts.Count <= 1)
+                {
+                    break;
+                }
+
+                Include(anchor, [.. anchorKeys, key]);
+                var narrowed = await MatchPrefixAsync(anchor).ConfigureAwait(false);
+                if (narrowed.Count < contexts.Count && Contains(narrowed, chain[anchor]))
+                {
+                    anchorKeys = [.. anchorKeys, key];
+                    contexts = narrowed;
+                }
+                else
+                {
+                    Include(anchor, anchorKeys);
+                }
+            }
+
+            var strategy = GenerationStrategy.Attributes;
+            var alternatives = new List<string>();
+            if (anchor == Target)
+            {
+                if (contexts.Count != 1 || !Contains(contexts, chain[anchor]))
+                {
+                    await IncludeAnchorNthAsync(anchor, anchorKeys).ConfigureAwait(false);
+                    strategy = GenerationStrategy.Nth;
+                }
+            }
+            else
+            {
+                var sets = CandidateSets(chain[Target]);
+                var evaluations = await EvaluateAsync(contexts, anchor, Target, sets).ConfigureAwait(false);
+                var unique = evaluations.Where(e => e.Count == 1 && e.ContainsTarget).ToList();
+                if (unique.Count > 0)
+                {
+                    Include(Target, unique[0].Keys);
+                    alternatives.AddRange(unique.Skip(1).Take(MaxAlternatives).Select(u => TextWith(Target, u.Keys)));
+                }
+                else if (contexts.Count > 1 && await UniqueInOwnAnchorAsync(anchor, sets).ConfigureAwait(false) is { } own)
+                {
+                    // Unique within its own window, only the window is ambiguous: :nth on the anchor suffices.
+                    Include(Target, own.Keys);
+                    await IncludeAnchorNthAsync(anchor, anchorKeys).ConfigureAwait(false);
+                    strategy = GenerationStrategy.Nth;
+                }
+                else if (await TryIntermediateAnchorAsync(contexts, anchor, sets).ConfigureAwait(false))
+                {
+                    strategy = GenerationStrategy.IntermediateAnchor;
+                }
+                else if (evaluations.Where(e => e.ContainsTarget && e.Position >= 1).OrderBy(e => e.Count).FirstOrDefault() is { } best)
+                {
+                    // Last resort: the most selective set that still finds the target, plus its position.
+                    Include(Target, best.Keys, best.Position);
+                    if (contexts.Count > 1)
+                    {
+                        await IncludeAnchorNthAsync(anchor, anchorKeys).ConfigureAwait(false);
+                    }
+
+                    strategy = GenerationStrategy.Nth;
+                }
+                else
+                {
+                    // The target is not among the candidates (e.g. not a control element, or its subtree did not respond):
+                    // never invent a position that would point at another element. The validation reports "not unique".
+                    Include(Target, sets[0]);
+                }
+            }
+
+            var built = SelectorModelBuilder.Build(_model, drivers);
+            var isUnique = false;
+            if (built.Ast is { } ast)
+            {
+                var check = await SelectorMatcher.MatchAsync(ast, drivers, MatchOptions.Default with { StopAfter = 2 }, ct).ConfigureAwait(false);
+                isUnique = check.Matches.Count == 1 && check.Matches[0].Identity == chain[Target].Identity;
+            }
+
+            return new GenerationResult(_model, chain, built.Text, isUnique, alternatives, strategy);
+        }
+
+        private async Task<Evaluation?> UniqueInOwnAnchorAsync(int anchor, IReadOnlyList<string[]> sets) =>
+            (await EvaluateAsync([chain[anchor]], anchor, Target, sets).ConfigureAwait(false)).FirstOrDefault(e => e.Count == 1 && e.ContainsTarget);
+
+        /// <summary>The nearest ancestor (between anchor and target) with a stable key that makes the target unique below it.</summary>
+        private async Task<bool> TryIntermediateAnchorAsync(IReadOnlyList<INode> contexts, int anchor, IReadOnlyList<string[]> sets)
+        {
+            for (var i = Target - 1; i > anchor; i--)
+            {
+                foreach (var key in StableKeys(chain[i], _profile.TargetKeys))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var middle = await MatchNodesAsync(contexts, anchor, i, [key]).ConfigureAwait(false);
+                    if (!Contains(middle, chain[i]) || middle.Count > MaxIntermediateContexts)
+                    {
+                        continue;
+                    }
+
+                    var evaluations = await EvaluateAsync(middle, i, Target, sets).ConfigureAwait(false);
+                    if (evaluations.FirstOrDefault(e => e.Count == 1 && e.ContainsTarget) is { } unique)
+                    {
+                        Include(i, [key]);
+                        Include(Target, unique.Keys);
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// <c>:nth</c> on the anchor; <c>:nth</c> counts per context, so a frame segment above it (UWP) gets its own position too
+        /// (two identical frames would otherwise both yield their n-th content window).
+        /// </summary>
+        private async Task IncludeAnchorNthAsync(int anchor, string[] anchorKeys)
+        {
+            var previous = PreviousIncluded(anchor);
+            var context = previous < 0 ? root : chain[previous];
+            var evaluation = (await EvaluateAsync([context], previous, anchor, [anchorKeys]).ConfigureAwait(false))[0];
+            Include(anchor, anchorKeys, Math.Max(1, evaluation.Position));
+
+            if (previous >= 0)
+            {
+                var frameKeys = _model.Segments[previous].Attributes.Where(a => a.Included).Select(a => a.Key).ToArray();
+                var frame = (await EvaluateAsync([root], PreviousIncluded(previous), previous, [frameKeys]).ConfigureAwait(false))[0];
+                Include(previous, frameKeys, Math.Max(1, frame.Position));
+            }
+        }
+
+        /// <summary>Counts per attribute set below <paramref name="contexts"/>; candidates are fetched once per context.</summary>
+        private async Task<List<Evaluation>> EvaluateAsync(IReadOnlyList<INode> contexts, int previous, int index, IReadOnlyList<string[]> sets)
+        {
+            var perContext = new List<(INode Context, IReadOnlyList<INode> Candidates)>(contexts.Count);
+            foreach (var context in contexts)
+            {
+                perContext.Add((context, await CandidatesAsync(context, previous, index).ConfigureAwait(false)));
+            }
+
+            var own = previous < 0 ? root : chain[previous];
+            var result = new List<Evaluation>(sets.Count);
+            foreach (var keys in sets)
+            {
+                var predicate = Predicate(index, keys);
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                var position = 0;
+                foreach (var (context, candidates) in perContext)
+                {
+                    var n = 0;
+                    foreach (var candidate in candidates)
+                    {
+                        if (!predicate.Matches(candidate, _ignored))
+                        {
+                            continue;
+                        }
+
+                        n++;
+                        seen.Add(candidate.Identity);
+                        if (position == 0 && context.Identity == own.Identity && candidate.Identity == chain[index].Identity)
+                        {
+                            position = n;
+                        }
+                    }
+                }
+
+                result.Add(new Evaluation(keys, seen.Count, seen.Contains(chain[index].Identity), position));
+            }
+
+            return result;
+        }
+
+        /// <summary>Nodes matching chain[index] with <paramref name="keys"/>; the keys go to the driver as native filters.</summary>
+        private async Task<IReadOnlyList<INode>> MatchNodesAsync(IReadOnlyList<INode> contexts, int previous, int index, string[] keys)
+        {
+            var predicate = Predicate(index, keys);
+            var combinator = previous == index - 1 ? Combinator.Child : Combinator.Descendant;
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var result = new List<INode>();
+            foreach (var context in contexts)
+            {
+                ct.ThrowIfCancellationRequested();
+                var found = await driver.FindAsync(context, predicate.Segment, combinator, ct).ConfigureAwait(false);
+                foreach (var candidate in found.Candidates)
+                {
+                    if (predicate.Matches(candidate, _ignored) && seen.Add(candidate.Identity))
+                    {
+                        result.Add(candidate);
+                    }
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Candidates of chain[<paramref name="index"/>]'s role below a context, with the combinator the built selector will use
+        /// (<c>&gt;</c> for direct neighbours), so counts and <c>:nth</c> positions match the final evaluation. Cached.
+        /// </summary>
+        private async Task<IReadOnlyList<INode>> CandidatesAsync(INode context, int previous, int index)
+        {
+            var combinator = previous == index - 1 ? Combinator.Child : Combinator.Descendant;
+            var cacheKey = $"{context.Identity}|{index}|{combinator}";
+            if (!_candidates.TryGetValue(cacheKey, out var candidates))
+            {
+                ct.ThrowIfCancellationRequested();
+                var segment = new Segment(null, _model.Segments[index].Role, [], null, default, default);
+                candidates = (await driver.FindAsync(context, segment, combinator, ct).ConfigureAwait(false)).Candidates;
+                _candidates[cacheKey] = candidates;
+            }
+
+            return candidates;
+        }
+
+        private async Task<IReadOnlyList<INode>> MatchPrefixAsync(int index)
+        {
+            var ast = SelectorModelBuilder.ToAst(_model, index)!;
+            return (await SelectorMatcher.MatchAsync(ast, drivers, MatchOptions.Default, ct).ConfigureAwait(false)).Matches;
+        }
+
+        private SelectorMatcher.CompiledStep Predicate(int index, string[] keys)
+        {
+            var node = chain[index];
+            var filters = keys.Select(k => new Filter(k, FilterOp.Equals, node.GetAttribute(k) ?? "", false, default, default, default)).ToArray();
+            var segment = new Segment(null, _model.Segments[index].Role, filters, null, default, default);
+            return new SelectorMatcher.CompiledStep(new Step(Combinator.Descendant, segment), driver, MatchOptions.Default);
+        }
+
+        /// <summary>Single keys in priority order, then role only, then pairs, then all three (SPEC §5.5: minimal set).</summary>
+        private List<string[]> CandidateSets(INode node)
+        {
+            var stable = StableKeys(node, _profile.TargetKeys);
+            var sets = stable.Select(k => new[] { k }).ToList();
+            sets.Add([]);
+            for (var i = 0; i < stable.Length; i++)
+            {
+                for (var j = i + 1; j < stable.Length; j++)
+                {
+                    sets.Add([stable[i], stable[j]]);
+                }
+            }
+
+            if (stable.Length >= 3)
+            {
+                sets.Add(stable);
+            }
+
+            return sets;
+        }
+
+        private string[] AnchorKeys(INode node)
+        {
+            var keys = _profile.AnchorBaseKeys.Where(k => !string.IsNullOrEmpty(node.GetAttribute(k))).ToList();
+            if (_profile.AnchorKeys.FirstOrDefault(k => !keys.Contains(k) && _profile.IsStable(k, node.GetAttribute(k))) is { } extra)
+            {
+                keys.Add(extra);
+            }
+
+            return [.. keys];
+        }
+
+        private string[] StableKeys(INode node, IEnumerable<string> keys) =>
+            keys.Where(k => _profile.IsStable(k, node.GetAttribute(k))).ToArray();
+
+        private void Include(int index, IReadOnlyCollection<string> keys, int? nth = null) =>
+            _model = _model.With(index, s => s.WithAttributes(a => a with { Included = keys.Contains(a.Key) }) with { Included = true, Nth = nth });
+
+        private string TextWith(int index, string[] keys)
+        {
+            var saved = _model;
+            Include(index, keys);
+            var text = SelectorModelBuilder.Build(_model, drivers).Text;
+            _model = saved;
+            return text;
+        }
+
+        private int PreviousIncluded(int index)
+        {
+            for (var i = index - 1; i >= 0; i--)
+            {
+                if (_model.Segments[i].Included)
+                {
+                    return i;
+                }
+            }
+
+            return -1;
+        }
+
+        private static bool Contains(IReadOnlyList<INode> nodes, INode node) => nodes.Any(n => n.Identity == node.Identity);
+    }
+
+    /// <param name="Position">1-based position of the target among the matches in its own context (0 = not found there).</param>
+    private sealed record Evaluation(string[] Keys, int Count, bool ContainsTarget, int Position);
+}

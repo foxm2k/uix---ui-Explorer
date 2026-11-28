@@ -13,6 +13,9 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         BigList.ItemsSource = Enumerable.Range(1, BigListCount).Select(i => $"Zeile {i:000}").ToArray();
+
+        // A generated id like many frameworks produce: different on every start, so a selector must not use it.
+        System.Windows.Automation.AutomationProperties.SetAutomationId(VolatileButton, Guid.NewGuid().ToString());
     }
 
     /// <summary>Blocks the UI thread, so UIA calls into this app hang (watchdog / Timeout tests).</summary>

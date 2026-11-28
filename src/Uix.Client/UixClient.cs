@@ -126,6 +126,16 @@ public sealed class UixClient : IAsyncDisposable
     public Task<SelectorValidateResult> SelectorValidateAsync(SelectorValidateParams request, CancellationToken cancellationToken = default) =>
         InvokeAsync<SelectorValidateResult>(UixMethods.SelectorValidate, request, cancellationToken);
 
+    public Task<SelectorGenerateResult> SelectorGenerateAsync(string elementId, CancellationToken cancellationToken = default) =>
+        InvokeAsync<SelectorGenerateResult>(UixMethods.SelectorGenerate, new SelectorGenerateParams { ElementId = elementId }, cancellationToken);
+
+    /// <param name="text">Selector text to map onto the element ("re-link"); <c>null</c> = the generated selection.</param>
+    public Task<SelectorModelResult> SelectorModelAsync(string elementId, string? text = null, CancellationToken cancellationToken = default) =>
+        InvokeAsync<SelectorModelResult>(UixMethods.SelectorModel, new SelectorModelParams { ElementId = elementId, Text = text }, cancellationToken);
+
+    public Task<SelectorBuildResult> SelectorBuildAsync(SelectorModel model, CancellationToken cancellationToken = default) =>
+        InvokeAsync<SelectorBuildResult>(UixMethods.SelectorBuild, new SelectorBuildParams { Model = model }, cancellationToken);
+
     public Task<HighlightShowResult> HighlightShowAsync(HighlightShowParams request, CancellationToken cancellationToken = default) =>
         InvokeAsync<HighlightShowResult>(UixMethods.HighlightShow, request, cancellationToken);
 

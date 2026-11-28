@@ -34,9 +34,9 @@ public sealed class DaemonServer : IAsyncDisposable
         Options = options ?? throw new ArgumentNullException(nameof(options));
         Elements = elements ?? throw new ArgumentNullException(nameof(elements));
         Log = log ?? NullLog.Instance;
-        Picker = new PickerService(platform, elements, Log);
         Highlights = new HighlightService(highlight ?? NullHighlightPlatform.Instance, Log);
         Selectors = new SelectorService(elements, Highlights);
+        Picker = new PickerService(platform, elements, Log, Selectors);
     }
 
     public DaemonServerOptions Options { get; }
