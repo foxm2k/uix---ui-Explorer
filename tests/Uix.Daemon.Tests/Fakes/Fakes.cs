@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Threading.Channels;
+using Uix.Daemon.Elements;
 using Uix.Daemon.Picker;
+using Uix.Driver.Uia;
 using Uix.Platform.Windows;
 using Uix.Platform.Windows.Input;
 using Uix.Protocol.Dtos;
@@ -78,14 +80,38 @@ internal sealed class FakeInput : IPickerInput
     }
 }
 
-/// <summary>Screen = vertical strip of 100px-high elements: y 0–99 → "el0", 100–199 → "el1", …; y &lt; 0 → nothing.</summary>
-internal sealed class FakeLocator : IElementLocator
+/// <summary>
+/// Fake element tree: desktop <c>e:1</c> → window <c>e:2</c> → <see cref="ChildCount"/> buttons <c>e:100</c>, <c>e:101</c>, …
+/// Screen = vertical strip of 100px-high buttons: y 0–99 → button 0, 100–199 → button 1, …; y &lt; 0 → nothing.
+/// </summary>
+internal sealed class FakeElementService : IElementService
 {
+    public const string DesktopId = "e:1";
+    public const string WindowId = "e:2";
+
     public Func<int, int, Task<LocatedNode?>>? Override { get; set; }
+
+    /// <summary>Thrown by tree/property calls for that elementId (e.g. a stale, elevated or hung element).</summary>
+    public ConcurrentDictionary<string, Exception> Failures { get; } = new();
+
+    public int ChildCount { get; set; } = 5;
+
+    public ConcurrentQueue<(string Method, string ElementId, TreeView View)> Calls { get; } = new();
+
+    public static NodeSummary Desktop { get; } = new()
+    {
+        ElementId = DesktopId, Tech = "uia", Role = "pane", Name = "Desktop 1", ClassName = "#32769", Pid = 4, IsOffscreen = false,
+    };
+
+    public static NodeSummary Window { get; } = new()
+    {
+        ElementId = WindowId, Tech = "uia", Role = "window", Name = "Fake App", AutomationId = "FakeWindow", Pid = 4242,
+        Process = "fake.exe", Rect = new Rect(0, 0, 800, 600), IsOffscreen = false,
+    };
 
     public static NodeSummary NodeFor(int index) => new()
     {
-        ElementId = $"e:{index}",
+        ElementId = $"e:{100 + index}",
         Tech = "uia",
         Role = "button",
         Name = $"Element {index}",
@@ -111,6 +137,68 @@ internal sealed class FakeLocator : IElementLocator
         var index = y / 100;
         return Task.FromResult<LocatedNode?>(new LocatedNode(NodeFor(index), $"fake:{index}"));
     }
+
+    public Task<IReadOnlyList<NodeSummary>> GetRootsAsync(TreeView view, CancellationToken cancellationToken)
+    {
+        Calls.Enqueue(("roots", "", view));
+        return Task.FromResult<IReadOnlyList<NodeSummary>>([Desktop]);
+    }
+
+    public Task<ChildrenPage> GetChildrenAsync(string elementId, TreeView view, int offset, int limit, CancellationToken cancellationToken)
+    {
+        Calls.Enqueue(("children", elementId, view));
+        Check(elementId);
+        IReadOnlyList<NodeSummary> all = elementId switch
+        {
+            DesktopId => [Window],
+            WindowId => Enumerable.Range(0, ChildCount).Select(NodeFor).ToArray(),
+            _ => [],
+        };
+        return Task.FromResult(new ChildrenPage(all.Skip(offset).Take(limit).ToArray(), all.Count));
+    }
+
+    public Task<IReadOnlyList<NodeSummary>> GetPathAsync(string elementId, TreeView view, CancellationToken cancellationToken)
+    {
+        Calls.Enqueue(("path", elementId, view));
+        Check(elementId);
+        IReadOnlyList<NodeSummary> path = elementId switch
+        {
+            DesktopId => [Desktop],
+            WindowId => [Desktop, Window],
+            _ => [Desktop, Window, NodeFor(int.Parse(elementId[2..], System.Globalization.CultureInfo.InvariantCulture) - 100)],
+        };
+        return Task.FromResult(path);
+    }
+
+    public Task<ElementPropertiesResult> GetPropertiesAsync(string elementId, CancellationToken cancellationToken)
+    {
+        Calls.Enqueue(("properties", elementId, TreeView.Control));
+        Check(elementId);
+        return Task.FromResult(new ElementPropertiesResult
+        {
+            Properties =
+            [
+                new Property { Name = "AutomationId", Value = "el0", ValueType = PropertyValueType.String },
+                new Property { Name = "IsEnabled", Value = "true", ValueType = PropertyValueType.Bool },
+            ],
+            Patterns = ["Invoke"],
+        });
+    }
+
+    private void Check(string elementId)
+    {
+        if (Failures.TryGetValue(elementId, out var failure))
+        {
+            throw failure;
+        }
+
+        var known = elementId is DesktopId or WindowId ||
+                    (int.TryParse(elementId.AsSpan(2), System.Globalization.CultureInfo.InvariantCulture, out var n) && n >= 100 && n < 100 + ChildCount);
+        if (!known)
+        {
+            throw new ElementStaleException($"Unknown or expired elementId '{elementId}'.");
+        }
+    }
 }
 
 internal sealed class FakePickerClient(int id) : IPickerClient
@@ -134,9 +222,9 @@ internal sealed class FakePickerClient(int id) : IPickerClient
         return Task.CompletedTask;
     }
 
-    public Task NotifyPickedAsync(NodeSummary node)
+    public Task NotifyPickedAsync(PickerPickedNotification notification)
     {
-        Notifications.Writer.TryWrite(new PickerPickedNotification { Node = node });
+        Notifications.Writer.TryWrite(notification);
         return Task.CompletedTask;
     }
 

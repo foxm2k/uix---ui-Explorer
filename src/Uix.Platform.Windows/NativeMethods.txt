@@ -75,3 +75,12 @@ OpenProcess
 QueryFullProcessImageName
 CloseHandle
 GetWindowRect
+
+// Process integrity (UIPI detection)
+GetCurrentProcess
+OpenProcessToken
+GetTokenInformation
+GetSidSubAuthority
+GetSidSubAuthorityCount
+TOKEN_MANDATORY_LABEL
+WIN32_ERROR

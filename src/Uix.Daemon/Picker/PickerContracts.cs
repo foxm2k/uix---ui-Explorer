@@ -26,16 +26,6 @@ public interface IPickerInput
     Task StopAsync();
 }
 
-/// <summary>Finds the element under a screen point (real implementation: UIA driver + element registry).</summary>
-public interface IElementLocator
-{
-    /// <returns><c>null</c> if there is no (non-excluded) element at that point.</returns>
-    Task<LocatedNode?> FromPointAsync(int x, int y, CancellationToken cancellationToken);
-}
-
-/// <param name="IdentityKey">Stable per element; used to detect "hovered element changed".</param>
-public sealed record LocatedNode(NodeSummary Node, string IdentityKey);
-
 /// <summary>The client that started the picker and receives its notifications.</summary>
 public interface IPickerClient
 {
@@ -43,7 +33,7 @@ public interface IPickerClient
 
     Task NotifyHoverAsync(NodeSummary node);
 
-    Task NotifyPickedAsync(NodeSummary node);
+    Task NotifyPickedAsync(PickerPickedNotification notification);
 
     Task NotifyCancelledAsync(PickerCancelReason reason);
 }

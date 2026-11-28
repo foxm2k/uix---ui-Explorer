@@ -1,3 +1,4 @@
+using System.IO.Pipes;
 using StreamJsonRpc;
 using Uix.Daemon.Picker;
 using Uix.Protocol;
@@ -15,7 +16,7 @@ internal sealed class ClientSession : IPickerClient, IAsyncDisposable
     {
         Id = id;
         _stream = stream;
-        _rpc = UixWire.CreateRpc(stream);
+        _rpc = UixServerRpc.Create(stream);
         _rpc.AddLocalRpcTarget(new DaemonRpcTarget(this, server), new JsonRpcTargetOptions { AllowNonPublicInvocation = false });
         Completion = _rpc.Completion.ContinueWith(static _ => { }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
@@ -32,16 +33,39 @@ internal sealed class ClientSession : IPickerClient, IAsyncDisposable
     public Task NotifyHoverAsync(NodeSummary node) =>
         _rpc.NotifyWithParameterObjectAsync(UixMethods.PickerHover, new PickerHoverNotification { Node = node });
 
-    public Task NotifyPickedAsync(NodeSummary node) =>
-        _rpc.NotifyWithParameterObjectAsync(UixMethods.PickerPicked, new PickerPickedNotification { Node = node });
+    public Task NotifyPickedAsync(PickerPickedNotification notification) =>
+        _rpc.NotifyWithParameterObjectAsync(UixMethods.PickerPicked, notification);
 
     public Task NotifyCancelledAsync(PickerCancelReason reason) =>
         _rpc.NotifyWithParameterObjectAsync(UixMethods.PickerCancelled, new PickerCancelledNotification { Reason = reason });
 
+    /// <summary>Upper bound for letting the client read what was sent last (e.g. <c>picker.cancelled</c> on shutdown).</summary>
+    internal static readonly TimeSpan DrainTimeout = TimeSpan.FromMilliseconds(500);
+
     public async ValueTask DisposeAsync()
     {
+        // Closing a named pipe right after writing can discard bytes the client has not read yet; wait (bounded)
+        // until the client has drained the pipe, as Windows recommends before disconnecting a pipe server.
+        await DrainAsync().ConfigureAwait(false);
         _rpc.Dispose();
         await _stream.DisposeAsync().ConfigureAwait(false);
         await Completion.ConfigureAwait(false);
+    }
+
+    private async Task DrainAsync()
+    {
+        if (_stream is not NamedPipeServerStream { IsConnected: true } pipe)
+        {
+            return;
+        }
+
+        try
+        {
+            await Task.Run(pipe.WaitForPipeDrain).WaitAsync(DrainTimeout).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException or ObjectDisposedException or InvalidOperationException)
+        {
+            // Client gone or not reading: close anyway (the blocked drain ends when the handle is closed).
+        }
     }
 }

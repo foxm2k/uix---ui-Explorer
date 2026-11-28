@@ -1,5 +1,5 @@
 # Architektur – Uix
-Status: v0.2 · 2026-11-28 · ergänzt `SPEC.md` (das *Was*) um das *Wie*
+Status: v0.3 · 2026-11-28 · ergänzt `SPEC.md` (das *Was*) um das *Wie*
 
 ## 1. Überblick
 
@@ -50,8 +50,9 @@ tests/
   TestApps/              Uix.TestApp.Wpf, Uix.TestApp.WinForms (bekannte AutomationIds, dynamische Fälle)
 ```
 
-**Stand S1:** Angelegt sind `Protocol`, `Platform.Windows`, `Driver.Uia`, `Daemon`, `Client`, `Cli`, die WPF-TestApp und die Testprojekte
-`Uix.Protocol.Tests`, `Uix.Platform.Windows.Tests`, `Uix.Driver.Uia.Tests`, `Uix.Daemon.Tests` (gemeinsame Helfer in `tests/Shared`).
+**Stand S2:** Angelegt sind `Protocol`, `Platform.Windows`, `Driver.Uia`, `Daemon`, `Client`, `Cli`, die TestApps `Uix.TestApp.Wpf` und
+`Uix.TestApp.WinForms` und die Testprojekte `Uix.Protocol.Tests`, `Uix.Platform.Windows.Tests`, `Uix.Driver.Uia.Tests`, `Uix.Daemon.Tests`
+(gemeinsame Helfer in `tests/Shared`).
 `Uix.Core` folgt mit S3, `Inspector`/`inspector-web`/`tools/SchemaExport` mit S5, `Uix.Mcp` mit S9.
 
 **Abhängigkeitsrichtung:** `Core` ← `Driver.Uia` ← `Daemon`; `Driver.Uia` → `Platform.Windows` (Prozessnamen, Geometrie) und
@@ -134,17 +135,44 @@ interface INode
    - `ConnectionTimeout` und `TransactionTimeout` der Automation sind gesetzt (Start: 2 s und 5 s).
    - Ein Watchdog (`WorkerDispatcher`) greift ein, wenn ein Aufruf hängt (z. B. weil die Ziel-App eingefroren ist): Der Worker wird aufgegeben, ein neuer gestartet, und noch wartende Aufträge ziehen dorthin um. Sind 3 Worker gleichzeitig blockiert, schlagen neue Aufrufe sofort mit `Timeout` fehl. Der Request liefert `Timeout`, der Daemon lebt weiter. UIA-Elemente sind MTA-Objekte und bleiben auch nach einem Worker-Wechsel gültig.
    - Hit-Tests (`ElementFromPoint`) werden auf die Control View normalisiert; text/image ohne AutomationId in klickbaren Controls werden zum Control hochgezogen.
+     „IsControlElement nicht unterstützt“ gilt als `true` (UIA-Default).
+   - **Kinder** (`tree.children`): ein einziger UIA-Aufruf pro Liste – `GetUpdatedCache` mit `TreeScope.Element | Children`, `TreeFilter` = Bedingung
+     der View (Control: `IsControlElement`, Content: `IsContentElement`, Raw: `true`) und genau den Properties eines `NodeSummary`. Der Tree-Filter
+     hat dieselbe Semantik wie der Walker der View (Nicht-Treffer werden übersprungen, ihre passenden Nachfahren hochgezogen), anders als
+     `FindAll(Children, condition)`. Alle Kinder kommen in einem Aufruf; nur die angefragte Seite bekommt `elementId`s.
+   - **Pfad** (`tree.ancestors`): Walker der View mit aktivem Element-Cache (ein Roundtrip pro Ebene), Tiefe ≤ 256.
+   - **Properties** (`element.properties`): ein CacheRequest mit allen FlaUI bekannten Element- und Pattern-Properties plus den
+     Pattern-Availability-Properties – ein Roundtrip. Pattern-Properties kommen roh (Zahl) und werden über FlaUIs typisierte Pattern-Interfaces
+     in Enums gewandelt.
+   - **Fehlerabbildung** im Worker: `ElementNotAvailable`/RPC-„Server weg“ → `ElementStaleException`; `UIA_E_TIMEOUT` → `TimeoutException`;
+     `E_ACCESSDENIED` → `ElementAccessDeniedException`. Vor `tree.children` prüft der Treiber die Integritätsstufe des Element-Prozesses
+     (`ProcessIntegrity`, Token-Abfrage; nicht abfragbar = höher). Ist sie höher als die des Daemons, gibt es `AccessDenied` statt eines
+     leeren oder unvollständigen Baums. Der Desktop selbst (gehört `csrss.exe`) ist ausgenommen.
 3. **Win32-UI-Thread** betreibt die Message-Loop für die Overlay-Fenster und die `WH_MOUSE_LL`/`WH_KEYBOARD_LL`-Hooks.
    - Hook-Callbacks führen nur die reine Entscheidungslogik `PickerInputFilter` aus, schreiben Bewegungen in einen „latest-wins“-Channel (Kapazität 1) und Klick/Esc in einen zweiten Channel und kehren sofort zurück. Sonst entfernt Windows den Hook stillschweigend (`LowLevelHooksTimeout`).
    - Geschluckt werden der Linksklick samt Button-Up und `Esc` samt Key-Up; künstlich injizierte Eingaben (`LLMHF_INJECTED`) laufen immer durch. Beim Beenden warten die Hooks höchstens 500 ms auf ein noch ausstehendes Up, damit die Ziel-App nie ein verwaistes Button-Up sieht.
    - Auf diesem Thread werden **keine** UIA-Aufrufe gemacht, weil ein UIA-Client auf einem Thread mit eigenen Fenstern Deadlocks riskiert.
    - Overlay-Befehle kommen über eine Queue mit `PostThreadMessage`-Wakeup an.
 
+### 6.1 Handle-Registry und Fehlerpfad
+- `ElementRegistry` (Daemon) bildet `e:<n>` auf das native Element ab, ein Eintrag pro Identität (UIA-RuntimeId). Harte Obergrenze 4096
+  Einträge, LRU-Verdrängung; verdrängte oder entfernte Einträge geben die Referenz sofort frei, damit der COM-Proxy freigegeben werden kann.
+  Ids werden nie wiederverwendet.
+- `IElementService` (Daemon) ist die Schicht zwischen RPC bzw. Picker und Treiber. Die Windows-Implementierung `UiaElementService` registriert
+  jedes zurückgegebene Element und entfernt ein Element, sobald der Treiber `ElementStale` meldet. Tests ersetzen den Service durch einen
+  Fake-Baum.
+- `DaemonRpcTarget` prüft die Parameter (`InvalidParams`) und bildet Treiberfehler auf Protokollcodes ab. `UixServerRpc` macht aus
+  `JsonException`s bei der (späten) Parameter-Deserialisierung ebenfalls `InvalidParams`.
+- `UixClient` normalisiert alle Fehlerantworten zu `UixRpcException.Code`, weil der StreamJsonRpc-Client einige Codes des Server-Bereichs
+  (-32003, -32602) als eigene Ausnahmetypen interpretiert.
+
 ## 7. Picker-Ablauf
 
 1. Der Client ruft `picker.start` auf. Läuft schon ein Picker (anderer Client), antwortet der Daemon mit `PickerBusy`. Sonst installiert er die Hooks.
 2. Bei Mausbewegungen werden die Koordinaten zusammengefasst und der Worker ruft gedrosselt auf ca. 60 Hz `ElementFromPoint` auf. Bei einem neuen Element (RuntimeId verglichen) wird das Overlay mit dem Label „role · name“ verschoben, und es geht `picker.hover` an den startenden Client.
-3. Bei einem Linksklick wird das Down-*und*-Up-Ereignis geschluckt. Danach folgen `selector.generate` und die Notification `picker.picked` mit Element, Vorfahren, Selektor und Modell.
+3. Bei einem Linksklick wird das Down-*und*-Up-Ereignis geschluckt. Erst nach dem Abbau von Hooks und Overlay wird der Pfad (`ancestors`, Control View)
+   ermittelt; danach folgt die Notification `picker.picked` mit Element und Pfad (ab S4 auch Selektor und Modell). Schlägt die Pfadermittlung
+   fehl, ist `ancestors` leer – der Pick selbst gilt trotzdem.
 4. `Esc` löst `picker.cancelled` aus. Mit `F2` friert der Picker 3 s ein (Should, S8).
 5. **Sicherheitsregel:** Endet die Pipe-Verbindung des startenden Clients (Strg+C, Crash, Kill) oder schlägt eine Notification an ihn fehl, beendet der Daemon den Picker sofort: erst Hooks aushängen und Overlay verstecken, dann ggf. benachrichtigen. Gleiches gilt für den Daemon-Shutdown (`reason: "shutdown"`).
 6. Der Picker darf sich nicht selbst treffen: Overlays sind für Hit-Tests unsichtbar (`WS_DISABLED`, Color-Key). Zusätzlich verwirft der Treiber Treffer aus dem eigenen Prozess (`UiaDriverOptions.ExcludedProcessIds`).
@@ -155,9 +183,10 @@ interface INode
 |---|---|
 | Gemischte DPI-Werte, falsche Rechtecke | PerMonitorV2 per Manifest, intern nur physische Pixel, Testmatrix mit 100 %/150 % auf zwei Monitoren |
 | UWP-Apps: Das Top-Level-Fenster gehört `ApplicationFrameHost.exe` | `process` wird pro Element aus der eigenen ProcessId aufgelöst. Der Generator verankert am Content-Fenster der App |
-| Elevated Ziel-Apps (UIPI) | Erkennen und den Fehler `AccessDenied` mit Hinweis zurückgeben, statt leere Bäume zu zeigen |
+| Elevated Ziel-Apps (UIPI) | Integritätsstufe des Element-Prozesses prüfen (`ProcessIntegrity`) und bei `tree.children` den Fehler `AccessDenied` mit Hinweis zurückgeben, statt leere Bäume zu zeigen |
 | Langsame `>>`-Suchen in großen Bäumen | Exakte Filter werden als UIA-Bedingungen delegiert. Dazu Timeout, Abbruch und `maxResults` |
-| Hängende Ziel-App blockiert den Worker | Timeouts und Watchdog (§6) |
+| Hängende Ziel-App blockiert den Worker | Timeouts und Watchdog (§6). Gemessen: Eine hängende WPF-App liefert nach ~5 s `Timeout`. Danach ist der Desktop-Baum sofort abfragbar (UIA überspringt hängende Top-Level-Fenster). Weil der Worker serialisiert, warten **gleichzeitige** Requests an andere Apps bis zu diesem Timeout |
+| Große Container (`tree.children`) | Ein gecachter UIA-Aufruf pro Liste (§6). Die Dauer bestimmt dann fast nur der Provider (WPF-ListBox mit 500 Einträgen: ~220 ms, Uix-Anteil < 5 %) |
 | Low-Level-Hook wird von Windows entfernt | Callbacks minimal halten; Health-Check, der einen verlorenen Hook erkennt und den Picker sauber beendet |
 | Schema-Drift zwischen C# und TS | Generierte Dateien eingecheckt plus Contract-Test „Export ist aktuell“ |
 

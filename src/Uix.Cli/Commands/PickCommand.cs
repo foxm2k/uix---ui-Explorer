@@ -32,10 +32,11 @@ internal static class PickCommand
             var done = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
             var output = new Lock();
 
-            client.PickerHover += n => Print(output, json, "hover", n, () => "  hover   " + Describe(n.Node));
+            client.PickerHover += n => Print(output, json, "hover", n, () => "  hover   " + CliOutput.Describe(n.Node));
             client.PickerPicked += n =>
             {
-                Print(output, json, "picked", n, () => "picked:  " + Describe(n.Node) + Environment.NewLine +
+                Print(output, json, "picked", n, () => "picked:  " + CliOutput.Describe(n.Node) + Environment.NewLine +
+                                                     "path:    " + DescribePath(n.Ancestors) + Environment.NewLine +
                                                      JsonSerializer.Serialize(n.Node, s_pretty));
                 done.TrySetResult(ExitPicked);
             };
@@ -66,12 +67,12 @@ internal static class PickCommand
             Console.Error.WriteLine("uix: interrupted");
             return ExitInterrupted;
         }
-        catch (RemoteInvocationException ex) when (ex.ErrorCode == UixErrorCodes.PickerBusy)
+        catch (Client.UixRpcException ex)
         {
-            Console.Error.WriteLine($"uix: {ex.Message}");
+            Console.Error.WriteLine($"uix: {CliOutput.Describe(ex)}");
             return ExitError;
         }
-        catch (Exception ex) when (ex is Client.DaemonNotRunningException or RemoteInvocationException or IOException)
+        catch (Exception ex) when (ex is Client.DaemonNotRunningException or IOException or ConnectionLostException)
         {
             Console.Error.WriteLine($"uix: {ex.Message}");
             return ExitError;
@@ -89,37 +90,10 @@ internal static class PickCommand
         }
     }
 
-    internal static string Describe(NodeSummary n)
-    {
-        var parts = new List<string> { n.Role.PadRight(10) };
-        if (n.Name is { } name)
-        {
-            parts.Add($"\"{Truncate(name, 50)}\"");
-        }
-
-        if (n.AutomationId is { } aid)
-        {
-            parts.Add($"aid={aid}");
-        }
-
-        if (n.ClassName is { } cls)
-        {
-            parts.Add($"class={cls}");
-        }
-
-        if (n.Rect is { } r)
-        {
-            parts.Add($"@{r.X},{r.Y} {r.Width}x{r.Height}");
-        }
-
-        parts.Add($"{n.Process ?? "?"}[{n.Pid}]");
-        parts.Add(n.ElementId);
-        return string.Join("  ", parts);
-    }
-
-    private static string Truncate(string value, int max)
-    {
-        value = value.ReplaceLineEndings(" ");
-        return value.Length <= max ? value : value[..(max - 1)] + "…";
-    }
+    /// <summary><c>window "App" &gt; pane &gt; button "OK"</c> (without the desktop).</summary>
+    internal static string DescribePath(IReadOnlyList<NodeSummary> path) =>
+        path.Count == 0
+            ? "(unknown)"
+            : string.Join(" > ", path.Skip(path.Count > 1 ? 1 : 0)
+                .Select(n => n.Name is { } name ? $"{n.Role} \"{CliOutput.Truncate(name, 30)}\"" : n.Role));
 }

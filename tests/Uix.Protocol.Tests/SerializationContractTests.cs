@@ -77,6 +77,50 @@ public class SerializationContractTests
     }
 
     [Fact]
+    public void Tree_children_params_and_views_use_the_documented_shape()
+    {
+        Assert.Equal(
+            """{"elementId":"e:1","view":"raw","offset":10,"limit":5}""",
+            Json(new TreeChildrenParams { ElementId = "e:1", View = TreeView.Raw, Offset = 10, Limit = 5 }));
+        Assert.Equal("""{"elementId":"e:1"}""", Json(new TreeChildrenParams { ElementId = "e:1" }));
+        Assert.Equal(["control", "raw", "content"], Enum.GetValues<TreeView>().Select(v => Json(v).Trim('"')));
+        Assert.Throws<JsonException>(() => Parse<TreeRootsParams>("""{"view":"weird"}"""));
+        Assert.Throws<JsonException>(() => Parse<TreeRootsParams>("""{"view":"1"}"""));
+        Assert.Throws<JsonException>(() => Parse<TreeRootsParams>("""{"view":1}"""));
+    }
+
+    [Fact]
+    public void Property_uses_a_display_string_and_a_string_value_type()
+    {
+        Assert.Equal(
+            """{"properties":[{"name":"Toggle.ToggleState","value":"Off","valueType":"enum"},{"name":"HelpText","valueType":"string"}],"patterns":["Toggle"]}""",
+            Json(new ElementPropertiesResult
+            {
+                Properties =
+                [
+                    new Property { Name = "Toggle.ToggleState", Value = "Off", ValueType = PropertyValueType.Enum },
+                    new Property { Name = "HelpText", ValueType = PropertyValueType.String },
+                ],
+                Patterns = ["Toggle"],
+            }));
+    }
+
+    [Fact]
+    public void Picked_notification_carries_node_and_ancestors()
+    {
+        var node = new NodeSummary { ElementId = "e:2", Tech = "uia", Role = "button", Pid = 1, IsOffscreen = false };
+        var desktop = new NodeSummary { ElementId = "e:1", Tech = "uia", Role = "pane", Pid = 4, IsOffscreen = false };
+        var json = Json(new PickerPickedNotification { Node = node, Ancestors = [desktop, node] });
+        Assert.StartsWith("""{"node":{"elementId":"e:2",""", json);
+        Assert.Contains(""","ancestors":[{"elementId":"e:1",""", json);
+        Assert.Throws<JsonException>(() => Parse<PickerPickedNotification>("""{"node":{"elementId":"e:2","tech":"uia","role":"button","pid":1,"isOffscreen":false}}"""));
+    }
+
+    [Fact]
+    public void From_point_params_require_both_coordinates() =>
+        Assert.Throws<JsonException>(() => Parse<ElementFromPointParams>("""{"x":1}"""));
+
+    [Fact]
     public void Shared_options_are_frozen() =>
         Assert.True(UixJson.Options.IsReadOnly);
 

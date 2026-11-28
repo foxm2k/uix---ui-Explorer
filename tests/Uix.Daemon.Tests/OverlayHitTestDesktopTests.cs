@@ -7,6 +7,7 @@ namespace Uix.Daemon.Tests;
 
 /// <summary>Risk check: UIA ElementFromPoint must see through the overlay to the real element.</summary>
 [Trait("Category", "Desktop")]
+[Collection(DesktopCollection.Name)]
 public sealed class OverlayHitTestDesktopTests : IDisposable
 {
     private readonly TestAppSession _app = TestAppSession.Launch();

@@ -1,4 +1,5 @@
 using Uix.Daemon.Picker;
+using Uix.Daemon.Elements;
 using Uix.Daemon.Tests.Fakes;
 using Uix.Protocol.Dtos;
 using Uix.Tests.Shared;
@@ -8,11 +9,11 @@ namespace Uix.Daemon.Tests;
 public sealed class PickerServiceTests : IAsyncDisposable
 {
     private readonly FakePickerPlatform _platform = new();
-    private readonly FakeLocator _locator = new();
+    private readonly FakeElementService _elements = new();
     private readonly PickerService _picker;
     private readonly FakePickerClient _owner = new(1);
 
-    public PickerServiceTests() => _picker = new PickerService(_platform, _locator, NullLog.Instance);
+    public PickerServiceTests() => _picker = new PickerService(_platform, _elements, NullLog.Instance);
 
     [Fact]
     public async Task Hover_highlights_the_element_and_notifies_the_owner_once_per_element()
@@ -46,6 +47,30 @@ public sealed class PickerServiceTests : IAsyncDisposable
         Assert.True(_platform.Input.Stopped);
         Assert.False(_platform.OverlayVisible);
         Assert.False(_picker.IsActive);
+    }
+
+    [Fact]
+    public async Task Picked_notification_carries_the_control_view_path()
+    {
+        await _picker.StartAsync(_owner);
+        _platform.Input!.Click(10, 250);
+        var picked = await _owner.NextAsync<PickerPickedNotification>();
+
+        Assert.Equal([FakeElementService.DesktopId, FakeElementService.WindowId, picked.Node.ElementId], picked.Ancestors.Select(n => n.ElementId));
+        Assert.Contains(_elements.Calls, c => c is { Method: "path", View: TreeView.Control });
+    }
+
+    [Fact]
+    public async Task Pick_still_succeeds_if_the_path_cannot_be_resolved()
+    {
+        _elements.Failures["e:102"] = new Driver.Uia.ElementStaleException("vanished right after the click");
+        await _picker.StartAsync(_owner);
+        _platform.Input!.Click(10, 250);
+
+        var picked = await _owner.NextAsync<PickerPickedNotification>();
+        Assert.Equal("el2", picked.Node.AutomationId);
+        Assert.Empty(picked.Ancestors);
+        Assert.True(_platform.Input.Stopped);
     }
 
     [Fact]
@@ -149,9 +174,9 @@ public sealed class PickerServiceTests : IAsyncDisposable
     public async Task Lookup_timeouts_are_tolerated()
     {
         var calls = 0;
-        _locator.Override = (_, y) => Interlocked.Increment(ref calls) == 1
+        _elements.Override = (_, y) => Interlocked.Increment(ref calls) == 1
             ? Task.FromException<LocatedNode?>(new TimeoutException())
-            : Task.FromResult<LocatedNode?>(new LocatedNode(FakeLocator.NodeFor(y / 100), $"fake:{y / 100}"));
+            : Task.FromResult<LocatedNode?>(new LocatedNode(FakeElementService.NodeFor(y / 100), $"fake:{y / 100}"));
 
         await _picker.StartAsync(_owner);
         _platform.Input!.Move(1, 1);

@@ -1,5 +1,5 @@
 # SPEC – Uix Phase 1 (MVP) & Phase 1.5 (MCP)
-Status: v0.2 · 2026-11-28 · Basis für die Umsetzung
+Status: v0.3 · 2026-11-28 · Basis für die Umsetzung
 
 ## 1. Vision & Abgrenzung
 Uix ist ein moderner UI-Explorer und Selector-Daemon. Er macht UI-Elemente beliebiger Desktop-Technologien
@@ -20,7 +20,7 @@ Skripte (JSON-RPC) und KI-Agenten (MCP).
 | F1 | Live-Picker: Hover-Tracking mit Overlay, Klick wählt (Klick wird geschluckt), `Esc` bricht ab. Gewählt wird das Element der Control View; reine Inhaltselemente (text/image ohne AutomationId) in klickbaren Controls (button, listitem, menuitem, …) werden zum Control hochgezogen. Bricht die Verbindung des startenden Clients ab, endet der Picker sofort (Hooks und Overlay weg). |
 | F2 | Highlight-Overlay: einzelnes Element, Rechteck oder alle Treffer eines Selektors (max. 50), mit Label und Farbe; endet nach `durationMs` oder per `clear` |
 | F3 | Visual Tree: lazy geladen, virtualisiert, Ansicht Control/Raw umschaltbar, gewähltes Element wird aufgeklappt und markiert, Textfilter |
-| F4 | Property-Panel: alle UIA-Properties und unterstützten Patterns des Elements |
+| F4 | Property-Panel: alle UIA-Properties und unterstützten Patterns des Elements. Element-Properties heißen wie in UIA (`AutomationId`), Pattern-Properties tragen das Pattern als Präfix (`Toggle.ToggleState`); nicht unterstützte Properties fehlen. |
 | F5 | Selektor-Generierung für das gewählte Element (§5.5) |
 | F6 | Selektor-Editor: Syntax-Highlighting, Live-Diagnosen, Validate (Trefferzahl, Treffer pro Segment, Dauer), Highlight der Treffer, Kopieren |
 | F7 | Daemon mit JSON-RPC über Named Pipe, `uix`-CLI (`daemon`, `pick`, `tree`, `validate`, `highlight`) |
@@ -126,7 +126,8 @@ uia::window[class="CabinetWClass"] >> treeitem[name="Dieser PC" i]
 Rect            { x: int, y: int, width: int, height: int }                     // physische Pixel
 NodeSummary     { elementId, tech, role, name?, aid?, class?, fw?, pid, process?, rect?: Rect,
                   isOffscreen: bool, hasChildren?: bool }                       // hasChildren fehlt = unbekannt
-Property        { name, value?: string, valueType: PropertyValueType }          // value = Anzeige-String
+Property        { name, value?: string, valueType: PropertyValueType }          // value = Anzeige-String (fehlt bei leerem Wert;
+                                                                                // rect als "x,y,width,height", Enums als Name)
 PropertyValueType = "string" | "bool" | "int" | "double" | "rect" | "enum" | "other"
 HighlightTarget { elementId?: string, rect?: Rect }                             // genau eins
 SegmentResult   { index: int, text: string, candidates: int }
@@ -143,11 +144,11 @@ TreeView        = "control" | "raw" | "content"                                 
 |---|---|---|
 | `system.hello` | `{ client, protocolVersion: int }` | `{ serverVersion, protocolVersion: int, drivers: string[], capabilities: string[] }` |
 | `system.shutdown` | `{}` | `{}` (Daemon beendet sich kurz nach der Antwort; ein aktiver Picker meldet `cancelled` mit `reason: "shutdown"`) |
-| `tree.roots` | `{ view? }` | `{ nodes: NodeSummary[] }` |
-| `tree.children` | `{ elementId, view?, offset?, limit? }` | `{ nodes: NodeSummary[], total: int }` |
-| `tree.ancestors` | `{ elementId }` | `{ nodes: NodeSummary[] }` (Desktop → Element) |
+| `tree.roots` | `{ view? }` | `{ nodes: NodeSummary[] }` (eine Wurzel pro Treiber; UIA: der Desktop) |
+| `tree.children` | `{ elementId, view?, offset? = 0, limit? = 1000 }` (`limit` 1–5000) | `{ nodes: NodeSummary[], total: int }` (`total` = alle Kinder der View) |
+| `tree.ancestors` | `{ elementId, view? }` | `{ nodes: NodeSummary[] }` (Pfad Desktop → … → Element, **einschließlich** des Elements) |
 | `element.properties` | `{ elementId }` | `{ properties: Property[], patterns: string[] }` |
-| `element.fromPoint` | `{ x, y }` | `{ node: NodeSummary }` |
+| `element.fromPoint` | `{ x, y }` (physische Pixel) | `{ node: NodeSummary }` (Control View wie beim Picker; kein Element → `NotFound`) |
 | `picker.start` | `{}` | `{}` |
 | `picker.cancel` | `{}` | `{}` |
 | `highlight.show` | `{ targets: HighlightTarget[], color?, label?, durationMs? }` | `{ highlightId }` |
@@ -158,11 +159,19 @@ TreeView        = "control" | "raw" | "content"                                 
 | `selector.model` | `{ elementId, text? }` | `{ model: SelectorModel, diagnostics: Diagnostic[] }` |
 | `selector.build` | `{ model: SelectorModel }` | `{ text, diagnostics: Diagnostic[] }` |
 
-**Notifications (Server → Client, nur an den Client, der `picker.start` aufgerufen hat):** `picker.hover { node }`, `picker.picked { node, ancestors: NodeSummary[], selector, model }` (S1: nur `node`; `ancestors` ab S2, `selector`/`model` ab S4), `picker.cancelled { reason: "user" | "request" | "shutdown" }`
+**Notifications (Server → Client, nur an den Client, der `picker.start` aufgerufen hat):** `picker.hover { node }`, `picker.picked { node, ancestors: NodeSummary[], selector, model }` (`ancestors` = Control-View-Pfad wie `tree.ancestors`, leer, wenn er nicht ermittelbar war; `selector`/`model` ab S4), `picker.cancelled { reason: "user" | "request" | "shutdown" }`
 
 Parameterlose Methoden akzeptieren `{}` oder fehlende `params`. `picker.cancel` darf jeder Client aufrufen.
 
 **Fehlercodes:** `-32602 InvalidParams` · `-32001 SelectorSyntax` (data: `start`, `end`, `expected`) · `-32002 ElementStale` · `-32003 Timeout` · `-32004 AccessDenied` · `-32005 PickerBusy` · `-32006 NotFound` · `-32007 UnsupportedTech`
+
+**Fehlersemantik:**
+- `InvalidParams`: fehlende Pflichtfelder, `null` für Pflichtfelder, unbekannte Enum-Werte, Zahlen als String, `elementId` nicht im Format `e:<n>`, `offset`/`limit` außerhalb des Bereichs.
+- `ElementStale`: Das Element existiert nicht mehr, oder die `elementId` ist unbekannt bzw. abgelaufen (Ids werden nie wiederverwendet; die Registry hält höchstens 4096 Elemente und verdrängt die am längsten unbenutzten). Ein veraltetes Element wird sofort aus der Registry entfernt.
+- `Timeout`: Die Ziel-App antwortet nicht (UIA-Transaktions-Timeout 5 s oder Watchdog). Andere Apps bleiben abfragbar.
+- `AccessDenied`: `tree.children` auf ein Element eines Prozesses mit höherer Integritätsstufe (UIPI, z. B. „als Administrator“ gestartet); die Meldung enthält den Hinweis, den Daemon erhöht zu starten.
+
+`system.hello` meldet ab S2 die Capabilities `picker`, `tree` und `properties`.
 
 ## 7. Phase 1.5 – MCP-Server
 ### 7.1 Umfang
@@ -188,7 +197,10 @@ Parameterlose Methoden akzeptieren `{}` oder fehlende `params`. `picker.cancel` 
 
 ## 8. Nicht-funktionale Anforderungen
 - Overlay-Update ≤ 50 ms (p95) nachdem die Maus stillsteht (TestApps)
-- `tree.children` ≤ 200 ms bei ≤ 500 Kindern; Daemon-Start ≤ 1 s; RAM des Daemons < 150 MB im Leerlauf
+- `tree.children` ≤ 200 ms bei ≤ 500 Kindern – Richtwert, der von der Ziel-App abhängt: Uix holt alle Kinder in einem gecachten UIA-Aufruf,
+  die Dauer bestimmt dann der Provider (gemessen: WPF-ListBox mit 500 Einträgen ~220 ms, davon Uix < 5 %). Abgesichert wird, dass Uix höchstens
+  25 % + 15 ms über dem nackten UIA-Aufruf liegt.
+- Daemon-Start ≤ 1 s; RAM des Daemons < 150 MB im Leerlauf
 - Kein Absturz durch Ziel-Apps; alle UIA-Fehler werden auf Protokollfehler abgebildet
 - Plattform: Windows 11 23H2+ (x64; ARM64 als Best Effort), .NET 10 LTS
 

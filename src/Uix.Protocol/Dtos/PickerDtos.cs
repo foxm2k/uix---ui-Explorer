@@ -9,10 +9,16 @@ public sealed record PickerHoverNotification
     public required NodeSummary Node { get; init; }
 }
 
-/// <summary>S1 carries the node only; <c>ancestors</c> (S2) and <c>selector</c>/<c>model</c> (S4) are added later.</summary>
+/// <summary><c>selector</c>/<c>model</c> follow in S4.</summary>
 public sealed record PickerPickedNotification
 {
     public required NodeSummary Node { get; init; }
+
+    /// <summary>
+    /// Control-View path from the desktop down to and including <see cref="Node"/> (same as <c>tree.ancestors</c>).
+    /// Empty if the path could not be determined (e.g. the element vanished right after the pick).
+    /// </summary>
+    public required IReadOnlyList<NodeSummary> Ancestors { get; init; }
 }
 
 public enum PickerCancelReason

@@ -25,6 +25,10 @@ internal static class RepoPaths
 
     public static string TestAppWpfExe => Path.Combine(Root, "artifacts", "bin", "Uix.TestApp.Wpf", Pivot, "Uix.TestApp.Wpf.exe");
 
+    public static string UixExe => Path.Combine(Root, "artifacts", "bin", "Uix.Cli", Pivot, "uix.exe");
+
+    public static string TestAppWinFormsExe => Path.Combine(Root, "artifacts", "bin", "Uix.TestApp.WinForms", Pivot, "Uix.TestApp.WinForms.exe");
+
     private static string FindRoot()
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
@@ -39,40 +43,56 @@ internal static class RepoPaths
     }
 }
 
-/// <summary>Launches the WPF TestApp (topmost) and tears it down again.</summary>
+internal enum TestAppKind
+{
+    Wpf,
+    WinForms,
+}
+
+/// <summary>Launches a TestApp (topmost) and tears it down again.</summary>
 internal sealed class TestAppSession : IDisposable
 {
     private readonly Application _app;
     private readonly UIA3Automation _automation = new();
+    private bool _closed;
 
     private TestAppSession(Application app, Window window)
     {
         _app = app;
+        ProcessId = app.ProcessId;
         Window = window;
     }
 
     public Window Window { get; private set; }
 
-    public int ProcessId => _app.ProcessId;
+    public int ProcessId { get; }
 
-    public static TestAppSession Launch()
+    /// <param name="extraArguments">Appended to the command line, e.g. <c>--hang-event …</c> (WPF only).</param>
+    public static TestAppSession Launch(TestAppKind kind = TestAppKind.Wpf, string? extraArguments = null)
     {
-        var exe = RepoPaths.TestAppWpfExe;
+        var (exe, arguments) = kind switch
+        {
+            TestAppKind.WinForms => (RepoPaths.TestAppWinFormsExe, "--topmost --position 700,140"),
+            _ => (RepoPaths.TestAppWpfExe, "--topmost --position 140,140"),
+        };
         if (!File.Exists(exe))
         {
             throw new FileNotFoundException("TestApp not built", exe);
         }
 
-        var app = Application.Launch(new ProcessStartInfo(exe, "--topmost --position 140,140"));
+        var app = Application.Launch(new ProcessStartInfo(exe, $"{arguments} {extraArguments}".TrimEnd()));
         var session = new TestAppSession(app, null!);
         session.Window = app.GetMainWindow(session._automation, TimeSpan.FromSeconds(20))
             ?? throw new InvalidOperationException("TestApp window did not appear.");
         return session;
     }
 
-    public ScreenRect BoundsOf(string automationId) =>
-        ToRect(Window.FindFirstDescendant(cf => cf.ByAutomationId(automationId))
-            ?? throw new InvalidOperationException($"'{automationId}' not found in TestApp."));
+    public ScreenRect BoundsOf(string automationId) => ToRect(ElementOf(automationId));
+
+    /// <summary>The element in the test's own UIA instance (not the driver's).</summary>
+    public AutomationElement ElementOf(string automationId) =>
+        Window.FindFirstDescendant(cf => cf.ByAutomationId(automationId))
+        ?? throw new InvalidOperationException($"'{automationId}' not found in TestApp.");
 
     public ScreenRect BoundsOfName(string name) =>
         ToRect(Window.FindFirstDescendant(cf => cf.ByName(name))
@@ -84,8 +104,15 @@ internal sealed class TestAppSession : IDisposable
         return new ScreenRect(r.X, r.Y, r.Width, r.Height);
     }
 
-    public void Dispose()
+    /// <summary>Closes the app and waits until its process has exited (idempotent).</summary>
+    public void Close()
     {
+        if (_closed)
+        {
+            return;
+        }
+
+        _closed = true;
         try
         {
             _app.Close();
@@ -99,6 +126,20 @@ internal sealed class TestAppSession : IDisposable
             // already gone
         }
 
+        try
+        {
+            using var process = Process.GetProcessById(ProcessId);
+            process.WaitForExit(TimeSpan.FromSeconds(10));
+        }
+        catch (ArgumentException)
+        {
+            // already gone
+        }
+    }
+
+    public void Dispose()
+    {
+        Close();
         _app.Dispose();
         _automation.Dispose();
     }
@@ -120,4 +161,14 @@ internal static class Wait
             await Task.Delay(10);
         }
     }
+}
+
+/// <summary>
+/// Desktop tests share the real screen (topmost TestApps, overlays, the mouse position) and must never run in parallel
+/// with each other. Across test projects use <c>dotnet test --max-parallel-test-modules 1</c>.
+/// </summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class DesktopCollection
+{
+    public const string Name = "Desktop";
 }

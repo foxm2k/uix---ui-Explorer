@@ -17,10 +17,12 @@ public sealed class DaemonRpcTests : IAsyncDisposable
     private readonly FakePickerPlatform _platform = new();
     private readonly DaemonServer _server;
     private readonly Task _run;
+    private readonly StringWriter _logText = new();
 
     public DaemonRpcTests()
     {
-        _server = new DaemonServer(new DaemonServerOptions(_pipe, "9.9.9-test", ["uia"], ["picker"]), _platform, new FakeLocator());
+        _server = new DaemonServer(new DaemonServerOptions(_pipe, "9.9.9-test", ["uia"], ["picker"]), _platform, new FakeElementService(),
+            new TextWriterLog(TextWriter.Synchronized(_logText)));
         _run = _server.RunAsync(CancellationToken.None);
     }
 
@@ -54,6 +56,7 @@ public sealed class DaemonRpcTests : IAsyncDisposable
         var result = await picked.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct);
         Assert.Equal("Element 1", result.Node.Name);
         Assert.Equal(new Rect(0, 100, 80, 100), result.Node.Rect);
+        Assert.Equal(["desktop:pane", "FakeWindow:window", "el1:button"], result.Ancestors.Select(n => $"{n.AutomationId ?? "desktop"}:{n.Role}"));
     }
 
     /// <summary>Safety rule (S1): a vanished owner must not leave hooks or the overlay behind.</summary>
@@ -99,8 +102,8 @@ public sealed class DaemonRpcTests : IAsyncDisposable
         await using var second = await ConnectAsync("second");
         await first.PickerStartAsync(Ct);
 
-        var ex = await Assert.ThrowsAsync<RemoteInvocationException>(() => second.PickerStartAsync(Ct));
-        Assert.Equal(UixErrorCodes.PickerBusy, ex.ErrorCode);
+        var ex = await Assert.ThrowsAsync<UixRpcException>(() => second.PickerStartAsync(Ct));
+        Assert.Equal(UixErrorCodes.PickerBusy, ex.Code);
     }
 
     [Fact]
@@ -148,6 +151,7 @@ public sealed class DaemonRpcTests : IAsyncDisposable
         Assert.Equal(UixErrorCodes.InvalidParams, response.RootElement.GetProperty("error").GetProperty("code").GetInt32());
     }
 
+    /// <summary>Regression: the final <c>picker.cancelled</c> was occasionally lost because the pipe was closed before the client read it.</summary>
     [Fact]
     public async Task Shutdown_stops_the_server_and_notifies_an_active_picker_owner()
     {
@@ -158,8 +162,24 @@ public sealed class DaemonRpcTests : IAsyncDisposable
 
         await owner.ShutdownAsync(Ct);
 
-        Assert.Equal(PickerCancelReason.Shutdown, (await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct)).Reason);
-        await _run.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        try
+        {
+            Assert.Equal(PickerCancelReason.Shutdown, (await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct)).Reason);
+        }
+        catch (TimeoutException)
+        {
+            Assert.Fail("no cancelled notification. Log: " + Environment.NewLine + _logText);
+        }
+
+        try
+        {
+            await _run.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        }
+        catch (TimeoutException)
+        {
+            Assert.Fail("server did not stop. Log: " + Environment.NewLine + _logText);
+        }
+
         Assert.True(_platform.Input!.Stopped);
     }
 
@@ -169,13 +189,13 @@ public sealed class DaemonRpcTests : IAsyncDisposable
         await _run.WaitAsync(TimeSpan.FromSeconds(5));
     }
 
-    private static async Task SendLineAsync(Stream stream, string json)
+    internal static async Task SendLineAsync(Stream stream, string json)
     {
         await stream.WriteAsync(Encoding.UTF8.GetBytes(json + "\n"));
         await stream.FlushAsync();
     }
 
-    private static async Task<string> ReadLineAsync(Stream stream)
+    internal static async Task<string> ReadLineAsync(Stream stream)
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var bytes = new List<byte>();

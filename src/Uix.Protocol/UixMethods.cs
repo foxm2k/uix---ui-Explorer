@@ -6,6 +6,13 @@ public static class UixMethods
     public const string SystemHello = "system.hello";
     public const string SystemShutdown = "system.shutdown";
 
+    public const string TreeRoots = "tree.roots";
+    public const string TreeChildren = "tree.children";
+    public const string TreeAncestors = "tree.ancestors";
+
+    public const string ElementProperties = "element.properties";
+    public const string ElementFromPoint = "element.fromPoint";
+
     public const string PickerStart = "picker.start";
     public const string PickerCancel = "picker.cancel";
 

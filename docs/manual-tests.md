@@ -35,7 +35,27 @@ TestApp: `artifacts\bin\Uix.TestApp.Wpf\debug\Uix.TestApp.Wpf.exe`; Terminal B f
 - [ ] S1-19 Nach allen Tests: `uix stop`; `%LOCALAPPDATA%\Uix\daemon.json` ist entfernt
 
 ## S2 – Baum & Properties
-_(noch keine Einträge)_
+Vorbereitung wie S1 (Daemon in Terminal A, WPF-TestApp offen). Alle Befehle sind lesend und installieren keine Hooks.
+`uix` steht für `artifacts\bin\Uix.Cli\debug\uix.exe`.
+
+- [ ] S2-01 `uix tree` → Desktop plus Top-Level-Fenster plus je eine Ebene darunter; Ausgabe in < 2 s, keine Fehlermeldungen
+- [ ] S2-02 `uix tree --process Uix.TestApp.Wpf.exe --depth 4` → Fenster `aid=MainWindow`, darin `button "Click me" aid=ClickTargetButton`, `list aid=BigList` mit „… more“-Hinweis
+- [ ] S2-03 `uix tree --root <id von BigList> --depth 1 --limit 600` → 500 Zeilen „Zeile 001“ … „Zeile 500“, gefühlt sofort (< 0,5 s)
+- [ ] S2-04 `uix tree --process Uix.TestApp.Wpf.exe --view raw --depth 3` → zusätzliche Elemente gegenüber der Control View (z. B. Text in Buttons, Rahmen)
+- [ ] S2-05 `uix pick`, auf „Click me“ klicken → Ausgabe enthält `path:    window "Uix TestApp (WPF)" > button "Click me"`
+- [ ] S2-06 `uix path <id aus S2-05>` → Kette Desktop → Fenster → Button, eingerückt; `uix props <id>` → `AutomationId ClickTargetButton`, `patterns: Invoke, …`
+- [ ] S2-07 `uix props <id der Checkbox>` → `Toggle.ToggleState  Off`; Checkbox anklicken, erneut → `On`
+- [ ] S2-08 `uix at <x> <y>` mit den Koordinaten eines Buttons (aus `tree`) → derselbe Button mit derselben elementId
+- [ ] S2-09 **Stale:** `uix props <id>` merken, TestApp schließen, erneut `uix props <id>` → `ElementStale: The element is no longer available …`, Exit 1; noch einmal → `ElementStale: Unknown or expired elementId …`; Daemon läuft weiter (`uix status`)
+- [ ] S2-10 **Timeout/Watchdog:** TestApp neu starten, `uix at` auf „Click me“ → id; Button „UI 10 s einfrieren“ klicken, sofort `uix props <id>` → nach ~5 s `Timeout: … may be hung`, Exit 1. Währenddessen in Terminal C `uix tree --depth 1` → antwortet sofort. Nach 10 s `uix props <id>` → wieder normal
+- [ ] S2-11 Daemon-Log (Terminal A) nach S2-10 → `WRN element.properties (client #n) timed out`, kein Absturz
+- [ ] S2-12 WinForms-TestApp starten, `uix tree --process Uix.TestApp.WinForms.exe --depth 3` → `aid=OkButton`, `aid=NameTextBox`, ListBox mit 5 `listitem`, TreeView mit „Dokumente“ → „Rechnungen“, „Gutschriften“
+- [ ] S2-13 `uix pick` über WinForms-„OK“ → Rahmen um den **Button** (nicht um das Fenster), Pick liefert `aid=OkButton`
+- [ ] S2-14 **UWP:** Rechner öffnen und einmal anklicken (Vordergrund), dann `uix pick` auf die Taste „7“ → `path:` beginnt mit `window "Rechner"` (Prozess `ApplicationFrameHost.exe`), danach `window "Rechner"` mit Prozess `CalculatorApp.exe`; `uix path <id>` zeigt beide Prozesse
+- [ ] S2-15 Mit offenem Rechner: `dotnet test --project tests/Uix.Driver.Uia.Tests --filter-class "Uix.Driver.Uia.Tests.UiaUwpDesktopTests"` → bestanden (nicht übersprungen)
+- [ ] S2-16 **Elevated:** Notepad als Administrator starten, `uix tree --process notepad.exe --depth 2` → Fenster erscheint, darunter `! AccessDenied: The target process runs with higher privileges …`; `uix pick` darüber → kein Absturz
+- [ ] S2-17 Großer Container: Datei-Explorer mit einem Ordner mit vielen Dateien (≥ 300) in der Detailansicht, `uix tree --process explorer.exe --depth 6 --limit 1000 > tree.txt` → läuft durch, Zeit notieren
+- [ ] S2-18 `uix tree --json --depth 1` → jede Zeile ist ein eigenes JSON-Objekt (`{"depth":…,"node":{…}}`)
 
 ## S3 – Selektoren
 _(noch keine Einträge)_

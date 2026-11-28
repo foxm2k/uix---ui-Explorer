@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsTestProject>true</IsTestProject>
+    <TargetFramework>net10.0-windows</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Shared test helpers use FlaUI and Uix.Platform.Windows (via the driver). -->
+    <ProjectReference Include="..\..\src\Uix.Driver.Uia\Uix.Driver.Uia.csproj" />
+    <!-- Build order only: the tests run artifacts/bin/Uix.Cli/<pivot>/uix.exe and the TestApps. -->
+    <ProjectReference Include="..\..\src\Uix.Cli\Uix.Cli.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\TestApps\Uix.TestApp.Wpf\Uix.TestApp.Wpf.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\TestApps\Uix.TestApp.WinForms\Uix.TestApp.WinForms.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\**\*.cs" Link="Shared\%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

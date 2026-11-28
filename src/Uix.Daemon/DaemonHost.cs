@@ -22,6 +22,9 @@ public static class DaemonHost
     /// <summary>Named kernel object that marks "a daemon runs in this session" (no thread affinity, unlike a mutex).</summary>
     public const string SingleInstanceName = @"Local\Uix.Daemon.v1";
 
+    /// <summary>Feature flags reported by <c>system.hello</c>.</summary>
+    public static IReadOnlyList<string> Capabilities { get; } = ["picker", "tree", "properties"];
+
     public static string ServerVersion { get; } =
         typeof(DaemonHost).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0]
         ?? "0.0.0";
@@ -53,9 +56,9 @@ public static class DaemonHost
         driver.WorkerAbandoned += name => log.Warn($"UIA worker {name} abandoned after a hung call");
 
         var registry = new ElementRegistry();
-        var serverOptions = new DaemonServerOptions(pipeName, ServerVersion, [UiaDriver.TechName], ["picker"]);
+        var serverOptions = new DaemonServerOptions(pipeName, ServerVersion, [UiaDriver.TechName], Capabilities);
         await using var server = new DaemonServer(
-            serverOptions, new WindowsPickerPlatform(ui, overlay), new UiaElementLocator(driver, registry), log);
+            serverOptions, new WindowsPickerPlatform(ui, overlay), new UiaElementService(driver, registry), log);
 
         var run = server.RunAsync(cancellationToken);
         await server.Listening.ConfigureAwait(false);

@@ -8,18 +8,21 @@ Phase 1.5: MCP-Server (`uix mcp`).
 - **Wie** es gebaut ist: `docs/ARCHITECTURE.md`
 - **Manuelle Prüfungen** (Overlay, Picker, GUI, DPI): `docs/manual-tests.md`
 
-> Stand: Slice S1 umgesetzt (Daemon, Picker, Overlay, `uix daemon|pick|status|stop`). Befehle mit (später) kommen erst mit dem genannten Slice.
+> Stand: Slices S1–S2 umgesetzt (Daemon, Picker, Overlay, Baum/Properties, Handle-Registry, Watchdog; `uix daemon|pick|status|stop|tree|path|props|at`). Befehle mit (später) kommen erst mit dem genannten Slice.
 
 ## Befehle
 - Build: `dotnet build Uix.slnx` – Ausgaben landen in `artifacts/bin/<Projekt>/debug/` (z. B. `artifacts/bin/Uix.Cli/debug/uix.exe`)
 - Tests laufen über Microsoft.Testing.Platform (`global.json`), daher MTP-Filter statt `--filter`:
   - Unit- & Contract-Tests: `dotnet test --solution Uix.slnx --filter-not-trait "Category=Desktop"`
-  - Desktop-Integrationstests (öffnen kurz die TestApp, brauchen interaktive Sitzung): `dotnet test --solution Uix.slnx --filter-trait "Category=Desktop"`
+  - Desktop-Integrationstests (öffnen kurz die TestApps, brauchen interaktive Sitzung, Projekte nacheinander): `dotnet test --solution Uix.slnx --filter-trait "Category=Desktop" --max-parallel-test-modules 1 --ignore-exit-code 8` (Exit 8 = Projekt ohne Desktop-Tests)
+  - Alles: `dotnet test --solution Uix.slnx --max-parallel-test-modules 1`
   - Ein Projekt: `dotnet test --project tests/Uix.Daemon.Tests …`
 - Daemon im Vordergrund (Log auf stderr): `artifacts/bin/Uix.Cli/debug/uix.exe daemon`
 - CLI: `uix pick [--json]`, `uix status`, `uix stop`; Clients starten den Daemon bei Bedarf selbst (Log dann in `%LOCALAPPDATA%\Uix\logs\daemon.log`)
 - **Achtung:** `uix pick` installiert globale Maus-/Tastatur-Hooks und schluckt den nächsten Linksklick bzw. `Esc` des Users. Nur kurz und mit Ankündigung starten (z. B. `timeout -s KILL 2 uix pick`).
-- (S2/S3) `uix tree --depth 2`, `uix validate "<selector>"`, `uix highlight "<selector>"`
+- Lesend, ohne Hooks: `uix tree [--depth 2] [--process notepad.exe] [--root e:N] [--view control|raw|content] [--limit 50] [--json]`, `uix path e:N`, `uix props e:N`, `uix at <x> <y>` (physische Pixel). elementIds gelten, solange Daemon und Element leben.
+- TestApps: `artifacts/bin/Uix.TestApp.Wpf/debug/Uix.TestApp.Wpf.exe` (Button „UI 10 s einfrieren“ für Timeout-Tests), `artifacts/bin/Uix.TestApp.WinForms/debug/Uix.TestApp.WinForms.exe`; beide mit `--topmost --position x,y`
+- (S3) `uix validate "<selector>"`, `uix highlight "<selector>"`
 - (S9) MCP-Server: `uix mcp`
 - (S5) Web-UI: `npm --prefix src/inspector-web run dev | build | test | lint`
 - (S5) Protokoll-Typen regenerieren: `dotnet run --project tools/SchemaExport`
@@ -67,3 +70,11 @@ Phase 1.5: MCP-Server (`uix mcp`).
 - UIA-Hit-Test liefert das tiefste Element (z. B. den TextBlock im WPF-Button). Der Treiber normalisiert auf die Control View und zieht text/image ohne AutomationId in klickbaren Controls zum Control hoch (`UiaRoles.IsContentHost`).
 - Prozesse aus Git-Bash/Tools starten den Daemon per ShellExecute (keine geerbten Handles) – sonst hängt der Aufrufer, bis der Daemon endet.
 - CsWin32 ist `internal`; Testprojekte bekommen kein eigenes CsWin32 (Typkollision über `InternalsVisibleTo`), sondern interne Test-Hooks wie `HighlightOverlay.GetStateAsync`.
+- `IsControlElement` „nicht unterstützt“ heißt UIA-Default **true** (z. B. WinForms-Buttons über den MSAA-Proxy) – nie `ValueOrDefault` verwenden, sonst springt die Normalisierung zum Fenster.
+- Gecachte Pattern-Properties liefert FlaUI als rohe Zahl (`Toggle.ToggleState` = `0`); der `PropertyCatalog` wandelt sie über die typisierten Pattern-Interfaces in Enums.
+- Kinder immer per CacheRequest (`TreeScope.Element|Children` + `TreeFilter` der View) holen, nicht per Walker oder `FindAll`: ein Roundtrip und dieselbe View-Semantik wie der Walker. Die Kosten liegen dann fast ganz beim Provider (WPF, 500 Kinder: ~220 ms).
+- Der StreamJsonRpc-*Client* deutet -32003 (`Timeout`) und -32602 (`InvalidParams`) als eigene Fehlerarten (`RemoteSerializationException`, `RemoteMethodNotFoundException`). `UixClient` normalisiert alles zu `UixRpcException.Code` – Clients fangen nur diese. Serverseitig macht `UixServerRpc` aus Parameter-`JsonException`s `InvalidParams`.
+- Named Pipes verlieren beim sofortigen Schließen ungelesene Bytes: `ClientSession` wartet vor dem Schließen bis zu 500 ms auf `WaitForPipeDrain`, sonst fehlte gelegentlich das letzte `picker.cancelled` (abgesichert durch `DaemonRpcTests`).
+- Desktop-Tests teilen sich den Bildschirm: Klassen mit `[Trait("Category","Desktop")]` gehören in `[Collection(DesktopCollection.Name)]` (seriell), Projekte laufen mit `--max-parallel-test-modules 1`.
+- WinForms-`TopMost` aus einem Hintergrundprozess hebt das Fenster nicht über das Vordergrundfenster; die TestApp setzt `WS_EX_TOPMOST` deshalb in `CreateParams`.
+- UWP-Rechner, der im Hintergrund gestartet wurde, zeigt per UIA keinen Inhalt (CoreWindow ohne Kinder), bis er einmal im Vordergrund war. Der UWP-Desktop-Test überspringt sich dann.

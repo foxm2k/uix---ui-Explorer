@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Uix.Daemon.Elements;
 using Uix.Platform.Windows;
 using Uix.Platform.Windows.Input;
 using Uix.Protocol.Dtos;
@@ -10,7 +11,7 @@ namespace Uix.Daemon.Picker;
 /// Safety rule: whenever the owning client disconnects, the picker is cancelled immediately —
 /// hooks removed, overlay hidden (SPEC F1, ARCHITECTURE §7).
 /// </summary>
-public sealed class PickerService(IPickerPlatform platform, IElementLocator locator, IDaemonLog log) : IAsyncDisposable
+public sealed class PickerService(IPickerPlatform platform, IElementService elements, IDaemonLog log) : IAsyncDisposable
 {
     /// <summary>Minimum interval between two hover lookups (~60 Hz).</summary>
     public static readonly TimeSpan HoverInterval = TimeSpan.FromMilliseconds(16);
@@ -223,12 +224,25 @@ public sealed class PickerService(IPickerPlatform platform, IElementLocator loca
     {
         try
         {
-            return await locator.FromPointAsync(x, y, ct).ConfigureAwait(false);
+            return await elements.FromPointAsync(x, y, ct).ConfigureAwait(false);
         }
         catch (TimeoutException ex)
         {
             log.Warn($"picker: element lookup at {x},{y} timed out ({ex.Message})");
             return null;
+        }
+    }
+
+    private async Task<IReadOnlyList<NodeSummary>> TryGetPathAsync(NodeSummary node)
+    {
+        try
+        {
+            return await elements.GetPathAsync(node.ElementId, TreeView.Control, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"picker: path of the picked element could not be resolved ({ex.GetType().Name}: {ex.Message})");
+            return [];
         }
     }
 
@@ -316,7 +330,10 @@ public sealed class PickerService(IPickerPlatform platform, IElementLocator loca
             switch (outcome.Kind)
             {
                 case OutcomeKind.Picked:
-                    await session.Owner.NotifyPickedAsync(outcome.Node!).ConfigureAwait(false);
+                    // The path is resolved only now, after hooks and overlay are gone (teardown first).
+                    var ancestors = await TryGetPathAsync(outcome.Node!).ConfigureAwait(false);
+                    await session.Owner.NotifyPickedAsync(new PickerPickedNotification { Node = outcome.Node!, Ancestors = ancestors })
+                        .ConfigureAwait(false);
                     break;
                 case OutcomeKind.Cancelled:
                     await session.Owner.NotifyCancelledAsync(outcome.Reason).ConfigureAwait(false);

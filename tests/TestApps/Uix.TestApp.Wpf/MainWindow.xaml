@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Uix TestApp (WPF)"
         AutomationProperties.AutomationId="MainWindow"
-        Width="460" Height="420" WindowStartupLocation="CenterScreen">
+        Width="460" Height="560" WindowStartupLocation="CenterScreen">
   <DockPanel Margin="12">
     <TextBlock DockPanel.Dock="Top" Margin="0,0,0,8" TextWrapping="Wrap"
                AutomationProperties.AutomationId="IntroText"
@@ -14,6 +14,9 @@
               Content="Click me" Width="120" Height="32" Click="OnClickTarget" />
       <TextBlock x:Name="ClickCounter" AutomationProperties.AutomationId="ClickCounterText"
                  Margin="12,0,0,0" VerticalAlignment="Center" FontSize="14" Text="Clicks: 0" />
+      <Button AutomationProperties.AutomationId="FreezeButton" Content="UI 10 s einfrieren"
+              Margin="12,0,0,0" Padding="8,0" Height="32" Click="OnFreeze"
+              ToolTip="Blocks the UI thread for 10 s (manual watchdog/timeout test)." />
     </StackPanel>
 
     <GroupBox DockPanel.Dock="Top" Header="Form" AutomationProperties.AutomationId="FormGroup" Margin="0,0,0,8">
@@ -33,6 +36,10 @@
                   AutomationProperties.AutomationId="NewsletterCheckBox" />
       </Grid>
     </GroupBox>
+
+    <ListBox x:Name="BigList" DockPanel.Dock="Bottom" Height="110" Margin="0,8,0,0"
+             AutomationProperties.AutomationId="BigList" AutomationProperties.Name="500 Zeilen"
+             VirtualizingPanel.IsVirtualizing="False" />
 
     <ListBox AutomationProperties.AutomationId="ItemsList">
       <ListBoxItem Content="Rechnung 1001" />

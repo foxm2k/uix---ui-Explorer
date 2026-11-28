@@ -1,5 +1,8 @@
 using FlaUI.Core;
+using FlaUI.Core.AutomationElements;
+using FlaUI.Core.Conditions;
 using FlaUI.Core.Definitions;
+using FlaUI.Core.Identifiers;
 using FlaUI.UIA3;
 using Uix.Platform.Windows;
 
@@ -8,8 +11,12 @@ namespace Uix.Driver.Uia;
 /// <summary>Per-worker UIA state. Lives and is used only on its worker thread.</summary>
 internal sealed class UiaContext : IDisposable
 {
-    private readonly Dictionary<int, string?> _processNames = [];
-    private ITreeWalker? _controlViewWalker;
+    private const int MaxCachedProcesses = 512;
+
+    private readonly Dictionary<int, ProcessFacts> _processes = [];
+    private readonly Dictionary<UiaTreeView, CacheRequest> _childrenCaches = [];
+    private readonly Dictionary<UiaTreeView, ITreeWalker> _walkers = [];
+    private int[]? _rootRuntimeId;
 
     public UiaContext(UiaDriverOptions options)
     {
@@ -20,40 +27,142 @@ internal sealed class UiaContext : IDisposable
         };
 
         var props = Automation.PropertyLibrary.Element;
-        ElementCache = new CacheRequest { TreeScope = TreeScope.Element, AutomationElementMode = AutomationElementMode.Full };
-        foreach (var property in new[]
-                 {
-                     props.ControlType, props.Name, props.AutomationId, props.ClassName, props.FrameworkId,
-                     props.ProcessId, props.BoundingRectangle, props.IsOffscreen, props.RuntimeId, props.IsControlElement,
-                 })
+        SummaryProperties =
+        [
+            props.ControlType, props.Name, props.AutomationId, props.ClassName, props.FrameworkId,
+            props.ProcessId, props.BoundingRectangle, props.IsOffscreen, props.RuntimeId, props.IsControlElement,
+        ];
+        ElementCache = CreateCache(TreeScope.Element, TrueCondition.Default);
+        Catalog = PropertyCatalog.Create(Automation);
+        PropertiesCache = new CacheRequest { TreeScope = TreeScope.Element, AutomationElementMode = AutomationElementMode.None };
+        foreach (var entry in Catalog.Properties)
         {
-            ElementCache.Add(property);
+            PropertiesCache.Add(entry.Id);
+        }
+
+        foreach (var pattern in Catalog.Patterns)
+        {
+            PropertiesCache.Add(pattern.AvailabilityProperty!);
         }
     }
 
     public UIA3Automation Automation { get; }
 
-    /// <summary>Walks the Control View (the default tree view, SPEC §6.3).</summary>
-    public ITreeWalker ControlViewWalker => _controlViewWalker ??= Automation.TreeWalkerFactory.GetControlViewWalker();
+    /// <summary>The properties a <c>NodeSummary</c> needs.</summary>
+    public IReadOnlyList<PropertyId> SummaryProperties { get; }
 
-    /// <summary>Properties fetched in one cross-process round trip.</summary>
+    /// <summary>Summary properties of one element in one cross-process round trip.</summary>
     public CacheRequest ElementCache { get; }
 
-    public string? GetProcessName(int pid)
-    {
-        if (!_processNames.TryGetValue(pid, out var name))
-        {
-            name = ProcessImage.TryGetImageName(pid);
-            if (_processNames.Count > 512)
-            {
-                _processNames.Clear();
-            }
+    /// <summary>All known element and pattern properties plus pattern availability (for <c>element.properties</c>).</summary>
+    public CacheRequest PropertiesCache { get; }
 
-            _processNames[pid] = name;
+    public PropertyCatalog Catalog { get; }
+
+    /// <summary>Walks the Control View (the default tree view, SPEC §6.3).</summary>
+    public ITreeWalker ControlViewWalker => Walker(UiaTreeView.Control);
+
+    public ITreeWalker Walker(UiaTreeView view)
+    {
+        if (!_walkers.TryGetValue(view, out var walker))
+        {
+            var factory = Automation.TreeWalkerFactory;
+            walker = view switch
+            {
+                UiaTreeView.Raw => factory.GetRawViewWalker(),
+                UiaTreeView.Content => factory.GetContentViewWalker(),
+                _ => factory.GetControlViewWalker(),
+            };
+            _walkers[view] = walker;
         }
 
-        return name;
+        return walker;
     }
 
+    /// <summary>
+    /// Caches the element plus its children <b>in the given view</b> with all summary properties: one round trip for the
+    /// whole child list instead of several per child (SPEC §8: <c>tree.children</c> ≤ 200 ms for ≤ 500 children).
+    /// The tree filter gives view semantics like the walker (non-matching raw nodes are skipped, their matching
+    /// descendants are lifted), unlike <c>FindAll(Children, condition)</c>.
+    /// </summary>
+    public CacheRequest ChildrenCache(UiaTreeView view)
+    {
+        if (!_childrenCaches.TryGetValue(view, out var cache))
+        {
+            var props = Automation.PropertyLibrary.Element;
+            ConditionBase filter = view switch
+            {
+                UiaTreeView.Raw => TrueCondition.Default,
+                UiaTreeView.Content => new PropertyCondition(props.IsContentElement, true),
+                _ => new PropertyCondition(props.IsControlElement, true),
+            };
+            cache = CreateCache(TreeScope.Element | TreeScope.Children, filter);
+            _childrenCaches[view] = cache;
+        }
+
+        return cache;
+    }
+
+    /// <summary>RuntimeId of the desktop root (resolved once per worker).</summary>
+    public bool IsRoot(int[]? runtimeId)
+    {
+        if (runtimeId is not { Length: > 0 })
+        {
+            return false;
+        }
+
+        if (_rootRuntimeId is null)
+        {
+            using (ElementCache.Activate())
+            {
+                _rootRuntimeId = Refresh(Automation.GetDesktop()).Properties.RuntimeId.ValueOrDefault ?? [];
+            }
+        }
+
+        return runtimeId.AsSpan().SequenceEqual(_rootRuntimeId);
+    }
+
+    /// <summary>
+    /// Re-reads the element with the active cache request (one round trip). Also the liveness check: throws if the
+    /// element no longer exists.
+    /// </summary>
+    public static AutomationElement Refresh(AutomationElement element) =>
+        element.FrameworkAutomationElement.GetUpdatedCache()
+        ?? throw new ElementStaleException("The element is no longer available (it was closed or removed).");
+
+    public string? GetProcessName(int pid) => GetProcess(pid).Name;
+
+    /// <summary>True if UIPI blocks this process from automating <paramref name="pid"/>.</summary>
+    public bool IsHigherIntegrity(int pid) => GetProcess(pid).HigherIntegrity;
+
     public void Dispose() => Automation.Dispose();
+
+    private ProcessFacts GetProcess(int pid)
+    {
+        if (!_processes.TryGetValue(pid, out var facts))
+        {
+            facts = new ProcessFacts(ProcessImage.TryGetImageName(pid), ProcessIntegrity.IsHigherThanCurrent(pid));
+            if (_processes.Count >= MaxCachedProcesses)
+            {
+                _processes.Clear();
+            }
+
+            _processes[pid] = facts;
+        }
+
+        return facts;
+    }
+
+    private CacheRequest CreateCache(TreeScope scope, ConditionBase filter)
+    {
+        var cache = new CacheRequest { TreeScope = scope, TreeFilter = filter, AutomationElementMode = AutomationElementMode.Full };
+        foreach (var property in SummaryProperties)
+        {
+            cache.Add(property);
+        }
+
+        return cache;
+    }
+
+    private sealed record ProcessFacts(string? Name, bool HigherIntegrity);
 }

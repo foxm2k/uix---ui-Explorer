@@ -8,6 +8,7 @@
     <ProjectReference Include="..\..\src\Uix.Driver.Uia\Uix.Driver.Uia.csproj" />
     <!-- Build order only: desktop tests launch the TestApp from artifacts/bin. -->
     <ProjectReference Include="..\TestApps\Uix.TestApp.Wpf\Uix.TestApp.Wpf.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\TestApps\Uix.TestApp.WinForms\Uix.TestApp.WinForms.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Shared\**\*.cs" Link="Shared\%(RecursiveDir)%(Filename)%(Extension)" />

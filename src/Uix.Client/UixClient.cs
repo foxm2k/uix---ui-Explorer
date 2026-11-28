@@ -68,7 +68,7 @@ public sealed class UixClient : IAsyncDisposable
         var client = new UixClient(stream, started);
         try
         {
-            client.Server = await client._rpc.InvokeWithParameterObjectAsync<HelloResult>(
+            client.Server = await client.InvokeAsync<HelloResult>(
                 UixMethods.SystemHello,
                 new HelloParams { Client = options.ClientName, ProtocolVersion = ProtocolInfo.Version },
                 cancellationToken).ConfigureAwait(false);
@@ -82,8 +82,18 @@ public sealed class UixClient : IAsyncDisposable
         return client;
     }
 
-    public Task<TResult> InvokeAsync<TResult>(string method, object parameters, CancellationToken cancellationToken = default) =>
-        _rpc.InvokeWithParameterObjectAsync<TResult>(method, parameters, cancellationToken);
+    /// <exception cref="UixRpcException">The daemon answered with an error (see <see cref="UixRpcException.Code"/>).</exception>
+    public async Task<TResult> InvokeAsync<TResult>(string method, object parameters, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await _rpc.InvokeWithParameterObjectAsync<TResult>(method, parameters, cancellationToken).ConfigureAwait(false);
+        }
+        catch (RemoteRpcException ex) when (UixRpcException.From(ex) is { } normalized)
+        {
+            throw normalized;
+        }
+    }
 
     public Task PickerStartAsync(CancellationToken cancellationToken = default) =>
         InvokeAsync<EmptyResult>(UixMethods.PickerStart, new PickerStartParams(), cancellationToken);
@@ -93,6 +103,21 @@ public sealed class UixClient : IAsyncDisposable
 
     public Task ShutdownAsync(CancellationToken cancellationToken = default) =>
         InvokeAsync<EmptyResult>(UixMethods.SystemShutdown, new ShutdownParams(), cancellationToken);
+
+    public Task<TreeRootsResult> TreeRootsAsync(TreeView? view = null, CancellationToken cancellationToken = default) =>
+        InvokeAsync<TreeRootsResult>(UixMethods.TreeRoots, new TreeRootsParams { View = view }, cancellationToken);
+
+    public Task<TreeChildrenResult> TreeChildrenAsync(TreeChildrenParams request, CancellationToken cancellationToken = default) =>
+        InvokeAsync<TreeChildrenResult>(UixMethods.TreeChildren, request, cancellationToken);
+
+    public Task<TreeAncestorsResult> TreeAncestorsAsync(string elementId, TreeView? view = null, CancellationToken cancellationToken = default) =>
+        InvokeAsync<TreeAncestorsResult>(UixMethods.TreeAncestors, new TreeAncestorsParams { ElementId = elementId, View = view }, cancellationToken);
+
+    public Task<ElementPropertiesResult> ElementPropertiesAsync(string elementId, CancellationToken cancellationToken = default) =>
+        InvokeAsync<ElementPropertiesResult>(UixMethods.ElementProperties, new ElementPropertiesParams { ElementId = elementId }, cancellationToken);
+
+    public Task<ElementFromPointResult> ElementFromPointAsync(int x, int y, CancellationToken cancellationToken = default) =>
+        InvokeAsync<ElementFromPointResult>(UixMethods.ElementFromPoint, new ElementFromPointParams { X = x, Y = y }, cancellationToken);
 
     public async ValueTask DisposeAsync()
     {

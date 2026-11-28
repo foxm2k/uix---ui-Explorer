@@ -32,6 +32,68 @@ public class ElementRegistryTests
         Assert.False(registry.TryGet(second, out _));
         Assert.Equal(2, registry.Count);
     }
+
+    [Fact]
+    public void Capacity_is_a_hard_limit()
+    {
+        var registry = new ElementRegistry(capacity: 3);
+        var ids = Enumerable.Range(0, 100).Select(i => registry.Register($"k{i}", i)).ToArray();
+
+        Assert.Equal(3, registry.Count);
+        Assert.Equal(97, registry.Evicted);
+        Assert.All(ids[..97], id => Assert.False(registry.TryGet(id, out _)));
+        Assert.All(ids[97..], id => Assert.True(registry.TryGet(id, out _)));
+    }
+
+    [Fact]
+    public void Ids_are_never_reused_after_eviction_or_removal()
+    {
+        var registry = new ElementRegistry(capacity: 1);
+        var first = registry.Register("a", 1);
+        Assert.True(registry.Remove(first));
+        Assert.False(registry.Remove(first));
+        var again = registry.Register("a", 1);   // same identity, but the old id is gone for good
+        Assert.NotEqual(first, again);
+        var other = registry.Register("b", 2);    // evicts "a"
+        Assert.False(registry.TryGet(again, out _));
+        Assert.NotEqual(again, other);
+    }
+
+    [Fact]
+    public void Re_registering_refreshes_the_native_reference()
+    {
+        var registry = new ElementRegistry();
+        var id = registry.Register("a", "old");
+        Assert.Equal(id, registry.Register("a", "new"));
+        Assert.True(registry.TryGet(id, out var element));
+        Assert.Equal("new", element);
+    }
+
+    [Fact]
+    public void Concurrent_registration_respects_the_capacity()
+    {
+        var registry = new ElementRegistry(capacity: 50);
+        Parallel.For(0, 10_000, i =>
+        {
+            var id = registry.Register($"k{i % 500}", i);
+            registry.TryGet(id, out _);
+        });
+        Assert.True(registry.Count <= 50);
+    }
+
+    [Theory]
+    [InlineData("e:1", true)]
+    [InlineData("e:123456789", true)]
+    [InlineData("e:0", false)]
+    [InlineData("e:-1", false)]
+    [InlineData("e:+1", false)]
+    [InlineData("e: 1", false)]
+    [InlineData("e:", false)]
+    [InlineData("E:1", false)]
+    [InlineData("1", false)]
+    [InlineData(null, false)]
+    public void Element_id_format_is_validated(string? id, bool expected) =>
+        Assert.Equal(expected, ElementRegistry.IsWellFormed(id));
 }
 
 public sealed class DiscoveryFileTests : IDisposable

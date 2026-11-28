@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.IO.Pipes;
+using Uix.Daemon.Elements;
 using Uix.Daemon.Picker;
 using Uix.Daemon.Rpc;
 
@@ -24,11 +25,12 @@ public sealed class DaemonServer : IAsyncDisposable
     private int _nextSessionId;
     private int _disposed;
 
-    public DaemonServer(DaemonServerOptions options, IPickerPlatform platform, IElementLocator locator, IDaemonLog? log = null)
+    public DaemonServer(DaemonServerOptions options, IPickerPlatform platform, IElementService elements, IDaemonLog? log = null)
     {
         Options = options ?? throw new ArgumentNullException(nameof(options));
+        Elements = elements ?? throw new ArgumentNullException(nameof(elements));
         Log = log ?? NullLog.Instance;
-        Picker = new PickerService(platform, locator, Log);
+        Picker = new PickerService(platform, elements, Log);
     }
 
     public DaemonServerOptions Options { get; }
@@ -36,6 +38,8 @@ public sealed class DaemonServer : IAsyncDisposable
     public IDaemonLog Log { get; }
 
     public PickerService Picker { get; }
+
+    public IElementService Elements { get; }
 
     /// <summary>Completes once the first pipe instance accepts connections.</summary>
     public Task Listening => _listening.Task;
@@ -115,12 +119,16 @@ public sealed class DaemonServer : IAsyncDisposable
         await _shutdown.CancelAsync().ConfigureAwait(false);
 
         // Picker first: removes hooks/overlay and tells the owner it was cancelled (shutdown).
+        Log.Info("shutdown: stopping picker");
         await Picker.DisposeAsync().ConfigureAwait(false);
 
         foreach (var session in _sessions.Values)
         {
+            Log.Info($"shutdown: closing client #{session.Id}");
             await session.DisposeAsync().ConfigureAwait(false);
         }
+
+        Log.Info("shutdown: all clients closed");
 
         _sessions.Clear();
     }

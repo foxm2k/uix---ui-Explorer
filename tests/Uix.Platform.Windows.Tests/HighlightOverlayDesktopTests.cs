@@ -4,6 +4,7 @@ using Windows.Win32.UI.WindowsAndMessaging;
 namespace Uix.Platform.Windows.Tests;
 
 [Trait("Category", "Desktop")]
+[Collection(DesktopCollection.Name)]
 public class HighlightOverlayDesktopTests
 {
     static HighlightOverlayDesktopTests() => DpiAwareness.EnsurePerMonitorV2();

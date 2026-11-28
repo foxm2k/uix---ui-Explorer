@@ -3,6 +3,7 @@ using Uix.Tests.Shared;
 namespace Uix.Driver.Uia.Tests;
 
 [Trait("Category", "Desktop")]
+[Collection(DesktopCollection.Name)]
 public sealed class UiaDriverDesktopTests : IDisposable
 {
     private readonly TestAppSession _app = TestAppSession.Launch();
