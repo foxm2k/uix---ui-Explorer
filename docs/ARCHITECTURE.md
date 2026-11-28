@@ -1,5 +1,5 @@
 # Architektur – Uix
-Status: v0.3 · 2026-11-28 · ergänzt `SPEC.md` (das *Was*) um das *Wie*
+Status: v0.4 · 2026-11-28 · ergänzt `SPEC.md` (das *Was*) um das *Wie*
 
 ## 1. Überblick
 
@@ -38,8 +38,9 @@ src/
   Uix.Client/            net10.0          .NET-Client: Discovery, Autostart, NDJSON-Verbindung (für CLI, Inspector-Shell, MCP)
   Uix.Mcp/               net10.0          MCP-Server-Logik (Phase 1.5), nutzt nur Uix.Client + Uix.Protocol
   Uix.Cli/               net10.0-windows  uix.exe: `daemon`, `pick`, `tree`, `validate`, `highlight`, `mcp`
-  Uix.Inspector/         net10.0-windows  WPF-Shell mit WebView2, dumme Bridge Pipe ↔ postMessage
-  inspector-web/         Vite + React + TypeScript, CodeMirror 6, TanStack Virtual
+  Uix.Inspector/         net10.0-windows  WPF-Shell mit WebView2, dumme Bridge Pipe ↔ postMessage, optional Dev-WebSocket (§10)
+  inspector-web/         Vite + React + TypeScript (ab S6/S7: CodeMirror 6, TanStack Virtual)
+protocol/schema/         exportiertes JSON Schema (protocol.schema.json) + Methodenliste (methods.json), eingecheckt
 tools/
   SchemaExport/          DTOs → JSON Schema (System.Text.Json JsonSchemaExporter) → TS-Typen (json-schema-to-typescript)
   smoke.py               ~20 Zeilen Python ohne Abhängigkeiten
@@ -50,11 +51,12 @@ tests/
   TestApps/              Uix.TestApp.Wpf, Uix.TestApp.WinForms (bekannte AutomationIds, dynamische Fälle)
 ```
 
-**Stand S3:** Angelegt sind `Core`, `Protocol`, `Platform.Windows`, `Driver.Uia`, `Daemon`, `Client`, `Cli`, `tools/smoke.py`, die
-TestApps `Uix.TestApp.Wpf` und `Uix.TestApp.WinForms` und die Testprojekte `Uix.Core.Tests`, `Uix.Protocol.Tests`,
-`Uix.Platform.Windows.Tests`, `Uix.Driver.Uia.Tests`, `Uix.Daemon.Tests` und `Uix.Cli.Tests` (echte `uix.exe` und `smoke.py` gegen den
-echten Daemon). Gemeinsame Helfer liegen in `tests/Shared`; `tests/Shared/Core/FakeTree.cs` ist plattformneutral und wird auch von
-`Uix.Core.Tests` genutzt. `Inspector`/`inspector-web`/`tools/SchemaExport` folgen mit S5, `Uix.Mcp` mit S9.
+**Stand S5:** Angelegt sind `Core`, `Protocol`, `Platform.Windows`, `Driver.Uia`, `Daemon`, `Client`, `Cli`, `Inspector`,
+`inspector-web`, `tools/SchemaExport`, `tools/smoke.py`, die TestApps `Uix.TestApp.Wpf` und `Uix.TestApp.WinForms` und die Testprojekte
+`Uix.Core.Tests`, `Uix.Protocol.Tests`, `Uix.Platform.Windows.Tests`, `Uix.Driver.Uia.Tests`, `Uix.Daemon.Tests`, `Uix.Cli.Tests` (echte
+`uix.exe` und `smoke.py` gegen den echten Daemon) und `Uix.Inspector.Tests` (Bridge, Dev-Bridge, TS-Interop, echte `Uix.Inspector.exe`).
+Gemeinsame Helfer liegen in `tests/Shared`; `tests/Shared/Core/FakeTree.cs` ist plattformneutral und wird auch von `Uix.Core.Tests`
+genutzt, `tests/Uix.Daemon.Tests/Fakes/Fakes.cs` auch von `Uix.Inspector.Tests`. `Uix.Mcp` folgt mit S9.
 
 **Abhängigkeitsrichtung:** `Core` ← `Driver.Uia` ← `Daemon`; `Driver.Uia` → `Platform.Windows` (Prozessnamen, Geometrie) und
 `Daemon` → `Platform.Windows` (Overlay, Hooks); `Protocol` wird von `Daemon` und `Client` genutzt.
@@ -70,7 +72,8 @@ echten Daemon). Gemeinsame Helfer liegen in `tests/Shared`; `tests/Shared/Core/F
 | Transport | Named Pipe, ACL nur aktueller User | Kein offener TCP-Port |
 | Framing | **NDJSON** via StreamJsonRpc `NewLineDelimitedMessageHandler` | Identisch zu MCP-stdio, in Python trivial (`readline()`) |
 | Serializer | StreamJsonRpc `SystemTextJsonFormatter` mit `UixJson.Options` | Gleiche Optionen für Wire **und** Schema-Export → Schema == Wire |
-| Bridge zu WebView | Die Shell reicht NDJSON-Zeilen **roh** durch | Das JS spricht selbst JSON-RPC, die Shell enthält keine Logik. Für die Entwicklung gibt es optional `--dev-ws` (WebSocket auf localhost mit Token) für Vite-HMR im Browser. |
+| Bridge zu WebView | Die Shell reicht NDJSON-Zeilen **roh** durch (§10) | Das JS spricht selbst JSON-RPC, die Shell enthält keine Logik. Für die Entwicklung gibt es optional `--dev-ws` (WebSocket nur auf `127.0.0.1`, Token, Origin- und Host-Prüfung) für Vite-HMR im Browser. |
+| Frontend-Hosting | `SetVirtualHostNameToFolderMapping` auf `https://inspector.uix.example` (reservierte TLD), CSP per `<meta>` nur im Build | ES-Module und CSP verhalten sich wie auf einem echten https-Origin; `file://` würde beides brechen |
 | Selektoren | Eigene CSS-artige Sprache, offene Bezeichner, reserviertes `tech::` (SPEC §5) | LLMs kennen CSS. Clean-Room. Vorwärtskompatibel zu Multi-Tech |
 | Element-Referenzen | Opake `elementId` (`"e:42"`), serverseitige Registry (LRU, RuntimeId) | COM-Objekte überqueren nie eine Grenze. Veraltete Elemente liefern einen sauberen Fehler |
 | Overlay | Eigene Win32-Layered-Windows: Rahmen per Color-Key (Innenfläche transparent), Label mit Alpha; `WS_POPUP \| WS_DISABLED` + `WS_EX_LAYERED \| TRANSPARENT \| NOACTIVATE \| TOPMOST \| TOOLWINDOW`; Pool für Mehrfach-Highlight ab S3 | Kein WPF im Daemon, pixelgenau, klickdurchlässig. `WS_DISABLED` ist nötig, weil UIA-Hit-Testing `WS_EX_TRANSPARENT` bei undurchsichtigen Layered Windows ignoriert |
@@ -157,7 +160,17 @@ interface INode
   - keine abstrakten Basistypen, kein `[JsonPolymorphic]`, kein `object`/`JsonElement`/`Dictionary<string, object>`
   - Alternativen als optionale Felder (`HighlightTarget { string? ElementId; Rect? Rect; }`), Prüfung im Handler → `InvalidParams`
   - `Rect` als Objekt `{ x, y, width, height }`, nicht als Array
-- **Export-Pipeline:** `tools/SchemaExport` iteriert über die registrierten Methoden (`ProtocolMethods`), exportiert pro Params/Result-Typ ein JSON Schema mit `JsonSchemaExporter.GetJsonSchemaAsNode(UixJson.Options, type)` nach `protocol/schema/*.json` und ruft `json-schema-to-typescript` für `src/inspector-web/src/generated/protocol.ts` auf. Beide Ausgaben werden eingecheckt. Ein Contract-Test prüft, dass der Export aktuell ist.
+- **Export-Pipeline (ab S5):** `ProtocolMethods` (Uix.Protocol) registriert jede Methode und Notification mit ihren DTO-Typen.
+  `ProtocolSchema` exportiert jeden erreichbaren DTO/Enum einmal mit `JsonSchemaExporter.GetJsonSchemaAsNode(UixJson.Options, type)`;
+  ein `TransformSchemaNode` ersetzt verschachtelte DTOs durch `$ref: #/$defs/<Name>` (nullable: `anyOf [$ref, null]`). Ergebnis:
+  `protocol/schema/protocol.schema.json` (`$defs`, sortiert, `title` = Typname) und `protocol/schema/methods.json` (Methoden,
+  Notifications, Fehlercodes). `tools/SchemaExport` schreibt beide und ruft `src/inspector-web/scripts/generate-protocol.mjs`
+  (json-schema-to-typescript) auf, das `src/generated/protocol.ts` erzeugt: Interfaces, `UixMethodMap`/`UixNotificationMap`,
+  `UixErrorCodes`, `PROTOCOL_VERSION` und als Kopfzeile den SHA-256 beider Schema-Dateien. Optionale Felder werden in TS zu `field?: T`
+  (ohne `| null`), weil der Daemon `null` nie schreibt; das Schema selbst bleibt wire-treu. Läufe sind deterministisch (`--check` prüft
+  nur). Contract-Tests (`SchemaExportContractTests`, ohne Node) prüfen: Dateien == Export, TS-Hash == Schema, jede `UixMethods`-Konstante
+  registriert, nur „Typ oder null“ als Union. Zusätzlich vergleicht ein Test mit Node `generate-protocol.mjs --check` (erkennt
+  Hand-Edits hinter einem intakten Hash). In S9 erzeugt `ProtocolSchema` zur Laufzeit auch die MCP-`inputSchema`s.
 
 ## 6. Thread-Modell im Daemon (kritisch)
 
@@ -242,28 +255,70 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S2 Baum & Properties** | Handle-Registry (LRU, Stale-Erkennung), `tree.roots/children/ancestors`, `element.properties/fromPoint`, Watchdog, `AccessDenied`. `Uix.TestApp.WinForms`, erste Desktop-Tests. CLI `uix tree` | `uix tree`, Desktop-Tests, AK5 |
 | ✅ | **S3 Selektoren** | Parser (inkl. `tech::`, offene Bezeichner), Formatter, Matcher gegen FakeTree (test-first), UIA-Bindung, `selector.parse/validate`, `highlight.show/clear` mit Overlay-Pool. CLI `uix validate`, `uix highlight`, `tools/smoke.py` | AK6, Highlight mehrerer Treffer |
 | ✅ | **S4 Generator & Modell** | `SelectorModel`, `selector.generate/model/build`, Selektor im `picker.picked`. Audit-Test über alle TestApp-Elemente | AK3 (Messung), `uix pick` zeigt Selektor |
-| ⬜ | **S5 Inspector-Gerüst** | `tools/SchemaExport`, generierte TS-Typen, WPF-Shell mit WebView2-Bridge, React-App mit TS-Client und Verbindungsstatus, `--dev-ws` | Inspector startet, verbindet sich, zeigt `hello` |
+| ✅ | **S5 Inspector-Gerüst** | `tools/SchemaExport`, generierte TS-Typen, WPF-Shell mit WebView2-Bridge, React-App mit TS-Client und Verbindungsstatus, `--dev-ws` | Inspector startet, verbindet sich, zeigt `hello` |
 | ⬜ | **S6 Tree + Properties + Pick in der GUI** | Virtualisierter Baum (lazy, Control/Raw, Filter), Property-Panel, Pick-Button, Pfad wird aufgeklappt | AK1, AK2 |
 | ⬜ | **S7 Editor + Attribut-Panel** | CodeMirror-Sprache mit Diagnosen und Segment-Ergebnissen, Validate/Highlight/Kopieren, Attribut-Panel (Panel → Text live, „Neu verknüpfen“) | AK4, AK7 |
 | ⬜ | **S8 Härtung (DoD Phase 1)** | Testmatrix komplett, UIA2-Option, F2-Freeze, NFR-Messungen, Doku-Abgleich | DoD Phase 1 |
 | ⬜ | **S9 MCP (Phase 1.5)** | `Uix.Mcp`, `uix mcp`, Tool-Schemas aus dem Export, `.mcp.json` | AK-M1, AK-M2 |
 
-### Übergabe (Stand nach S4 · 2026-11-28)
-- **Stand:** S1–S4 sind fertig und committet. Automatisierte Tests: Unit/Contract (Core 200, Protocol 22, Daemon ~130 ohne Desktop)
-  plus Desktop/CLI; alle grün, Build warnungsfrei. **AK3 ist gemessen:** WPF 21/21 und WinForms 15/15 Elemente mit aid eindeutig;
-  interaktive Elemente ohne aid 100 % (`SelectorGeneratorDesktopTests`, über die CLI `CliGeneratorDesktopTests`). Generierung:
-  Median ~250 ms, Maximum < 900 ms. Als Nächstes kommt **S5 Inspector-Gerüst**: `tools/SchemaExport` (alle DTOs inkl.
-  `SelectorModel`, `FilterOp`), generierte TS-Typen, WPF-Shell mit WebView2-Bridge, React-App mit TS-Client.
-- **Entscheidungen S4:** Treiber-Wissen für den Generator steckt im `GeneratorProfile` (`IDriver.Generation`); die UWP-Regel
-  (ApplicationFrameHost → Content-Fenster) liegt nur im UIA-Treiber und ist gegen `FakeTree` getestet. Flüchtige Werte erkennt
-  `ValueStability` (Core) plus die UIA-Regel für Index-aids. Der Generator holt Kandidaten einmal pro Kontext und Rolle, bewertet
-  lokal und validiert mit `StopAfter = 2`. `SelectorModel` listet alle Attribute mit Wert (`included`, `op`, `volatile`). Text entsteht
-  nur über `selector.build` (Formatter); Text → Modell ist strikt mit Backtracking (memoisiert), sonst über die Rolle, mit Warnungen.
-  Protokoll additiv: `selector.generate/model/build`, `picker.picked { selector?, unique?, model? }`, Capability `generator`. Neu in der
-  WPF-TestApp: Gruppe „Generator“ (GUID-aid pro Start, numerische aid, doppelte Namen, identische Geschwister).
-- **Offen:** (1) wie nach S3 (Worker pro Prozess in S8, verschachtelte `>>`-Kontexte, `maxResults` im Editor S7). (2) Picker-Pfad: Das
-  3-s-Budget deckt Auflösen und Generieren ab, nicht aber das vorherige `TryGetPathAsync` (bei hängender App bis ~5 s). Die
-  Generierung läuft nach einem Owner-Disconnect noch zu Ende (nur Rechenzeit, keine Hooks). (3) AK3 für die übrige Testmatrix ist nur
-  manuell (manual-tests S4-06); Notepad vorab 20/20. Tests starten nie Notepad (Windows 11 öffnet einen Tab im Fenster des Users).
-  (4) UWP live prüfen (S2-14/15, S4-05). (5) `ElementStale` bei der Pfadermittlung im Generator entfernt die Id erst beim nächsten
-  Zugriff aus der Registry.
+### Übergabe (Stand nach S5 · 2026-11-28)
+- **Stand:** S1–S5 sind fertig und committet. Automatisierte Tests: Unit/Contract .NET 461 (u. a. Protocol 28, Inspector 64 ohne
+  Desktop), Web (Vitest) 55, dazu Desktop/CLI 88 inkl. zwei Desktop-Tests mit der echten `Uix.Inspector.exe`; alle grün, `dotnet build`
+  und `npm run lint` warnungsfrei. Abschluss-Review per Sub-Agent: ein Blocker (doppelter Retry-Timer, wenn die Verbindung während
+  `system.hello` fällt) und kleinere Punkte behoben, jeweils mit Regressionstest. AK3 wie nach S4 gemessen (TestApps 100 %). Als Nächstes kommt **S6 Tree + Properties + Pick in der
+  GUI**: virtualisierter Baum über `ConnectionManager.request('tree.children', …)`, Property-Panel, Pick-Button mit `picker.*`
+  (`onNotification` überlebt Reconnects), Pfad aufklappen (AK1, AK2).
+- **Entscheidungen S5:** Schema-Export über `ProtocolMethods` + `ProtocolSchema` (§5); das TS bekommt Typen, Methoden-Map und
+  Fehlercodes generiert, ein Hash-Header koppelt es an das Schema. Die Shell hängt nur an `Uix.Client` (neu: `DaemonConnection` =
+  rohe Pipe mit Autostart); Steuerung per `postMessage`-Objekt, JSON-RPC als String (§10). Automatische Reconnects starten den Daemon
+  **nicht** (ein gestoppter Daemon bleibt aus), erster Connect und „Reconnect“ schon. Dev-Bridge mit eigenem minimalem
+  WebSocket-Handshake auf `TcpListener(127.0.0.1)` (kein http.sys, keine URL-ACL), danach `WebSocket.CreateFromStream`. Das Interop
+  Web-Client ↔ echtes StreamJsonRpc läuft über die Dev-Bridge (`TsClientInteropTests` → `scripts/interop-check.ts`, Node führt TS direkt aus).
+- **Offen:** (1) Aus S3/S4: Worker pro Prozess (S8), verschachtelte `>>`-Kontexte, `maxResults` im Editor (S7); das 3-s-Pick-Budget
+  deckt `TryGetPathAsync` nicht ab (hängende App bis ~5 s); AK3 für die übrige Testmatrix nur manuell (S4-06); UWP live prüfen
+  (S2-14/15, S4-05); `ElementStale` im Generator-Pfad entfernt die Id erst beim nächsten Zugriff. (2) `DaemonServer`: Ein Client, dessen
+  Pipe sich unmittelbar vor `DisposeAsync` verbindet, entgeht dem Sweep und sieht erst beim Prozessende EOF (nur beim Shutdown
+  relevant; Tests warten deshalb auf `ConnectedClients`). (3) Ein Node-`net`-Pipe-Client bekam in Tests keine unaufgeforderten
+  Notifications (C#-Clients und die Bridge schon; Ursache offen, kein Produktpfad). (4) Fehlt die WebView2-Runtime, zeigt das Fenster
+  nur einen Hinweis (kein Bootstrapper). (5) Vite-Port fest 5173 (`strictPort`), passend zum Default von `--dev-url`.
+
+## 10. Inspector-Shell und Web-Frontend (ab S5)
+```
+ React-App (inspector-web)                 Uix.Inspector (WPF)                          uix daemon
+ ConnectionManager ─ JsonRpcClient
+   ├ WebViewTransport ── postMessage ──►  WebViewBridgeHost ─ LineBridge ─ Named Pipe (NDJSON) ─► ClientSession
+   └ WebSocketTransport ─ ws://127.0.0.1 ► DevWebSocketServer ─ LineBridge ─ Named Pipe ─────────► …
+```
+- **Shell = dumme Bridge:** `LineBridge` reicht Zeilen unverändert weiter und prüft nur das Framing (eine Nachricht mit rohem CR/LF
+  ergäbe zwei NDJSON-Nachrichten und wird abgewiesen). JSON-RPC wird in der Shell nie geparst.
+- **postMessage-Protokoll** (`BridgeControl` ↔ `webViewTransport.ts`): JSON-RPC-Zeilen als **Strings**, Steuerung als **Objekte** mit
+  der Seiten-`session`. Seite → Shell: `connect { session, autoStart }`, `disconnect { session }`. Shell → Seite:
+  `connected { session, daemonStarted }`, `connectFailed { session, message }`, `disconnected { session, reason }`. `connected` geht vor
+  der ersten weitergereichten Zeile raus. Nachrichten alter Sessions werden auf beiden Seiten verworfen: Die Shell prüft „Session noch
+  aktuell“ erst auf dem UI-Thread unmittelbar vor dem Posten, und die Seite beginnt ihre Session-Nummern zufällig, damit eine neu
+  geladene Seite keine Nummer der alten wiederverwendet.
+- **Lebensdauer:** Neue Session, `disconnect`, jede Navigation (Reload, HMR-Full-Reload), Renderer-Absturz und Fensterschließen
+  schließen die Pipe. Damit greift Invariante 4a auch für die GUI: Ein Picker der Seite endet mit ihr (`WebViewBridgeHostTests`).
+- **WebView2-Härtung:** Frontend aus `wwwroot/` über `SetVirtualHostNameToFolderMapping("inspector.uix.example", …, Deny)`; Navigation
+  nur im Seiten-Origin, keine neuen Fenster, `WebMessageReceived` nur vom Seiten-Origin, keine Host-Objekte, kein Autofill; DevTools und
+  Kontextmenü nur in Debug oder mit `--dev-ws`. CSP (nur im Build, per `<meta>`): `default-src 'none'; script-src 'self'; style-src 'self';
+  connect-src 'none'; …`. WebView2-Profil und Log liegen unter `%LOCALAPPDATA%` (`Uix/Inspector/WebView2`, `Uix/logs/inspector.log`).
+- **Dev-Bridge (`--dev-ws`):** `TcpListener` nur auf `127.0.0.1` (freier Port oder `--dev-ws-port`). `WebSocketHandshake` lässt nur
+  `GET /?token=…` zu, `Host` exakt `127.0.0.1:<port>` (gegen DNS-Rebinding), `Origin` exakt der Origin von `--dev-url` (Default
+  `http://localhost:5173`, nur Loopback erlaubt), Token mit 256 bit pro Shell-Start im konstanten Zeitvergleich; doppelte
+  `Host`/`Origin` → 400. Ein Socket = eine Pipe, Textframes = Nachrichten (Fragmente zusammengesetzt, max. 16 MB, Binärframes → Close
+  1003, rohes CR/LF → 1007). Pipe-Ende → Close 1001 mit Grund, kein Daemon → 1011 mit der Connect-Meldung. Die Shell navigiert ihr
+  Fenster auf `--dev-url?bridge=ws://127.0.0.1:<port>/&token=…` und schreibt die URL ins Log (für einen normalen Browser).
+- **Daemon-Autostart:** `DaemonConnection.ConnectAsync` (Uix.Client) mit `uix.exe` neben dem Inspector oder aus
+  `artifacts/bin/Uix.Cli/<pivot>/` (`DaemonLocator`); `--daemon` überschreibt. `--pipe`/`--no-autostart` sind für Tests; `--pipe`
+  schließt den Autostart ein, weil `uix daemon` immer auf der Sitzungs-Pipe lauscht.
+- **Web-Client:** `JsonRpcClient` (generisch über die generierte Methoden-Map): Ids, `AbortSignal` → `$/cancelRequest` + sofort
+  `RequestCancelled` (-32800, wie StreamJsonRpc), `timeoutMs` → `ClientTimeout` (-31901), Verbindungsende → `ConnectionClosed`
+  (-31902; beide außerhalb des von JSON-RPC reservierten Bereichs); Fehler sind `RpcError` mit `code`, `codeName`, `data`
+  (`selectorSyntaxData`). `ConnectionManager`: `system.hello` (Timeout 20 s, über der Daemon-Startwartezeit der Shell) mit
+  Versionsprüfung (`incompatible` ohne Retry), Backoff 1/2/5/10 s ohne Autostart, genau ein Retry-Timer pro Abbruch (auch wenn die
+  Verbindung während `system.hello` fällt), Zustand für `useSyncExternalStore`. Transport: `?bridge=…&token=…` → WebSocket, sonst
+  `window.chrome.webview`, sonst „unavailable“.
+- **Build:** `Uix.Inspector.csproj` ruft inkrementell `npm ci` (falls nötig) und `npm run build` auf und kopiert `dist/` nach
+  `wwwroot/`; `-p:SkipInspectorWeb=true` überspringt npm. `npm test` startet Vitest über `scripts/run-vitest.mjs` (normalisiert einen
+  kleingeschriebenen Laufwerksbuchstaben im Arbeitsverzeichnis, sonst lädt Vitest sich doppelt).

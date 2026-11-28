@@ -88,7 +88,23 @@ Automatisch abgesichert: AK3 auf beiden TestApps (`SelectorGeneratorDesktopTests
 - [ ] S4-08 Pick auf ein Element einer hängenden App (TestApp „UI 10 s einfrieren“, sofort danach picken) → Pick kommt nach spätestens ~3 s ohne Selektor („could not be generated in time“), kein Hänger des Pickers
 
 ## S5 – Inspector-Gerüst
-_(noch keine Einträge)_
+Automatisch abgesichert: Start, Verbindung, `system.hello`-Anzeige, Abbruch und automatischer Reconnect der echten
+`Uix.Inspector.exe` (`InspectorDesktopTests`, liest die Seite per UIA), Daemon-Autostart, Bridge-Regeln (Session-Wechsel, Navigation
+→ Pipe zu → Picker endet), Dev-Bridge-Zugriffsregeln (Token, Origin, Host, 127.0.0.1) und das TS-Client-Interop mit dem echten
+Daemon-RPC-Host. Hier bleibt die Optik und der Dev-Workflow im Browser.
+`Inspector` steht für `artifacts\bin\Uix.Inspector\debug\Uix.Inspector.exe`.
+
+- [ ] S5-01 `uix stop`, dann `Inspector` starten → Fenster „Uix Inspector“, kurz „Connecting…“, dann grünes „Connected“, Server-Version, Protokoll `v1`, Bridge „WebView2 bridge · daemon started by the Inspector“, Treiber `uia`, Capabilities als Chips; kein weißes Aufblitzen, kein Konsolenfenster
+- [ ] S5-02 Optik hell/dunkel: Windows-Farbmodus umschalten → Seite folgt (Kontrast der Status-Pills und Chips gut lesbar); bei 150 % DPI scharf, Layout nicht abgeschnitten
+- [ ] S5-03 Bei offenem Inspector `uix stop` → rotes „Disconnected“ mit Grund, „Retrying in N s (without starting the daemon)“ zählt herunter; der Daemon wird **nicht** neu gestartet (`uix status` → not running)
+- [ ] S5-04 Danach „Reconnect“ klicken → Daemon startet, „Connected“; alternativ `uix daemon` in einem Terminal starten → der nächste automatische Versuch verbindet ohne Klick
+- [ ] S5-05 Rechtsklick/F12 in Debug-Builds → DevTools gehen auf; Konsole ohne CSP-Fehler. Release-Build (`dotnet build -c Release`) → kein Kontextmenü, keine DevTools
+- [ ] S5-06 Inspector schließen, während `uix status` läuft → Daemon läuft weiter, Daemon-Log zeigt `client #n ('uix-inspector') disconnected`
+- [ ] S5-07 **Dev-Workflow:** Terminal A `npm --prefix src/inspector-web run dev`, Terminal B `Inspector --dev-ws` → Fenstertitel nennt die Bridge-Adresse, Seite kommt vom Vite-Server und ist verbunden; `%LOCALAPPDATA%\Uix\logs\inspector.log` enthält die Browser-URL (`http://localhost:5173/?bridge=…&token=…`)
+- [ ] S5-08 Diese URL in Edge/Chrome öffnen → verbunden („Dev WebSocket bridge“); eine Änderung in `src/inspector-web/src/ui/StatusPanel.tsx` erscheint per HMR ohne Neuladen; nach einem vollen Reload verbindet die Seite neu
+- [ ] S5-09 Dieselbe URL mit verändertem `token` → „Disconnected“ mit Hinweis auf die Bridge, `inspector.log` zeigt `refused a connection (403: missing or wrong token)`
+- [ ] S5-10 `Inspector --dev-url http://example.com:5173/` → Meldungsfenster „must point to this machine“, danach Ende (kein Inspector-Fenster)
+- [ ] S5-11 Frontend fehlt (`artifacts\bin\Uix.Inspector\debug\wwwroot` umbenennen) → Fenster zeigt den Hinweis zum Bauen statt einer leeren Seite
 
 ## S6 – Tree + Properties + Pick in der GUI
 _(noch keine Einträge)_

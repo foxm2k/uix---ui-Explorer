@@ -8,7 +8,7 @@ Phase 1.5: MCP-Server (`uix mcp`).
 - **Wie** es gebaut ist: `docs/ARCHITECTURE.md`
 - **Manuelle Prüfungen** (Overlay, Picker, GUI, DPI): `docs/manual-tests.md`
 
-> Stand: Slices S1–S4 umgesetzt (Daemon, Picker, Overlay, Baum/Properties, Handle-Registry, Watchdog, Selektor-Engine in `Uix.Core`, `selector.parse/validate`, Multi-Highlight, Generator und `SelectorModel` mit `selector.generate/model/build`, Selektor im Pick; `uix daemon|pick|status|stop|tree|path|props|at|validate|highlight|generate`, `tools/smoke.py`). Befehle mit (später) kommen erst mit dem genannten Slice.
+> Stand: Slices S1–S4 umgesetzt (Daemon, Picker, Overlay, Baum/Properties, Handle-Registry, Watchdog, Selektor-Engine in `Uix.Core`, `selector.parse/validate`, Multi-Highlight, Generator und `SelectorModel` mit `selector.generate/model/build`, Selektor im Pick; `uix daemon|pick|status|stop|tree|path|props|at|validate|highlight|generate`, `tools/smoke.py`) sowie S5 (Schema-Export, generierte TS-Typen, WebView2-Shell `Uix.Inspector` mit Bridge und `--dev-ws`, React-Gerüst mit TS-JSON-RPC-Client und Verbindungsstatus). Befehle mit (später) kommen erst mit dem genannten Slice.
 
 ## Befehle
 - Build: `dotnet build Uix.slnx` – Ausgaben landen in `artifacts/bin/<Projekt>/debug/` (z. B. `artifacts/bin/Uix.Cli/debug/uix.exe`)
@@ -28,8 +28,9 @@ Phase 1.5: MCP-Server (`uix mcp`).
 - Highlight (nur Overlay, keine Hooks): `uix highlight "<selector>" | --element e:N… | --rect x,y,w,h… [--color #RRGGBB] [--label …] [--duration 3000]`, `uix highlight --clear`
 - Protokoll-Smoke (nur Python-Standardbibliothek, Daemon muss laufen): `python tools/smoke.py ["<selector>"]`
 - (S9) MCP-Server: `uix mcp`
-- (S5) Web-UI: `npm --prefix src/inspector-web run dev | build | test | lint`
-- (S5) Protokoll-Typen regenerieren: `dotnet run --project tools/SchemaExport`
+- Inspector: `artifacts/bin/Uix.Inspector/debug/Uix.Inspector.exe [--dev-ws [--dev-ws-port N] [--dev-url URL]] [--daemon PATH] [--pipe NAME] [--no-autostart]`; Log in `%LOCALAPPDATA%\Uix\logs\inspector.log`. `dotnet build` baut das Frontend mit (npm, inkrementell; `-p:SkipInspectorWeb=true` überspringt)
+- Web-UI: `npm --prefix src/inspector-web run dev | build | test | lint`. Dev-Workflow: `run dev` plus `Uix.Inspector.exe --dev-ws` (Browser-URL mit Token steht im Inspector-Log)
+- Protokoll-Typen regenerieren: `dotnet run --project tools/SchemaExport` (schreibt `protocol/schema/*.json` und `src/inspector-web/src/generated/protocol.ts`; `-- --check` prüft nur)
 
 ## Architektur-Invarianten – nicht verletzen
 1. `Uix.Core` hat keine Abhängigkeit zu Windows, FlaUI oder COM. Treiber implementieren `IDriver`/`INode`.
@@ -89,4 +90,9 @@ Phase 1.5: MCP-Server (`uix mcp`).
 - WPF-Fenster haben in der Control View drei Titelleisten-Buttons (`Minimize-Restore`, `Maximize-Restore`, `Close`), und der TextBlock im WPF-Button ist ein Control-Element: `window >> button` trifft 5, `window > button` nur die 2 Inhalts-Buttons.
 - Der .NET-10-Regex-Optimierer entschärft manche „katastrophalen“ Muster (z. B. `^(\w+\s?)+$`). Tests für den Regex-Timeout nutzen `(a+)+$` auf `aaa…a!` (WPF-TestApp: `RegexBaitText`).
 - Shell- und Python-Heredocs verfälschen Backslashes (`\d`, `\\`): Selektor-Strings in Dateien besser mit dem Edit-Tool ändern.
+- Vitest scheitert mit „failed to find the runner“, wenn das Arbeitsverzeichnis einen kleinen Laufwerksbuchstaben hat (`c:\…`, z. B. aus Git-Bash/VS Code): `npm test` läuft deshalb über `scripts/run-vitest.mjs`, nie `npx vitest` direkt.
+- `erasableSyntaxOnly` im Web-Projekt (Node führt `scripts/*.ts` direkt aus): keine Parameter-Properties, keine `enum`s, Typ-Importe mit `type`, relative Importe mit `.ts`-Endung.
+- Test-Pipes ohne Puffer (`new NamedPipeServerStream(name, …)`): Ein Schreiben wartet, bis die Gegenseite liest – im Test den Lesevorgang vor dem Schreiben starten.
+- WPF-Projekte haben `System.IO` nicht in den Implicit Usings (`<Using Include="System.IO" />` im csproj).
+- Der Inspector darf keine Projekt-Referenz auf Core/Driver/Platform/Daemon bekommen; `ArchitectureTests` prüft das. Testprojekte dürfen den Daemon hosten (`TestDaemon`).
 - UWP-Rechner, der im Hintergrund gestartet wurde, zeigt per UIA keinen Inhalt (CoreWindow ohne Kinder), bis er einmal im Vordergrund war. Der UWP-Desktop-Test überspringt sich dann.
