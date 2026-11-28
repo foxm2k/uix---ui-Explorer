@@ -8,7 +8,7 @@ Phase 1.5: MCP-Server (`uix mcp`).
 - **Wie** es gebaut ist: `docs/ARCHITECTURE.md`
 - **Manuelle Prüfungen** (Overlay, Picker, GUI, DPI): `docs/manual-tests.md`
 
-> Stand: Slices S1–S2 umgesetzt (Daemon, Picker, Overlay, Baum/Properties, Handle-Registry, Watchdog; `uix daemon|pick|status|stop|tree|path|props|at`). Befehle mit (später) kommen erst mit dem genannten Slice.
+> Stand: Slices S1–S3 umgesetzt (Daemon, Picker, Overlay, Baum/Properties, Handle-Registry, Watchdog, Selektor-Engine in `Uix.Core`, `selector.parse/validate`, Multi-Highlight; `uix daemon|pick|status|stop|tree|path|props|at|validate|highlight`, `tools/smoke.py`). Befehle mit (später) kommen erst mit dem genannten Slice.
 
 ## Befehle
 - Build: `dotnet build Uix.slnx` – Ausgaben landen in `artifacts/bin/<Projekt>/debug/` (z. B. `artifacts/bin/Uix.Cli/debug/uix.exe`)
@@ -22,11 +22,12 @@ Phase 1.5: MCP-Server (`uix mcp`).
 - **Achtung:** `uix pick` installiert globale Maus-/Tastatur-Hooks und schluckt den nächsten Linksklick bzw. `Esc` des Users. Nur kurz und mit Ankündigung starten (z. B. `timeout -s KILL 2 uix pick`).
 - Lesend, ohne Hooks: `uix tree [--depth 2] [--process notepad.exe] [--root e:N] [--view control|raw|content] [--limit 50] [--json]`, `uix path e:N`, `uix props e:N`, `uix at <x> <y>` (physische Pixel). elementIds gelten, solange Daemon und Element leben.
 - TestApps: `artifacts/bin/Uix.TestApp.Wpf/debug/Uix.TestApp.Wpf.exe` (Button „UI 10 s einfrieren“ für Timeout-Tests), `artifacts/bin/Uix.TestApp.WinForms/debug/Uix.TestApp.WinForms.exe`; beide mit `--topmost --position x,y`
-- (S3) `uix validate "<selector>"`, `uix highlight "<selector>"`
+- Selektoren (lesend): `uix validate "<selector>" [--timeout 5000] [--max 100] [--highlight] [--json]` (Exit 0 = Treffer, 2 = kein Treffer, 1 = Fehler mit Position)
+- Highlight (nur Overlay, keine Hooks): `uix highlight "<selector>" | --element e:N… | --rect x,y,w,h… [--color #RRGGBB] [--label …] [--duration 3000]`, `uix highlight --clear`
+- Protokoll-Smoke (nur Python-Standardbibliothek, Daemon muss laufen): `python tools/smoke.py ["<selector>"]`
 - (S9) MCP-Server: `uix mcp`
 - (S5) Web-UI: `npm --prefix src/inspector-web run dev | build | test | lint`
 - (S5) Protokoll-Typen regenerieren: `dotnet run --project tools/SchemaExport`
-- (S3) Protokoll-Smoke: `python tools/smoke.py`
 
 ## Architektur-Invarianten – nicht verletzen
 1. `Uix.Core` hat keine Abhängigkeit zu Windows, FlaUI oder COM. Treiber implementieren `IDriver`/`INode`.
@@ -83,4 +84,7 @@ Phase 1.5: MCP-Server (`uix mcp`).
 - Named Pipes verlieren beim sofortigen Schließen ungelesene Bytes: `ClientSession` wartet vor dem Schließen bis zu 500 ms auf `WaitForPipeDrain`, sonst fehlte gelegentlich das letzte `picker.cancelled` (abgesichert durch `DaemonRpcTests`).
 - Desktop-Tests teilen sich den Bildschirm: Klassen mit `[Trait("Category","Desktop")]` gehören in `[Collection(DesktopCollection.Name)]` (seriell), Projekte laufen mit `--max-parallel-test-modules 1`.
 - WinForms-`TopMost` aus einem Hintergrundprozess hebt das Fenster nicht über das Vordergrundfenster; die TestApp setzt `WS_EX_TOPMOST` deshalb in `CreateParams`.
+- WPF-Fenster haben in der Control View drei Titelleisten-Buttons (`Minimize-Restore`, `Maximize-Restore`, `Close`), und der TextBlock im WPF-Button ist ein Control-Element: `window >> button` trifft 5, `window > button` nur die 2 Inhalts-Buttons.
+- Der .NET-10-Regex-Optimierer entschärft manche „katastrophalen“ Muster (z. B. `^(\w+\s?)+$`). Tests für den Regex-Timeout nutzen `(a+)+$` auf `aaa…a!` (WPF-TestApp: `RegexBaitText`).
+- Shell- und Python-Heredocs verfälschen Backslashes (`\d`, `\\`): Selektor-Strings in Dateien besser mit dem Edit-Tool ändern.
 - UWP-Rechner, der im Hintergrund gestartet wurde, zeigt per UIA keinen Inhalt (CoreWindow ohne Kinder), bis er einmal im Vordergrund war. Der UWP-Desktop-Test überspringt sich dann.

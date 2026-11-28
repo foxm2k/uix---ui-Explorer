@@ -58,7 +58,21 @@ Vorbereitung wie S1 (Daemon in Terminal A, WPF-TestApp offen). Alle Befehle sind
 - [ ] S2-18 `uix tree --json --depth 1` → jede Zeile ist ein eigenes JSON-Objekt (`{"depth":…,"node":{…}}`)
 
 ## S3 – Selektoren
-_(noch keine Einträge)_
+Vorbereitung wie S2 (Daemon in Terminal A, WPF- und WinForms-TestApp offen). Automatisch abgesichert sind Anzahl, Lage, Ablauf und
+Ersetzen der Highlight-Rahmen (`CliSelectorDesktopTests`, `HighlightOverlayPoolDesktopTests`). Hier bleibt nur das **Visuelle**.
+
+- [ ] S3-01 `uix highlight 'window[process="Uix.TestApp.Wpf.exe"] >> listitem[name=~"^Rechnung \d+$"]' --duration 10000` → drei **blaue**
+  Rahmen exakt um die drei Rechnungs-Einträge, darüber je ein Label `listitem · Rechnung 100x`; nach 10 s weg
+- [ ] S3-02 Wie S3-01 mit `--color #00C853 --label Treffer` → grüne Rahmen, Label „Treffer“, gut lesbar (Kontrast Text/Hintergrund)
+- [ ] S3-03 `uix highlight 'window[process="Uix.TestApp.Wpf.exe"] >> list[aid="BigList"] > listitem'` → Meldung „first 50 of 500“;
+  gerahmt sind nur die **sichtbaren** Zeilen der ListBox (offscreen-Einträge werden übersprungen), keine Rahmen außerhalb der Liste
+- [ ] S3-04 Während ein Highlight steht: Maus über die Rahmen bewegen und in die TestApp klicken → Klicks gehen durch (Zähler steigt), kein Fokuswechsel zum Overlay, kein Flackern
+- [ ] S3-05 Highlight stehen lassen und `uix pick` starten → Picker-Rahmen (orange) und Highlight (blau) sind unterscheidbar; das Highlight stört den Hit-Test nicht
+- [ ] S3-06 `uix highlight --rect 100,100,300,150 --duration 5000` auf Monitor 1 (100 %) und `--rect` mit Koordinaten auf Monitor 2 (150 %) → Rahmenstärke und Label skalieren pro Monitor, Rahmen sitzt pixelgenau
+- [ ] S3-07 TestApp mit Highlight verschieben → Rahmen bleibt an alter Stelle (kein Tracking, erwartet), `uix highlight --clear` entfernt ihn sofort
+- [ ] S3-08 Element nahe der oberen Bildschirmkante highlighten (TestApp mit `--position 140,0`) → Label wandert in den Rahmen statt aus dem Bild
+- [ ] S3-09 `uix validate '>> button[name="OK"]'` mit vielen offenen Apps (Explorer, Edge, VS Code) → Dauer notieren; mit `--timeout 500` → `Timeout`-Meldung statt Hänger, danach `uix status` sofort ok
+- [ ] S3-10 `python tools/smoke.py 'window[process="notepad.exe"] >> document'` mit offenem Notepad → `count: 1`, Ausgabe lesbar (Umlaute korrekt)
 
 ## S4 – Generator & Modell
 _(noch keine Einträge)_

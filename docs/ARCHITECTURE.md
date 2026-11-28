@@ -50,10 +50,11 @@ tests/
   TestApps/              Uix.TestApp.Wpf, Uix.TestApp.WinForms (bekannte AutomationIds, dynamische Fälle)
 ```
 
-**Stand S2:** Angelegt sind `Protocol`, `Platform.Windows`, `Driver.Uia`, `Daemon`, `Client`, `Cli`, die TestApps `Uix.TestApp.Wpf` und
-`Uix.TestApp.WinForms` und die Testprojekte `Uix.Protocol.Tests`, `Uix.Platform.Windows.Tests`, `Uix.Driver.Uia.Tests`, `Uix.Daemon.Tests`
-und `Uix.Cli.Tests` (echte `uix.exe` gegen den echten Daemon; gemeinsame Helfer in `tests/Shared`).
-`Uix.Core` folgt mit S3, `Inspector`/`inspector-web`/`tools/SchemaExport` mit S5, `Uix.Mcp` mit S9.
+**Stand S3:** Angelegt sind `Core`, `Protocol`, `Platform.Windows`, `Driver.Uia`, `Daemon`, `Client`, `Cli`, `tools/smoke.py`, die
+TestApps `Uix.TestApp.Wpf` und `Uix.TestApp.WinForms` und die Testprojekte `Uix.Core.Tests`, `Uix.Protocol.Tests`,
+`Uix.Platform.Windows.Tests`, `Uix.Driver.Uia.Tests`, `Uix.Daemon.Tests` und `Uix.Cli.Tests` (echte `uix.exe` und `smoke.py` gegen den
+echten Daemon). Gemeinsame Helfer liegen in `tests/Shared`; `tests/Shared/Core/FakeTree.cs` ist plattformneutral und wird auch von
+`Uix.Core.Tests` genutzt. `Inspector`/`inspector-web`/`tools/SchemaExport` folgen mit S5, `Uix.Mcp` mit S9.
 
 **Abhängigkeitsrichtung:** `Core` ← `Driver.Uia` ← `Daemon`; `Driver.Uia` → `Platform.Windows` (Prozessnamen, Geometrie) und
 `Daemon` → `Platform.Windows` (Overlay, Hooks); `Protocol` wird von `Daemon` und `Client` genutzt.
@@ -81,37 +82,57 @@ und `Uix.Cli.Tests` (echte `uix.exe` gegen den echten Daemon; gemeinsame Helfer 
 
 ### 4.1 AST mit offenen Bezeichnern
 ```csharp
-// Skizze – kein finaler Code
-sealed record SelectorAst(IReadOnlyList<Step> Steps, bool LeadingDescendant);
+sealed record SelectorAst(IReadOnlyList<Step> Steps);               // LeadingDescendant = Steps[0].Combinator == Descendant
 sealed record Step(Combinator Combinator, Segment Segment);          // Combinator: Child | Descendant
-sealed record Segment(string? Tech, string Role, IReadOnlyList<Filter> Filters, int? Nth, TextSpan Span);
-sealed record Filter(string Key, FilterOp Op, string Value, bool CaseInsensitive, TextSpan Span);
+sealed record Segment(string? Tech, string Role, IReadOnlyList<Filter> Filters, int? Nth, TextSpan Span, TextSpan RoleSpan, TextSpan? TechSpan);
+sealed record Filter(string Key, FilterOp Op, string Value, bool CaseInsensitive, TextSpan Span, TextSpan KeySpan, TextSpan ValueSpan);
 ```
-- `Tech`, `Role` und `Key` sind Strings. `Tech == null` heißt „erben“ (beim ersten Segment `uia`). `Role == "*"` steht für jede Rolle.
+- `Tech`, `Role` und `Key` sind Strings. `Tech == null` heißt „erben“ (beim ersten Segment der Default-Tech der `DriverRegistry`, `uia`).
+  `Role == "*"` steht für jede Rolle.
 - `FilterOp` und `Combinator` sind Teil der *Sprache* und deshalb als Enum erlaubt; Rollen und Keys sind *Treiber-Vokabular*.
-- Jeder Knoten trägt `TextSpan` für Diagnosen und Editor-Highlighting.
+- Jeder Knoten trägt `TextSpan`s (UTF-16, Ende exklusiv) für Diagnosen und Editor-Highlighting.
+- Bausteine: `SelectorParser` (handgeschriebener Recursive Descent, stoppt beim ersten Fehler), `SelectorChecker` (Tech, Vokabular,
+  Regex), `SelectorFormatter` (einziger Text-Erzeuger), `SelectorEngine.Analyze` (Parse + Check + kanonischer Text, für `selector.parse`)
+  und `SelectorMatcher`.
 
 ### 4.2 Treiber-Abstraktion
 ```csharp
 interface IDriver
 {
     string Tech { get; }                                   // "uia"
-    DriverVocabulary Vocabulary { get; }                   // bekannte Rollen/Keys, Key-Prioritäten für den Generator
-    IEnumerable<Diagnostic> Check(Segment segment);        // semantische Prüfung
+    DriverVocabulary Vocabulary { get; }                   // bekannte Rollen/Keys, kanonische Key-Reihenfolge, Case-Sensitivität
+    IEnumerable<SelectorDiagnostic> Check(Segment segment);// semantische Prüfung (rein, kein UI-Aufruf)
+    ValueTask<INode> GetRootAsync(CancellationToken ct);   // UIA: Desktop
     ValueTask<IReadOnlyList<INode>> FindAsync(INode context, Segment segment, Combinator c, CancellationToken ct);
 }
 interface INode
 {
     string Tech { get; }
-    string? GetAttribute(string key);                      // offene Keys
-    string Role { get; }
-    ValueTask<IReadOnlyList<INode>> GetChildrenAsync(TreeView view, CancellationToken ct);
-    ...
+    string Role { get; }                                   // kanonisch
+    string Identity { get; }                               // Dedup-Schlüssel (UIA: RuntimeId)
+    string? GetAttribute(string key);                      // Snapshot, ruft nie die Ziel-App auf
 }
 ```
-- `Uix.Core` sieht `INode` nur über diese Schnittstelle. Der Matcher ruft pro Segment den Treiber auf, dessen `tech` aktiv ist.
-- `FindAsync` darf exakte Filter als native Bedingungen ausführen (UIA: `PropertyCondition`). Der Matcher prüft Regex, Teilstring und Präfix/Suffix danach selbst.
-- **Phase-3-Haken:** Wechselt `tech` zwischen zwei Segmenten, fragt der Matcher den neuen Treiber nach einem Host-Adapter (`IDriver.TryAttach(INode host)`). In v1 existiert nur `uia`, die Schnittstelle wird aber jetzt schon so geschnitten, dass das ohne AST-Änderung nachrüstbar ist.
+- `Uix.Core` sieht Elemente nur über diese Schnittstellen. Der Matcher ruft pro Kontext-Element und Segment einmal `FindAsync` des
+  aktiven Treibers auf.
+- `FindAsync` liefert Kandidaten in Dokumentreihenfolge und darf eine **Obermenge** liefern (natives Vorfiltern). Der Matcher prüft danach
+  Rolle, *alle* Filter und `:nth` selbst, die Semantik liegt also an einer Stelle und ist gegen `FakeTree` getestet (`FakeDriver` filtert
+  gar nicht vor).
+- **Regex:** `Regex` mit `CultureInvariant` und Match-Timeout (`MatchOptions.RegexTimeout`, 200 ms). Nach dem ersten Timeout gilt der
+  Filter für den Rest der Auswertung als „kein Treffer“, so sind die Kosten pro Regex-Filter begrenzt.
+- **UIA-Treiber (`UiaSelectorDriver`, `UiaNode`):** `>` nutzt die gecachten Control-View-Kinder (wie `tree.children`, ohne
+  Integritätsprüfung). `>>` macht einen `FindAll(Descendants)` mit `IsControlElement` + ControlType der Rolle + case-sensitiven
+  `=`-Filtern auf `aid/name/class/fw` und cacht die Summary-Properties aller Treffer (ein Roundtrip). Ein Desktop-Test sichert ab,
+  dass das exakt der Walker-Reihenfolge der Control View entspricht. `process` wird nie delegiert (Name aus der ProcessId).
+  Veraltete oder UIPI-geschützte Kontexte liefern keine Kandidaten.
+- **Worker frei halten:** `>>` ab dem Desktop wird in eine Suche pro Top-Level-Fenster zerlegt; das Token wird dazwischen geprüft.
+  So deckt kein einzelner UIA-Aufruf den ganzen Desktop ab, und ein abgelaufenes Budget blockiert den Worker höchstens für ein Fenster.
+  Ein Kontext mit `TimeoutException` (hängende App) wird übersprungen und in `FindResult.Skipped` gemeldet. Der Matcher macht daraus
+  eine Warnung `PartialResult` statt eines `Timeout` für den ganzen Selektor. Gemessen: UIA lässt ein hängendes WPF-Fenster meist
+  stillschweigend leer (~5 s Wartezeit, keine Warnung möglich).
+- **Phase-3-Haken:** Wechselt `tech` zwischen zwei Segmenten, fragt der Matcher den neuen Treiber nach einem Host-Adapter (`IDriver.TryAttach(INode host)`).
+  In v1 meldet der Checker einen Tech-Wechsel als `UnsupportedTech`, und der Matcher lehnt ihn ab. Die Schnittstelle ist so geschnitten,
+  dass das ohne AST-Änderung nachrüstbar ist.
 
 ### 4.3 SelectorModel
 - Wird aus der Vorfahren-Kette eines Elements gebaut. Pro Vorfahre liefert der Treiber alle Kandidaten-Attribute (`Vocabulary`).
@@ -165,6 +186,17 @@ interface INode
   `JsonException`s bei der (späten) Parameter-Deserialisierung ebenfalls `InvalidParams`.
 - `UixClient` normalisiert alle Fehlerantworten zu `UixRpcException.Code`, weil der StreamJsonRpc-Client einige Codes des Server-Bereichs
   (-32003, -32602) als eigene Ausnahmetypen interpretiert.
+- `IElementService` liefert zusätzlich die `DriverRegistry` (Selektor-Treiber), `Register(INode)` (gibt gefundenen Knoten eine `elementId`)
+  und `DescribeAsync` (frisches Rechteck für Highlights). Nur die zurückgegebenen Treffer (`maxResults`) werden registriert.
+
+### 6.2 Selektoren und Highlight im Daemon
+- `SelectorService` (plattformneutral) ruft `SelectorEngine.Analyze` auf: Ein Syntaxfehler ergibt `SelectorSyntaxException` → -32001 mit
+  `data`. Danach startet `SelectorMatcher` mit einem verketteten `CancellationToken` (`timeoutMs`); dessen Ablauf ergibt
+  `SelectorTimeoutException` → `Timeout`. Einzelne UIA-Aufrufe schützt weiter der Watchdog.
+- `HighlightService` hält genau ein Highlight (`h:<n>`), serialisiert über ein `SemaphoreSlim` und hat einen Ablauf-Timer pro Highlight,
+  den ein neueres Highlight abbricht. Plattform: `HighlightOverlayPool` (bis zu 50 `HighlightOverlay`s, lazy erzeugt und
+  wiederverwendet, ein UI-Thread-Hop pro Show, Farbe pro Show). Das Picker-Overlay bleibt eine eigene Instanz.
+  Schlägt ein Show halb fehl, versteckt der Service alles, und nichts gilt als aktiv. `clear` ohne Id versteckt immer.
 
 ## 7. Picker-Ablauf
 
@@ -198,7 +230,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 |---|---|---|---|
 | ✅ | **S1 Skelett + Picker** | Solution, `Directory.*.props`, alle Projekte leer, aber baubar. `UixJson`, NDJSON-Pipe-Server, Discovery und Autostart, `system.hello`, `picker.start/cancel`, Notifications `hover/picked/cancelled` (ohne Selektor). UIA-Worker mit Timeouts, Win32-Thread mit LL-Hooks und Overlay, PerMonitorV2-Manifest. Minimale `Uix.TestApp.Wpf`. CLI `uix daemon`, `uix pick` | `uix pick` auf dem Desktop: Overlay folgt, Klick wird geschluckt, Ausgabe des gepickten Elements; DPI-Check |
 | ✅ | **S2 Baum & Properties** | Handle-Registry (LRU, Stale-Erkennung), `tree.roots/children/ancestors`, `element.properties/fromPoint`, Watchdog, `AccessDenied`. `Uix.TestApp.WinForms`, erste Desktop-Tests. CLI `uix tree` | `uix tree`, Desktop-Tests, AK5 |
-| ⬜ | **S3 Selektoren** | Parser (inkl. `tech::`, offene Bezeichner), Formatter, Matcher gegen FakeTree (test-first), UIA-Bindung, `selector.parse/validate`, `highlight.show/clear` mit Overlay-Pool. CLI `uix validate`, `uix highlight`, `tools/smoke.py` | AK6, Highlight mehrerer Treffer |
+| ✅ | **S3 Selektoren** | Parser (inkl. `tech::`, offene Bezeichner), Formatter, Matcher gegen FakeTree (test-first), UIA-Bindung, `selector.parse/validate`, `highlight.show/clear` mit Overlay-Pool. CLI `uix validate`, `uix highlight`, `tools/smoke.py` | AK6, Highlight mehrerer Treffer |
 | ⬜ | **S4 Generator & Modell** | `SelectorModel`, `selector.generate/model/build`, Selektor im `picker.picked`. Audit-Test über alle TestApp-Elemente | AK3 (Messung), `uix pick` zeigt Selektor |
 | ⬜ | **S5 Inspector-Gerüst** | `tools/SchemaExport`, generierte TS-Typen, WPF-Shell mit WebView2-Bridge, React-App mit TS-Client und Verbindungsstatus, `--dev-ws` | Inspector startet, verbindet sich, zeigt `hello` |
 | ⬜ | **S6 Tree + Properties + Pick in der GUI** | Virtualisierter Baum (lazy, Control/Raw, Filter), Property-Panel, Pick-Button, Pfad wird aufgeklappt | AK1, AK2 |
@@ -206,14 +238,21 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ⬜ | **S8 Härtung (DoD Phase 1)** | Testmatrix komplett, UIA2-Option, F2-Freeze, NFR-Messungen, Doku-Abgleich | DoD Phase 1 |
 | ⬜ | **S9 MCP (Phase 1.5)** | `Uix.Mcp`, `uix mcp`, Tool-Schemas aus dem Export, `.mcp.json` | AK-M1, AK-M2 |
 
-### Übergabe (Stand nach S2 · 2026-11-28)
-- **Stand:** S1 und S2 sind fertig und committet (`5f51e6c`). 139 automatisierte Tests: 138 grün, 1 übersprungen (UWP-Rechner liefert ohne
-  Vordergrund keinen Inhalt). Testbefehle stehen in `CLAUDE.md`. Als Nächstes kommt **S3 Selektoren**: `Uix.Core` mit Parser, Formatter und
-  Matcher, test-first gegen `FakeTree`.
-- **Entscheidungen:** Kinder kommen per CacheRequest in einem UIA-Aufruf. Das 200-ms-Ziel ist ein Richtwert, der vom Provider abhängt (SPEC §8,
-  Variante a). `tree.ancestors` schließt das Element selbst ein. Clients fangen nur `UixRpcException.Code`. Die Registry hält höchstens 4096
-  Einträge, LRU.
-- **Offen:** (1) Der UIA-Worker serialisiert. Hängt eine App, warten gleichzeitige Requests an andere Apps bis zum UIA-Timeout (5 s).
-  Vorschlag für S8: ein Worker pro Zielprozess; das ändert Invariante 3 und braucht deshalb die Zustimmung des Users. (2) UWP-Pfad
-  Frame-Host → App live verifizieren (manual-tests S2-14/15). (3) `elementId` wird für S3 auf `INode` aus `Uix.Core` umgestellt;
-  `IElementService` bleibt als Grenze.
+### Übergabe (Stand nach S3 · 2026-11-28)
+- **Stand:** S1–S3 sind fertig und committet. Automatisierte Tests: Unit/Contract (Core 128, Protocol 20, Daemon 114 ohne Desktop) plus
+  Desktop/CLI; alle grün, Build warnungsfrei. `tools/smoke.py` ist durch `SmokeScriptDesktopTests` gegen den echten Daemon abgesichert:
+  10× seriell, 8× parallel, Umlaute, RPC-Fehler, kein Daemon, stummer Server mit Deadline, Fehler ohne Id. Als Nächstes kommt
+  **S4 Generator & Modell**: `SelectorModel`, `selector.generate/model/build` (Formatter und `DriverVocabulary.Keys` als Key-Priorität sind
+  vorhanden).
+- **Entscheidungen:** Die Selektor-Semantik liegt komplett in `Uix.Core`; Treiber filtern nur vor (Obermenge). Unbekannte
+  Backslash-Folgen bleiben wörtlich (SPEC-Beispiel `\d`). Fehlende Attribute gelten als `""`, `:nth` zählt pro Kontext. Regex hat
+  200 ms Timeout, danach gilt der Filter als „kein Treffer“. Semantische Fehler in `validate` ergeben Diagnosen statt eines RPC-Fehlers.
+  Es gibt ein globales Highlight (ersetzt, nicht an die Verbindung gebunden, offscreen wird übersprungen). Neu im Protokoll (additiv):
+  `highlightId?` im Validate-Ergebnis, Diagnose `PartialResult`, Capabilities `selectors`/`highlight`. `elementId` bleibt eine
+  Registry-Id; `IElementService.Register(INode)` übersetzt Core-Knoten.
+- **Offen:** (1) Der UIA-Worker serialisiert weiterhin (Vorschlag für S8: ein Worker pro Zielprozess, braucht die Zustimmung des Users).
+  Mit hängender App braucht `>>` ab dem Desktop ~5–7 s, mehr als das Default-Budget `timeoutMs` = 5000. (2) Ein laufender UIA-Aufruf
+  ist nicht abbrechbar: Nach Ablauf des Budgets läuft die aktuelle Fenstersuche zu Ende. (3) Bei verschachtelten `>>`-Kontexten
+  (`>> pane >> button`) wird redundant gesucht, und die Gesamtfolge ist nicht streng dokumentgeordnet. (4) Validate registriert bis zu
+  `maxResults` Elemente in der LRU (4096): Live-Validierung im Editor (S7) sollte `maxResults` klein halten. (5) UWP-Pfad live prüfen
+  (manual-tests S2-14/15).
