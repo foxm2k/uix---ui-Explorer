@@ -1,64 +1,19 @@
-import { Check, Copy, LoaderCircle, RefreshCw, TriangleAlert } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { LoaderCircle, RefreshCw, TriangleAlert } from 'lucide-react';
 import { nodeLabel, type ElementError } from '../inspector/requests.ts';
-import type { SelectorPreview, Workspace } from '../inspector/workspace.ts';
+import type { Workspace } from '../inspector/workspace.ts';
+import { AttributePanel } from './AttributePanel.tsx';
+import { SelectorPanel } from './SelectorPanel.tsx';
 import { useStoreState, useStoreVersion } from './useStore.ts';
 
-/** Right-hand side: selector preview of the last pick (S7 brings the editor) and the property panel (F4). */
+/** Right-hand side: selector editor (F6), attribute panel (F8) and property panel (F4). */
 export function DetailsPane({ workspace }: { workspace: Workspace }) {
-  useStoreVersion(workspace);
   useStoreVersion(workspace.tree);
-  const preview = workspace.selectorPreview;
   return (
     <div className="details">
-      {preview && <SelectorPreviewView key={`${preview.elementId}|${preview.text ?? ''}`} preview={preview} />}
+      <SelectorPanel workspace={workspace} />
+      <AttributePanel editor={workspace.editor} />
       <PropertiesView workspace={workspace} />
     </div>
-  );
-}
-
-function SelectorPreviewView({ preview }: { preview: SelectorPreview }) {
-  const [copied, setCopied] = useState<'idle' | 'copied' | 'failed'>('idle');
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(
-    () => () => {
-      clearTimeout(timer.current);
-    },
-    [],
-  );
-  const text = preview.text;
-  const copy = async (): Promise<void> => {
-    if (text === undefined) {
-      return;
-    }
-    setCopied((await copyText(text)) ? 'copied' : 'failed');
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
-      setCopied('idle');
-    }, 1500);
-  };
-  return (
-    <section className="panel" aria-label="Selector">
-      <div className="panel-header">
-        <h2>Selector</h2>
-        <span className="muted small">{preview.label}</span>
-        {preview.unique !== undefined && (
-          <span className={`badge ${preview.unique ? 'badge-ok' : 'badge-warn'}`}>{preview.unique ? 'unique' : 'not unique'}</span>
-        )}
-        <span className="spacer" />
-        <button type="button" className="icon-button" onClick={() => void copy()} disabled={text === undefined} title="Copy selector">
-          {copied === 'copied' ? <Check size={14} /> : <Copy size={14} />}
-          {copied === 'copied' ? 'Copied' : copied === 'failed' ? 'Copy failed' : 'Copy'}
-        </button>
-      </div>
-      {text === undefined ? (
-        <p className="muted">No selector: the generator did not finish in time. Pick the element again.</p>
-      ) : (
-        <pre className="selector" data-testid="selector-preview">
-          {text}
-        </pre>
-      )}
-    </section>
   );
 }
 
@@ -129,13 +84,4 @@ export function ElementErrorView({ error, onRefresh }: { error: ElementError; on
       </div>
     </div>
   );
-}
-
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false; // e.g. no clipboard permission; the text stays selectable
-  }
 }

@@ -1,0 +1,611 @@
+import type {
+  Diagnostic,
+  FilterOp,
+  ModelAttribute,
+  ModelSegment,
+  SelectorGenerateResult,
+  SelectorModel,
+  SelectorValidateResult,
+} from '../generated/protocol.ts';
+import { describeElementError, type UixRequest } from '../inspector/requests.ts';
+import { isRpcError, selectorSyntaxData } from '../rpc/errors.ts';
+
+/** Pause after the last keystroke before `selector.parse` (AK4: diagnostics ≤ 300 ms after the input). */
+export const PARSE_DEBOUNCE_MS = 150;
+/** Pause after the last panel change before the automatic validation (F8/AK7). */
+export const AUTO_VALIDATE_DEBOUNCE_MS = 300;
+/**
+ * `maxResults` of the editor's validations: matches get an elementId in the daemon's registry (4096 entries, LRU), so a
+ * broad selector must not push out the ids of the tree. 50 is also the highlight limit (F2).
+ */
+export const EDITOR_MAX_RESULTS = 50;
+export const VALIDATE_TIMEOUT_MS = 5_000;
+
+/** The element the selector model describes (from a pick or "Generate selector"). */
+export interface EditorTarget {
+  elementId: string;
+  label: string;
+}
+
+export type ParseState =
+  | { status: 'idle' }
+  | { status: 'pending' }
+  | { status: 'done'; text: string; ok: boolean; diagnostics: readonly Diagnostic[] }
+  | { status: 'failed'; text: string; message: string };
+
+export interface ValidateRun {
+  text: string;
+  highlight: boolean;
+  /** Started by a panel change or a load, not by the user. */
+  auto: boolean;
+}
+
+export interface ValidateDone {
+  status: 'done';
+  run: ValidateRun;
+  result: SelectorValidateResult;
+}
+
+export type ValidateState =
+  | { status: 'idle' }
+  | { status: 'running'; run: ValidateRun; previous: ValidateDone | undefined }
+  | ValidateDone
+  | { status: 'failed'; run: ValidateRun; message: string; hint: string | undefined; diagnostics: readonly Diagnostic[] };
+
+/**
+ * Panel ↔ text: `synced` (the text is the build of the model), `building` (a panel change waits for `selector.build`),
+ * `outOfSync` (the user edited the text; the panel shows an older state), `relinking` (`selector.model` with the text).
+ */
+export type SyncStatus = 'synced' | 'building' | 'outOfSync' | 'relinking';
+
+export interface ModelState {
+  target: EditorTarget;
+  model: SelectorModel;
+  /** Segment whose attributes the panel lists. */
+  selected: number;
+  sync: SyncStatus;
+  /** From the generator (pick or Generate); dropped once the panel changes the selection. */
+  unique: boolean | undefined;
+  alternatives: readonly string[];
+  /** Diagnostics of the last build or relink. */
+  diagnostics: readonly Diagnostic[];
+  /** Why the panel is out of sync, or what went wrong (shown in the panel). */
+  problem: string | undefined;
+}
+
+export interface SelectorEditorState {
+  text: string;
+  /** Increments with every text change. */
+  revision: number;
+  parse: ParseState;
+  validate: ValidateState;
+  model: ModelState | undefined;
+  /** A `selector.generate` is running for this element. */
+  generating: EditorTarget | undefined;
+  generateError: string | undefined;
+}
+
+type Listener = () => void;
+
+const initialState: SelectorEditorState = {
+  text: '',
+  revision: 0,
+  parse: { status: 'idle' },
+  validate: { status: 'idle' },
+  model: undefined,
+  generating: undefined,
+  generateError: undefined,
+};
+
+function hasErrors(diagnostics: readonly Diagnostic[]): boolean {
+  return diagnostics.some((d) => d.severity === 'error');
+}
+
+/**
+ * The shown validation no longer describes the text (edited since, or a panel change is being built). While a new run
+ * is in progress, the previous result is shown and judged the same way (no false green during a slow run).
+ */
+export function isValidateStale(state: SelectorEditorState): boolean {
+  const v = state.validate;
+  const run = v.status === 'failed' ? v.run : shownValidation(state)?.run;
+  return run !== undefined && (run.text !== state.text || state.model?.sync === 'building');
+}
+
+/** The validation result to show: the finished one, or the previous one while a new run is in progress. */
+export function shownValidation(state: SelectorEditorState): ValidateDone | undefined {
+  const v = state.validate;
+  return v.status === 'done' ? v : v.status === 'running' ? v.previous : undefined;
+}
+
+/**
+ * Diagnostics for the editor's markers, or `undefined` while a fresh answer for the current text is pending (the editor
+ * then keeps its markers, mapped through the edits). Parse diagnostics plus those of a validation of the same text.
+ */
+export function editorDiagnostics(state: SelectorEditorState): readonly Diagnostic[] | undefined {
+  if (state.text.trim() === '') {
+    return [];
+  }
+  const parse = state.parse;
+  if (parse.status !== 'done' || parse.text !== state.text) {
+    return undefined;
+  }
+  const v = state.validate;
+  const extra = v.status === 'done' && v.run.text === state.text ? v.result.diagnostics : v.status === 'failed' && v.run.text === state.text ? v.diagnostics : [];
+  const seen = new Set<string>();
+  const result: Diagnostic[] = [];
+  for (const d of [...parse.diagnostics, ...extra]) {
+    const key = `${d.code}|${String(d.start)}|${String(d.end)}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(d);
+    }
+  }
+  return result;
+}
+
+/**
+ * State and flows of the selector editor (F6) and the attribute panel (F8), React-free:
+ * - typing → debounced `selector.parse` (the previous one is aborted, → `$/cancelRequest`); never an automatic validate
+ * - `validate()` (button, Ctrl+Enter) → `selector.validate` with a small `maxResults`, aborting a previous run; an
+ *   edit marks the result stale at once
+ * - panel changes → `selector.build` (sequenced: only the newest answer counts, and only while no edit came in between),
+ *   then a debounced automatic validation
+ * - an edit decouples the panel (`outOfSync`); `relink()` maps the text back via `selector.model` (best effort)
+ * Selector text is only ever produced by the daemon (`selector.generate`/`selector.build`); this class never formats.
+ */
+export class SelectorEditor {
+  private readonly request: UixRequest;
+  private readonly listeners = new Set<Listener>();
+  private state: SelectorEditorState = initialState;
+  private parseTimer: ReturnType<typeof setTimeout> | undefined;
+  private parseAbort: AbortController | undefined;
+  private autoValidateTimer: ReturnType<typeof setTimeout> | undefined;
+  private validateAbort: AbortController | undefined;
+  private buildAbort: AbortController | undefined;
+  private relinkAbort: AbortController | undefined;
+  private generateAbort: AbortController | undefined;
+  private pendingBuild: Promise<void> | undefined;
+
+  constructor(request: UixRequest) {
+    this.request = request;
+  }
+
+  subscribe = (listener: Listener): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  getState = (): SelectorEditorState => this.state;
+
+  // ---------- text ----------
+
+  /** The user edited the text: diagnostics follow (debounced), the panel is decoupled, a validation becomes stale. */
+  setText(text: string): void {
+    if (text === this.state.text) {
+      return;
+    }
+    this.cancelAutoValidate();
+    let model = this.state.model;
+    if (model && model.sync !== 'outOfSync') {
+      this.buildAbort?.abort();
+      this.relinkAbort?.abort();
+      this.buildAbort = this.relinkAbort = undefined;
+      // Build/relink diagnostics refer to the old text; the editor's own diagnostics follow the new one.
+      model = { ...model, sync: 'outOfSync', diagnostics: [], problem: undefined };
+    }
+    this.state = { ...this.state, text, revision: this.state.revision + 1, model };
+    this.scheduleParse();
+    this.emit();
+  }
+
+  // ---------- load / generate ----------
+
+  /** Shows a generated selector (from `picker.picked` or `selector.generate`): text and panel in sync. */
+  load(target: EditorTarget, generated: Pick<SelectorGenerateResult, 'text' | 'unique' | 'alternatives' | 'model'>): void {
+    this.abortAll();
+    const last = generated.model.segments.length - 1;
+    this.state = {
+      text: generated.text,
+      revision: this.state.revision + 1,
+      parse: { status: 'idle' },
+      validate: { status: 'idle' },
+      model: {
+        target,
+        model: generated.model,
+        selected: Math.max(0, last),
+        sync: 'synced',
+        unique: generated.unique,
+        alternatives: generated.alternatives,
+        diagnostics: [],
+        problem: undefined,
+      },
+      generating: undefined,
+      generateError: undefined,
+    };
+    this.scheduleParse();
+    this.scheduleAutoValidate();
+    this.emit();
+  }
+
+  /**
+   * "Generate selector" for an element selected in the tree. `replace` empties editor and panel first (a pick without a
+   * selector: nothing of the previous element may stay on screen as if it described the new one).
+   */
+  async generate(target: EditorTarget, options: { replace?: boolean } = {}): Promise<void> {
+    if (options.replace === true) {
+      this.abortAll();
+      this.state = { ...initialState, revision: this.state.revision + 1 };
+    }
+    this.generateAbort?.abort();
+    const abort = new AbortController();
+    this.generateAbort = abort;
+    this.set({ generating: target, generateError: undefined });
+    try {
+      const result = await this.request('selector.generate', { elementId: target.elementId }, { signal: abort.signal });
+      if (this.generateAbort === abort) {
+        this.load(target, result);
+      }
+    } catch (error) {
+      if (this.generateAbort !== abort || isRpcError(error, 'RequestCancelled')) {
+        return;
+      }
+      const described = describeElementError(error);
+      this.set({ generating: undefined, generateError: described.hint ?? described.message });
+    } finally {
+      if (this.generateAbort === abort) {
+        this.generateAbort = undefined;
+      }
+    }
+  }
+
+  // ---------- validate ----------
+
+  /** Validate (button or Ctrl+Enter): evaluates the current text; `highlight` marks all matches on screen (F6). */
+  async validate(options: { highlight?: boolean } = {}): Promise<void> {
+    this.cancelAutoValidate();
+    if (this.pendingBuild) {
+      await this.pendingBuild; // validate the text of the panel change just made, not the one before it
+      this.cancelAutoValidate();
+    }
+    await this.runValidate({ text: this.state.text, highlight: options.highlight ?? true, auto: false });
+  }
+
+  /** Stops a running validation (`$/cancelRequest`); the previous result stays. */
+  cancelValidate(): void {
+    const v = this.state.validate;
+    if (v.status !== 'running') {
+      return;
+    }
+    this.validateAbort?.abort();
+    this.validateAbort = undefined;
+    this.set({ validate: v.previous ?? { status: 'idle' } });
+  }
+
+  // ---------- attribute panel ----------
+
+  /** The panel accepts changes only while it describes the text. */
+  get panelEditable(): boolean {
+    const sync = this.state.model?.sync;
+    return sync === 'synced' || sync === 'building';
+  }
+
+  selectSegment(index: number): void {
+    const model = this.state.model;
+    if (model && index >= 0 && index < model.model.segments.length && index !== model.selected) {
+      this.set({ model: { ...model, selected: index } });
+    }
+  }
+
+  setSegmentIncluded(index: number, included: boolean): void {
+    this.editSegment(index, (s) => ({ ...s, included }));
+  }
+
+  /** `nth` ≥ 1, or `undefined` to remove `:nth`. */
+  setNth(index: number, nth: number | undefined): void {
+    if (nth !== undefined && (!Number.isInteger(nth) || nth < 1)) {
+      return;
+    }
+    this.editSegment(index, (s) => {
+      const next = { ...s };
+      delete next.nth;
+      return nth === undefined ? next : { ...next, nth };
+    });
+  }
+
+  setAttributeIncluded(index: number, key: string, included: boolean): void {
+    this.editAttribute(index, key, (a) => ({ ...a, included }), included);
+  }
+
+  /** Changing the operator, value or case flag uses the attribute (and its segment). */
+  setOperator(index: number, key: string, op: FilterOp): void {
+    this.editAttribute(index, key, (a) => ({ ...a, op, included: true }), true);
+  }
+
+  setValue(index: number, key: string, value: string): void {
+    this.editAttribute(index, key, (a) => ({ ...a, value, included: true }), true);
+  }
+
+  setCaseInsensitive(index: number, key: string, caseInsensitive: boolean): void {
+    this.editAttribute(index, key, (a) => ({ ...a, caseInsensitive, included: true }), true);
+  }
+
+  /** "Neu verknüpfen": maps the edited text onto the target's ancestor chain (`selector.model`, best effort, SPEC §5.6). */
+  async relink(): Promise<void> {
+    const model = this.state.model;
+    const text = this.state.text;
+    if (!model || text.trim() === '') {
+      return;
+    }
+    const revision = this.state.revision;
+    this.buildAbort?.abort();
+    this.relinkAbort?.abort();
+    const abort = new AbortController();
+    this.relinkAbort = abort;
+    this.set({ model: { ...model, sync: 'relinking', problem: undefined } });
+    try {
+      const result = await this.request('selector.model', { elementId: model.target.elementId, text }, { signal: abort.signal });
+      const current = this.state.model;
+      if (this.relinkAbort !== abort || this.state.revision !== revision || !current) {
+        return;
+      }
+      if (hasErrors(result.diagnostics)) {
+        // The daemon maps only an evaluable selector; the panel keeps its state until the text is fixed.
+        this.set({
+          model: { ...current, sync: 'outOfSync', diagnostics: result.diagnostics, problem: 'The text has errors. Fix them, then relink.' },
+        });
+        return;
+      }
+      const last = result.model.segments.length - 1;
+      this.set({
+        model: {
+          ...current,
+          model: result.model,
+          selected: Math.max(0, last),
+          sync: 'synced',
+          unique: undefined,
+          alternatives: [],
+          diagnostics: result.diagnostics,
+          problem: undefined,
+        },
+      });
+    } catch (error) {
+      if (this.relinkAbort !== abort || isRpcError(error, 'RequestCancelled')) {
+        return;
+      }
+      const current = this.state.model;
+      if (current) {
+        const described = describeElementError(error);
+        this.set({ model: { ...current, sync: 'outOfSync', problem: `Relinking failed: ${described.hint ?? described.message}` } });
+      }
+    } finally {
+      if (this.relinkAbort === abort) {
+        this.relinkAbort = undefined;
+      }
+    }
+  }
+
+  /** Discards free edits: the text becomes the build of the panel again. */
+  async resetToPanel(): Promise<void> {
+    await this.rebuild();
+  }
+
+  // ---------- connection ----------
+
+  /** Connection lost: elementIds of that daemon are meaningless. The text stays (it is still a valid selector). */
+  clearElements(): void {
+    this.abortAll();
+    this.state = { ...this.state, parse: { status: 'idle' }, validate: { status: 'idle' }, model: undefined, generating: undefined, generateError: undefined };
+    this.emit();
+  }
+
+  /** (Re)connected: check the kept text again. */
+  onConnected(): void {
+    this.scheduleParse();
+    this.emit();
+  }
+
+  dispose(): void {
+    this.abortAll();
+  }
+
+  // ---------- internals ----------
+
+  private editSegment(index: number, change: (segment: ModelSegment) => ModelSegment): void {
+    const model = this.state.model;
+    const segment = model?.model.segments[index];
+    if (!model || !segment || !this.panelEditable) {
+      return;
+    }
+    const segments = model.model.segments.map((s, i) => (i === index ? change(s) : s));
+    this.state = {
+      ...this.state,
+      model: { ...model, model: { segments }, selected: index, sync: 'building', unique: undefined, alternatives: [], problem: undefined },
+    };
+    this.emit();
+    void this.rebuild();
+  }
+
+  private editAttribute(index: number, key: string, change: (attribute: ModelAttribute) => ModelAttribute, includeSegment: boolean): void {
+    const attributes = this.state.model?.model.segments[index]?.attributes;
+    if (!attributes?.some((a) => a.key === key)) {
+      return;
+    }
+    this.editSegment(index, (s) => ({
+      ...s,
+      included: includeSegment ? true : s.included,
+      attributes: s.attributes.map((a) => (a.key === key ? change(a) : a)),
+    }));
+  }
+
+  /** `selector.build` for the current model; only the newest build counts, and only if no edit came in between. */
+  private rebuild(): Promise<void> {
+    const build = this.runBuild();
+    this.pendingBuild = build;
+    void build.finally(() => {
+      if (this.pendingBuild === build) {
+        this.pendingBuild = undefined;
+      }
+    });
+    return build;
+  }
+
+  private async runBuild(): Promise<void> {
+    const model = this.state.model;
+    if (!model) {
+      return;
+    }
+    this.cancelAutoValidate();
+    this.buildAbort?.abort();
+    this.relinkAbort?.abort();
+    this.relinkAbort = undefined;
+    const abort = new AbortController();
+    this.buildAbort = abort;
+    if (model.sync !== 'building') {
+      this.set({ model: { ...model, sync: 'building', problem: undefined } });
+    }
+    try {
+      const result = await this.request('selector.build', { model: model.model }, { signal: abort.signal });
+      const current = this.state.model;
+      if (this.buildAbort !== abort || current?.sync !== 'building') {
+        return;
+      }
+      clearTimeout(this.parseTimer);
+      this.parseAbort?.abort();
+      const empty = result.text.trim() === '';
+      this.state = {
+        ...this.state,
+        text: result.text,
+        revision: this.state.revision + 1,
+        // The build analyses its text: its diagnostics are the parse result (positions in that text).
+        parse: empty ? { status: 'idle' } : { status: 'done', text: result.text, ok: !hasErrors(result.diagnostics), diagnostics: result.diagnostics },
+        model: { ...current, sync: 'synced', diagnostics: result.diagnostics },
+      };
+      this.emit();
+      if (!empty && !hasErrors(result.diagnostics)) {
+        this.scheduleAutoValidate();
+      }
+    } catch (error) {
+      if (this.buildAbort !== abort || isRpcError(error, 'RequestCancelled')) {
+        return;
+      }
+      const current = this.state.model;
+      if (current) {
+        const described = describeElementError(error);
+        this.set({ model: { ...current, sync: 'outOfSync', problem: `The selector could not be built: ${described.message}` } });
+      }
+    } finally {
+      if (this.buildAbort === abort) {
+        this.buildAbort = undefined;
+      }
+    }
+  }
+
+  private scheduleParse(): void {
+    clearTimeout(this.parseTimer);
+    this.parseAbort?.abort();
+    this.parseAbort = undefined;
+    const text = this.state.text;
+    if (text.trim() === '') {
+      this.state = { ...this.state, parse: { status: 'idle' } };
+      return;
+    }
+    if (this.state.parse.status !== 'pending') {
+      this.state = { ...this.state, parse: { status: 'pending' } };
+    }
+    this.parseTimer = setTimeout(() => {
+      this.parseTimer = undefined;
+      void this.runParse(text);
+    }, PARSE_DEBOUNCE_MS);
+  }
+
+  private async runParse(text: string): Promise<void> {
+    const abort = new AbortController();
+    this.parseAbort = abort;
+    try {
+      const result = await this.request('selector.parse', { text }, { signal: abort.signal });
+      if (this.parseAbort === abort && this.state.text === text) {
+        this.set({ parse: { status: 'done', text, ok: result.ok, diagnostics: result.diagnostics } });
+      }
+    } catch (error) {
+      if (this.parseAbort !== abort || isRpcError(error, 'RequestCancelled') || this.state.text !== text) {
+        return;
+      }
+      this.set({ parse: { status: 'failed', text, message: error instanceof Error ? error.message : String(error) } });
+    } finally {
+      if (this.parseAbort === abort) {
+        this.parseAbort = undefined;
+      }
+    }
+  }
+
+  private scheduleAutoValidate(): void {
+    this.cancelAutoValidate();
+    this.autoValidateTimer = setTimeout(() => {
+      this.autoValidateTimer = undefined;
+      void this.runValidate({ text: this.state.text, highlight: false, auto: true });
+    }, AUTO_VALIDATE_DEBOUNCE_MS);
+  }
+
+  private cancelAutoValidate(): void {
+    clearTimeout(this.autoValidateTimer);
+    this.autoValidateTimer = undefined;
+  }
+
+  private async runValidate(run: ValidateRun): Promise<void> {
+    this.validateAbort?.abort();
+    this.validateAbort = undefined;
+    if (run.text.trim() === '') {
+      this.set({ validate: { status: 'idle' } });
+      return;
+    }
+    const abort = new AbortController();
+    this.validateAbort = abort;
+    this.set({ validate: { status: 'running', run, previous: shownValidation(this.state) } });
+    try {
+      const result = await this.request(
+        'selector.validate',
+        { text: run.text, maxResults: EDITOR_MAX_RESULTS, timeoutMs: VALIDATE_TIMEOUT_MS, highlight: run.highlight },
+        { signal: abort.signal },
+      );
+      if (this.validateAbort === abort) {
+        this.set({ validate: { status: 'done', run, result } });
+      }
+    } catch (error) {
+      if (this.validateAbort !== abort || isRpcError(error, 'RequestCancelled')) {
+        return;
+      }
+      const syntax = selectorSyntaxData(error);
+      const message = error instanceof Error ? error.message : String(error);
+      const diagnostics: Diagnostic[] = syntax ? [{ severity: 'error', code: 'SyntaxError', message, start: syntax.start, end: syntax.end }] : [];
+      const described = describeElementError(error);
+      this.set({ validate: { status: 'failed', run, message, hint: syntax ? undefined : described.hint, diagnostics } });
+    } finally {
+      if (this.validateAbort === abort) {
+        this.validateAbort = undefined;
+      }
+    }
+  }
+
+  private abortAll(): void {
+    clearTimeout(this.parseTimer);
+    this.parseTimer = undefined;
+    this.cancelAutoValidate();
+    for (const abort of [this.parseAbort, this.validateAbort, this.buildAbort, this.relinkAbort, this.generateAbort]) {
+      abort?.abort();
+    }
+    this.parseAbort = this.validateAbort = this.buildAbort = this.relinkAbort = this.generateAbort = undefined;
+  }
+
+  private set(patch: Partial<SelectorEditorState>): void {
+    this.state = { ...this.state, ...patch };
+    this.emit();
+  }
+
+  private emit(): void {
+    for (const listener of [...this.listeners]) {
+      listener();
+    }
+  }
+}

@@ -1,8 +1,16 @@
-// Test double of the daemon for the inspector logic (tree, properties, picker). Only imported by tests.
-import type { NodeSummary, UixMethodMap, UixNotificationMap } from '../generated/protocol.ts';
+// Test double of the daemon for the inspector logic (tree, properties, picker, selectors). Only imported by tests.
+import type { NodeSummary, SelectorGenerateResult, UixMethodMap, UixNotificationMap } from '../generated/protocol.ts';
 import type { UixRequest } from '../inspector/requests.ts';
 import { RpcError } from '../rpc/errors.ts';
 import type { RequestOptions } from '../rpc/jsonRpcClient.ts';
+import {
+  fakeSelectorBuild,
+  fakeSelectorGenerate,
+  fakeSelectorModel,
+  fakeSelectorParse,
+  fakeSelectorValidate,
+  type FakeSelectorTree,
+} from './fakeSelectors.ts';
 
 export interface FakeElement {
   id: string;
@@ -138,6 +146,16 @@ export class FakeDaemon {
     }
   }
 
+  /** The tree as the fake selector engine sees it (control view, root → element chains). */
+  private get selectorTree(): FakeSelectorTree {
+    return { root: this.root, chain: (id) => this.path(id).map((node) => this.element(node.elementId)) };
+  }
+
+  /** What `selector.generate` answers for `id` (e.g. for a `picker.picked` notification). */
+  generated(id: string): SelectorGenerateResult {
+    return fakeSelectorGenerate(this.selectorTree, id);
+  }
+
   /** Control-View path root → element, as `tree.ancestors`/`picker.picked.ancestors`. */
   path(id: string, view: 'control' | 'raw' | 'content' = 'control'): NodeSummary[] {
     const result: NodeSummary[] = [];
@@ -186,6 +204,10 @@ export class FakeDaemon {
     const p = params as Record<string, unknown>;
     const id = typeof p.elementId === 'string' ? p.elementId : '';
     const view = typeof p.view === 'string' ? p.view : 'control';
+    const failure = this.failures.get(method); // a method-wide failure (e.g. 'selector.validate', 'picker.start')
+    if (failure) {
+      throw failure;
+    }
     let result: unknown;
     switch (method) {
       case 'tree.roots':
@@ -223,11 +245,25 @@ export class FakeDaemon {
         result = { highlightId: 'h:1' };
         break;
       }
+      case 'selector.parse':
+        result = fakeSelectorParse(String(p.text));
+        break;
+      case 'selector.validate':
+        result = fakeSelectorValidate(this.selectorTree, params as UixMethodMap['selector.validate']['params']);
+        break;
+      case 'selector.generate':
+        this.check(method, id);
+        result = fakeSelectorGenerate(this.selectorTree, id);
+        break;
+      case 'selector.model':
+        this.check(method, id);
+        result = fakeSelectorModel(this.selectorTree, id, typeof p.text === 'string' ? p.text : undefined);
+        break;
+      case 'selector.build':
+        result = fakeSelectorBuild((params as UixMethodMap['selector.build']['params']).model);
+        break;
       case 'picker.start':
       case 'picker.cancel':
-        if (this.failures.has(method)) {
-          throw this.failures.get(method) as RpcError;
-        }
         result = {};
         break;
       default:

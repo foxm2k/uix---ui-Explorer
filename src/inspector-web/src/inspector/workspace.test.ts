@@ -79,11 +79,13 @@ describe('PropertyLoader', () => {
 });
 
 function picked(daemon: FakeDaemon, id: string, extra: Partial<PickerPickedNotification> = {}): PickerPickedNotification {
+  const generated = daemon.generated(id);
   return {
     node: summary(daemon.element(id)),
     ancestors: daemon.path(id),
-    selector: 'window[aid="MainWindow"] >> button[aid="CancelButton"]',
-    unique: true,
+    selector: generated.text,
+    unique: generated.unique,
+    model: generated.model,
     ...extra,
   };
 }
@@ -226,7 +228,7 @@ describe('Workspace', () => {
     expect(daemon.callsOf('element.properties')).toHaveLength(1);
   });
 
-  it('applies a pick: reveal, select, properties, selector preview, window to the front', async () => {
+  it('applies a pick: reveal, select, properties, selector in editor and panel, window to the front', async () => {
     const { daemon, workspace, activateHost } = setup();
     await workspace.onConnected();
     await workspace.pick.start();
@@ -238,12 +240,10 @@ describe('Workspace', () => {
     expect(workspace.tree.scrollTarget.id).toBe('e:11');
     const state = workspace.properties.getState();
     expect(state.status === 'loaded' && state.elementId).toBe('e:11');
-    expect(workspace.selectorPreview).toEqual({
-      elementId: 'e:11',
-      label: 'button · Cancel',
-      text: 'window[aid="MainWindow"] >> button[aid="CancelButton"]',
-      unique: true,
-    });
+    const editor = workspace.editor.getState();
+    expect(editor.text).toBe('window[aid="MainWindow"] > button[aid="CancelButton"]');
+    expect(editor.model).toMatchObject({ target: { elementId: 'e:11', label: 'button · Cancel' }, sync: 'synced', unique: true, selected: 1 });
+    expect(editor.model?.model).toEqual(picked(daemon, 'e:11').model); // AK7: the panel is exactly the generated state
     expect(activateHost).toHaveBeenCalledTimes(1);
     expect(daemon.callsOf('tree.ancestors')).toHaveLength(0); // control view: the pick's own path is used
   });
@@ -267,8 +267,28 @@ describe('Workspace', () => {
     const { node, ancestors } = picked(daemon, 'e:10');
     daemon.notify('picker.picked', { node, ancestors });
     await settle(60);
-    expect(workspace.selectorPreview?.text).toBeUndefined();
     expect(workspace.currentNotice?.text).toContain('could not be generated');
+    expect(workspace.currentNotice?.text).toContain('Generate selector');
+    expect(workspace.editor.getState().model?.target.elementId).toBe('e:10'); // generated again with the full budget
+  });
+
+  // Regression (review): editor and panel kept describing the previous element ("in sync").
+  it('a later pick without selector replaces the previous selector and generates it again', async () => {
+    const { daemon, workspace } = setup();
+    await workspace.onConnected();
+    await workspace.pick.start();
+    daemon.notify('picker.picked', picked(daemon, 'e:11'));
+    await settle(60);
+    expect(workspace.editor.getState().model?.target.elementId).toBe('e:11');
+
+    await workspace.pick.start();
+    const { node, ancestors } = picked(daemon, 'e:10');
+    daemon.notify('picker.picked', { node, ancestors });
+    expect(workspace.editor.getState()).toMatchObject({ text: '', model: undefined, generating: { elementId: 'e:10' } });
+    await settle(80);
+    expect(daemon.callsOf('selector.generate').at(-1)?.params).toEqual({ elementId: 'e:10' });
+    expect(workspace.editor.getState().model).toMatchObject({ target: { elementId: 'e:10' }, sync: 'synced' });
+    expect(workspace.editor.getState().text).toBe('window[aid="MainWindow"] > button[aid="OkButton"]');
   });
 
   it('highlights the selected element and reports a stale one with a hint', async () => {
@@ -335,12 +355,58 @@ describe('Workspace', () => {
     expect(state.status === 'idle' && state.message).toBe('Pick cancelled.');
   });
 
-  it('forgets everything on disconnect', async () => {
+  it('generates a selector for the tree selection (no pick needed)', async () => {
+    const { daemon, workspace } = setup();
+    await workspace.onConnected();
+    await workspace.tree.reveal(daemon.path('e:10'));
+    await workspace.generateForSelection();
+    expect(daemon.callsOf('selector.generate')[0]?.params).toEqual({ elementId: 'e:10' });
+    const editor = workspace.editor.getState();
+    expect(editor.text).toBe('window[aid="MainWindow"] > button[aid="OkButton"]');
+    expect(editor.model).toMatchObject({ target: { elementId: 'e:10', label: 'button · OK' }, sync: 'synced' });
+  });
+
+  it('explains why the desktop root has no selector', async () => {
     const { workspace } = setup();
     await workspace.onConnected();
     workspace.select('e:1');
+    await workspace.generateForSelection();
+    expect(workspace.editor.getState().generateError).toContain('root element');
+    expect(workspace.editor.getState().model).toBeUndefined();
+  });
+
+  it('shows a validation match in the tree and highlights single matches or all of them', async () => {
+    const { daemon, workspace } = setup();
+    await workspace.onConnected();
+    workspace.editor.setText('window >> button');
+    await workspace.editor.validate();
+    await workspace.revealElement('e:11');
+    expect(workspace.tree.selectedId).toBe('e:11');
+    expect(workspace.tree.node('e:2')?.expanded).toBe(true);
+    await settle();
+    const props = workspace.properties.getState();
+    expect(props.status === 'loaded' && props.elementId).toBe('e:11');
+
+    await workspace.highlightElement('e:11', 'button · Cancel');
+    expect(daemon.callsOf('highlight.show').at(-1)?.params).toEqual({ targets: [{ elementId: 'e:11' }] });
+    await workspace.highlightMatches();
+    expect(daemon.callsOf('highlight.show').at(-1)?.params).toEqual({ targets: [{ elementId: 'e:10' }, { elementId: 'e:11' }] });
+    expect(workspace.currentNotice?.text).toBe('Highlighted 2 matches.');
+
+    daemon.failures.set('tree.ancestors:e:11', new RpcError(-32002, 'gone'));
+    await workspace.revealElement('e:11');
+    expect(workspace.currentNotice).toMatchObject({ level: 'error' });
+  });
+
+  it('forgets everything on disconnect', async () => {
+    const { daemon, workspace } = setup();
+    await workspace.onConnected();
+    workspace.select('e:1');
+    workspace.editor.load({ elementId: 'e:10', label: 'button · OK' }, daemon.generated('e:10'));
     await workspace.pick.start();
     workspace.onDisconnected();
+    expect(workspace.editor.getState()).toMatchObject({ model: undefined, validate: { status: 'idle' } });
+    expect(workspace.editor.getState().text).toBe('window[aid="MainWindow"] > button[aid="OkButton"]'); // the text stays
     expect(workspace.tree.roots).toEqual([]);
     expect(workspace.tree.selectedId).toBeUndefined();
     expect(workspace.properties.getState()).toEqual({ status: 'idle' });

@@ -1,0 +1,100 @@
+import { describe, expect, it } from 'vitest';
+import { tokenizeSelector, type SelectorTokenType } from './selectorTokens.ts';
+
+function pieces(text: string): [SelectorTokenType, string][] {
+  return tokenizeSelector(text).map((t) => [t.type, text.slice(t.from, t.to)]);
+}
+
+describe('tokenizeSelector', () => {
+  it('colours roles, combinators, keys, operators, strings and the case flag', () => {
+    expect(pieces('window[process="a.exe"] >> button[aid="Save", name^="Sa" i]')).toEqual([
+      ['role', 'window'],
+      ['bracket', '['],
+      ['key', 'process'],
+      ['operator', '='],
+      ['string', '"a.exe"'],
+      ['bracket', ']'],
+      ['combinator', '>>'],
+      ['role', 'button'],
+      ['bracket', '['],
+      ['key', 'aid'],
+      ['operator', '='],
+      ['string', '"Save"'],
+      ['comma', ','],
+      ['key', 'name'],
+      ['operator', '^='],
+      ['string', '"Sa"'],
+      ['flag', 'i'],
+      ['bracket', ']'],
+    ]);
+  });
+
+  it.each(['=', '!=', '=~', '*=', '^=', '$='])('knows the operator %s', (op) => {
+    expect(pieces(`x[k${op}"v"]`)[3]).toEqual(['operator', op]);
+  });
+
+  it('recognises the tech prefix, the wildcard, the child combinator and :nth', () => {
+    expect(pieces('>> uia::* > listitem:nth(12)')).toEqual([
+      ['combinator', '>>'],
+      ['tech', 'uia'],
+      ['techSeparator', '::'],
+      ['wildcard', '*'],
+      ['combinator', '>'],
+      ['role', 'listitem'],
+      ['pseudo', ':nth'],
+      ['paren', '('],
+      ['number', '12'],
+      ['paren', ')'],
+    ]);
+  });
+
+  it('keeps regex backslashes inside the string and marks only \\" and \\\\ as escapes', () => {
+    const text = String.raw`a[name=~"^R \d+ \"x\" \\"]`;
+    const string = tokenizeSelector(text).filter((t) => t.type === 'string' || t.type === 'escape');
+    expect(string.map((t) => [t.type, text.slice(t.from, t.to)])).toEqual([
+      ['string', String.raw`"^R \d+ \"x\" \\"`],
+      ['escape', String.raw`\"`],
+      ['escape', String.raw`\"`],
+      ['escape', String.raw`\\`],
+    ]);
+  });
+
+  it('allows raw newlines in strings and dotted keys', () => {
+    expect(pieces('a[attr.data-testid="x\ny"]')).toEqual([
+      ['role', 'a'],
+      ['bracket', '['],
+      ['key', 'attr.data-testid'],
+      ['operator', '='],
+      ['string', '"x\ny"'],
+      ['bracket', ']'],
+    ]);
+  });
+
+  it('is lenient with half-typed input (unterminated string, open bracket, stray characters)', () => {
+    expect(pieces('button[aid="Sa')).toEqual([
+      ['role', 'button'],
+      ['bracket', '['],
+      ['key', 'aid'],
+      ['operator', '='],
+      ['string', '"Sa'],
+    ]);
+    expect(pieces('a ? b')).toEqual([
+      ['role', 'a'],
+      ['invalid', '?'],
+      ['role', 'b'],
+    ]);
+    expect(pieces('a[="x" y]').map(([t]) => t)).toEqual(['role', 'bracket', 'operator', 'string', 'invalid', 'bracket']);
+  });
+
+  it('produces sorted, non-empty ranges for any input', () => {
+    for (const text of ['', '   ', '[[[', '"', ':nth(', 'a::', '>>>', 'x[a="\\', 'ä€']) {
+      const tokens = tokenizeSelector(text);
+      for (const t of tokens) {
+        expect(t.to).toBeGreaterThan(t.from);
+        expect(t.to).toBeLessThanOrEqual(text.length);
+      }
+      const starts = tokens.map((t) => t.from);
+      expect([...starts].sort((a, b) => a - b)).toEqual(starts);
+    }
+  });
+});

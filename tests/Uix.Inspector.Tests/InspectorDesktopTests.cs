@@ -133,7 +133,7 @@ public sealed class InspectorDesktopTests
             daemon.Platform.Input.Click(5, 150);
 
             // picked: path expanded, element selected, properties loaded, selector shown.
-            await WaitForTextAsync(window, "window[aid=\"FakeWindow\", process=\"fake.exe\"] > button[aid=\"el1\"]", "selector preview", substring: true);
+            await WaitForEditorTextAsync(window, "window[aid=\"FakeWindow\", process=\"fake.exe\"] > button[aid=\"el1\"]");
             await WaitForTextAsync(window, "unique", "uniqueness badge");
             await WaitForTextAsync(window, "Fake App", "window row of the revealed path", substring: true);
             await WaitForTextAsync(window, "AutomationId", "property panel");
@@ -161,6 +161,124 @@ public sealed class InspectorDesktopTests
             }
         }
     }
+
+    /// <summary>
+    /// S7 end to end: a pick fills the CodeMirror editor and the attribute panel with the generated selector (AK7), the
+    /// automatic validation shows matches per segment, panel toggles rewrite the text through <c>selector.build</c>
+    /// (<c>&gt;</c> becomes <c>&gt;&gt;</c> when the window segment is dropped), Validate and the match list work, an edit
+    /// decouples the panel and Relink maps it back, "Generate selector" works for the tree selection. Only the Inspector
+    /// window is operated, via UIA patterns (Invoke, Toggle, Value); the daemon's picker runs on the fake platform.
+    /// </summary>
+    [Fact]
+    public async Task Selector_editor_and_attribute_panel_follow_the_pick()
+    {
+        Assert.True(File.Exists(InspectorExe), $"Inspector not built: {InspectorExe}");
+        await using var daemon = new TestDaemon();
+        using var process = Process.Start(new ProcessStartInfo(InspectorExe, ["--pipe", daemon.PipeName]) { UseShellExecute = false })!;
+        using var automation = new UIA3Automation();
+        try
+        {
+            var window = await WaitForAsync(() => FindWindow(automation, process.Id), TimeSpan.FromSeconds(30), "Inspector window");
+            await WaitForTextAsync(window, "Desktop 1", "tree root", substring: true);
+
+            Invoke(await WaitForButtonAsync(window, "Pick"));
+            await Wait.UntilAsync(() => daemon.Server.Picker.IsActive, TimeSpan.FromSeconds(10), "picker.start");
+            daemon.Platform.Input!.Move(5, 150);
+            await WaitForTextAsync(window, "button · Element 1", "hover status");
+            daemon.Platform.Input.Click(5, 150);
+
+            // AK7: editor and panel show exactly the generated selector; the automatic validation follows.
+            const string generated = "window[aid=\"FakeWindow\", process=\"fake.exe\"] > button[aid=\"el1\"]";
+            await WaitForEditorTextAsync(window, generated);
+            await WaitForTextAsync(window, "in sync", "panel sync badge");
+            await WaitForTextAsync(window, "1 match", "automatic validation", substring: true);
+            await WaitForTextAsync(window, "button[aid=\"el1\"]", "segment row of the validation");
+            Assert.True(Checkbox(window, "Use aid").IsChecked);
+            Assert.False(Checkbox(window, "Use name").IsChecked);
+
+            // Panel → text: toggling attributes and the window segment rebuilds the text.
+            Checkbox(window, "Use name").Toggle();
+            await WaitForEditorTextAsync(window, "window[aid=\"FakeWindow\", process=\"fake.exe\"] > button[aid=\"el1\", name=\"Element 1\"]");
+            Checkbox(window, "Use aid").Toggle();
+            await WaitForEditorTextAsync(window, "window[aid=\"FakeWindow\", process=\"fake.exe\"] > button[name=\"Element 1\"]");
+            Checkbox(window, "Use segment 1 (window)").Toggle();
+            await WaitForEditorTextAsync(window, ">> button[name=\"Element 1\"]");
+
+            // Validate (button, with highlight): only this run is labelled "highlighted"; the window segment is gone.
+            Invoke(await WaitForButtonAsync(window, "Validate"));
+            await WaitForTextAsync(window, "highlighted", "label of the Validate run");
+            await WaitForTextAsync(window, "1 match", "validation summary", substring: true);
+            Assert.Null(window.FindFirstDescendant(cf => cf.ByName("window[aid=\"FakeWindow\", process=\"fake.exe\"]")));
+            Invoke(await WaitForButtonAsync(window, "Highlight all"));
+            await WaitForTextAsync(window, "Highlighted 1 match.", "highlight of the matches");
+
+            // A match in the tree: tree.ancestors of the match (daemon: path of e:101).
+            var paths = daemon.Elements.Calls.Count(c => c.Method == "path" && c.ElementId == "e:101");
+            Invoke(await WaitForButtonAsync(window, "Show button · Element 1 in the tree"));
+            await Wait.UntilAsync(() => daemon.Elements.Calls.Count(c => c.Method == "path" && c.ElementId == "e:101") > paths,
+                because: "Show in the tree asks for the match's ancestors");
+
+            // A free edit decouples the panel; Relink maps the text back onto the element (selector.model).
+            var editor = EditorElement(window);
+            Assert.True(editor.Patterns.Value.IsSupported, "the CodeMirror content should support the UIA Value pattern");
+            // Focus first: in the editor's shadow root, Chromium applies a UIA SetValue only to the focused contenteditable.
+            editor.Focus();
+            editor.Patterns.Value.Pattern.SetValue("window >> button[name^=\"Element\"]");
+            await WaitForTextAsync(window, "out of sync", "panel decoupled after the edit");
+            Invoke(await WaitForButtonAsync(window, "Relink"));
+            await WaitForTextAsync(window, "in sync", "panel after relink");
+            Assert.True(Checkbox(window, "Use name").IsChecked);
+            Assert.False(Checkbox(window, "Use aid").IsChecked);
+
+            // "Generate selector" for the tree selection (the picked element) restores the generated selector.
+            var resolves = daemon.Elements.Calls.Count(c => c.Method == "resolve" && c.ElementId == "e:101");
+            Invoke(await WaitForButtonAsync(window, "Generate selector"));
+            await WaitForEditorTextAsync(window, generated);
+            Assert.True(daemon.Elements.Calls.Count(c => c.Method == "resolve" && c.ElementId == "e:101") > resolves, "selector.generate resolves the element");
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+    }
+
+    private static AutomationElement EditorElement(Window window) =>
+        window.FindFirstDescendant(cf => cf.ByAutomationId("selector-editor")) ?? throw new InvalidOperationException("selector editor not found");
+
+    private static string EditorText(Window window)
+    {
+        var editor = EditorElement(window);
+        if (editor.Patterns.Value.TryGetPattern(out var value))
+        {
+            return value.Value.Value;
+        }
+
+        return editor.Patterns.Text.Pattern.DocumentRange.GetText(-1);
+    }
+
+    private static async Task WaitForEditorTextAsync(Window window, string expected)
+    {
+        var last = "";
+        try
+        {
+            await WaitForAsync(() =>
+            {
+                last = EditorText(window).Replace("\r", "", StringComparison.Ordinal).Replace("\n", "", StringComparison.Ordinal);
+                return last == expected ? last : null;
+            }, TimeSpan.FromSeconds(20), $"editor text '{expected}'");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new Xunit.Sdk.XunitException($"{ex.Message} Last editor text: '{last}'.");
+        }
+    }
+
+    private static FlaUI.Core.AutomationElements.CheckBox Checkbox(Window window, string name) =>
+        (window.FindFirstDescendant(cf => cf.ByControlType(FlaUI.Core.Definitions.ControlType.CheckBox).And(cf.ByName(name)))
+         ?? throw new InvalidOperationException($"checkbox '{name}' not found")).AsCheckBox();
 
     /// <summary>Parent process id via CIM (no P/Invoke in tests): the WebView2 browser process is a direct child of the shell.</summary>
     private static int ParentProcessId(int pid)

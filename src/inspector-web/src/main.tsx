@@ -16,6 +16,7 @@ manager.start();
 window.addEventListener('pagehide', () => {
   unbind();
   workspace.pick.dispose();
+  workspace.editor.dispose();
   manager.dispose();
 });
 

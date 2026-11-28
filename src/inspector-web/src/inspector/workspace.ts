@@ -1,16 +1,9 @@
 import type { NodeSummary, PickerPickedNotification, TreeView } from '../generated/protocol.ts';
 import { PickController, type Subscribe } from '../picker/pickController.ts';
 import { PropertyLoader } from '../properties/propertyLoader.ts';
+import { SelectorEditor, shownValidation } from '../selector/selectorEditor.ts';
 import { TreeStore } from '../tree/treeStore.ts';
 import { describeElementError, nodeLabel, type ElementError, type UixRequest } from './requests.ts';
-
-/** The generated selector of the last pick (read-only preview until the editor arrives in S7). */
-export interface SelectorPreview {
-  elementId: string;
-  label: string;
-  text: string | undefined;
-  unique: boolean | undefined;
-}
 
 export type Notice = { level: 'info' | 'error'; text: string; hint?: string | undefined } | undefined;
 
@@ -26,16 +19,17 @@ type Listener = () => void;
 
 /**
  * Ties the inspector panes together: tree selection loads properties, a pick reveals its path in the tree, selects
- * the element and shows its selector, the Highlight button marks the selected element. Lives as long as the page;
+ * the element and loads its selector into the editor and the attribute panel, the Highlight button marks the selected
+ * element, validation matches can be shown in the tree. Lives as long as the page;
  * `onConnected`/`onDisconnected` follow the connection (elementIds of an earlier daemon are meaningless).
  */
 export class Workspace {
   readonly tree: TreeStore;
   readonly properties: PropertyLoader;
   readonly pick: PickController;
+  readonly editor: SelectorEditor;
   private readonly connection: WorkspaceConnection;
   private readonly listeners = new Set<Listener>();
-  private preview: SelectorPreview | undefined;
   private notice: Notice;
   private version = 0;
 
@@ -43,6 +37,7 @@ export class Workspace {
     this.connection = connection;
     this.tree = new TreeStore(connection.request);
     this.properties = new PropertyLoader(connection.request);
+    this.editor = new SelectorEditor(connection.request);
     this.pick = new PickController({
       request: connection.request,
       onNotification: connection.onNotification,
@@ -65,18 +60,14 @@ export class Workspace {
 
   getVersion = (): number => this.version;
 
-  get selectorPreview(): SelectorPreview | undefined {
-    return this.preview;
-  }
-
   get currentNotice(): Notice {
     return this.notice;
   }
 
   async onConnected(): Promise<void> {
-    this.preview = undefined;
     this.notice = undefined;
     this.properties.clear();
+    this.editor.onConnected();
     this.changed();
     await this.tree.refresh();
   }
@@ -85,7 +76,7 @@ export class Workspace {
     this.pick.reset();
     this.properties.clear();
     this.tree.clear();
-    this.preview = undefined;
+    this.editor.clearElements();
     this.changed();
   }
 
@@ -149,19 +140,78 @@ export class Workspace {
     }
   }
 
+  /** "Generate selector" for the element selected in the tree: fills the editor and the attribute panel (F5). */
+  async generateForSelection(): Promise<void> {
+    const node = this.tree.selectedNode;
+    if (!node) {
+      return;
+    }
+    await this.editor.generate({ elementId: node.summary.elementId, label: nodeLabel(node.summary) });
+  }
+
+  /** A validation match (or any element): expand its path in the tree, select it, load its properties. */
+  async revealElement(elementId: string): Promise<void> {
+    try {
+      const path = (await this.connection.request('tree.ancestors', { elementId, view: this.tree.view })).nodes;
+      const result = await this.tree.reveal(path);
+      this.syncProperties();
+      const node = path.at(-1);
+      this.setNotice(
+        result.complete || !node
+          ? undefined
+          : { level: 'info', text: `${nodeLabel(node)} is not in the ${this.tree.view} view of the tree (the closest ancestor is selected).` },
+      );
+    } catch (error) {
+      this.showError('The element could not be located in the tree', describeElementError(error));
+    }
+  }
+
+  /** Highlights one element (e.g. a validation match). */
+  async highlightElement(elementId: string, label: string): Promise<void> {
+    try {
+      await this.connection.request('highlight.show', { targets: [{ elementId }] });
+      this.setNotice({ level: 'info', text: `Highlighted ${label}.` });
+    } catch (error) {
+      this.showError('Highlight failed', describeElementError(error));
+    }
+  }
+
+  /** Highlights all matches of the shown validation again (at most 50, the editor's `maxResults`). */
+  async highlightMatches(): Promise<void> {
+    const matches = shownValidation(this.editor.getState())?.result.matches ?? [];
+    if (matches.length === 0) {
+      return;
+    }
+    try {
+      await this.connection.request('highlight.show', { targets: matches.slice(0, 50).map((m) => ({ elementId: m.elementId })) });
+      this.setNotice({ level: 'info', text: `Highlighted ${String(Math.min(matches.length, 50))} match${matches.length === 1 ? '' : 'es'}.` });
+    } catch (error) {
+      this.showError('Highlight failed', describeElementError(error));
+    }
+  }
+
   dismissNotice(): void {
     this.setNotice(undefined);
   }
 
-  /** After `picker.picked`: expand the path, select and scroll to the element, load properties, show the selector. */
+  /**
+   * After `picker.picked`: the generated selector goes into the editor and the attribute panel (exactly the generated
+   * state, AK7); the path is expanded, the element selected and scrolled to, its properties loaded.
+   */
   async applyPick(pick: PickerPickedNotification): Promise<void> {
     const node = pick.node;
-    this.preview = { elementId: node.elementId, label: nodeLabel(node), text: pick.selector, unique: pick.unique };
-    this.setNotice(
-      pick.selector === undefined
-        ? { level: 'info', text: `Picked ${nodeLabel(node)}; the selector could not be generated in time.` }
-        : undefined,
-    );
+    const target = { elementId: node.elementId, label: nodeLabel(node) };
+    if (pick.selector !== undefined && pick.model !== undefined) {
+      this.editor.load(target, { text: pick.selector, unique: pick.unique ?? false, alternatives: [], model: pick.model });
+      this.setNotice(undefined);
+    } else {
+      // Nothing of the previous element may stay in editor and panel; the generator gets its full budget once more.
+      this.setNotice({
+        level: 'info',
+        text: `Picked ${nodeLabel(node)}; the selector could not be generated in time, generating it again ("Generate selector" retries).`,
+      });
+      void this.editor.generate(target, { replace: true });
+    }
     void this.properties.load(node.elementId);
 
     let path: readonly NodeSummary[] = pick.ancestors;
