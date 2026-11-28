@@ -1,6 +1,11 @@
+using System.Globalization;
 using StreamJsonRpc;
-using Uix.Driver.Uia;
+using Uix.Daemon.Elements;
+using Uix.Daemon.Highlight;
 using Uix.Daemon.Picker;
+using Uix.Daemon.Selectors;
+using Uix.Driver.Uia;
+using Uix.Platform.Windows.Overlay;
 using Uix.Protocol;
 using Uix.Protocol.Dtos;
 
@@ -118,6 +123,131 @@ internal sealed class DaemonRpcTarget(ClientSession session, DaemonServer server
         return EmptyResult.Instance;
     }
 
+    [JsonRpcMethod(UixMethods.SelectorParse, UseSingleObjectParameterDeserialization = true)]
+    public SelectorParseResult SelectorParse(SelectorParseParams request)
+    {
+        RequireSelectorText(request.Text);
+        return server.Selectors.Parse(request.Text);
+    }
+
+    [JsonRpcMethod(UixMethods.SelectorValidate, UseSingleObjectParameterDeserialization = true)]
+    public Task<SelectorValidateResult> SelectorValidateAsync(SelectorValidateParams request, CancellationToken cancellationToken = default)
+    {
+        RequireSelectorText(request.Text);
+        var timeoutMs = request.TimeoutMs ?? ProtocolLimits.DefaultValidateTimeoutMs;
+        if (timeoutMs is < 1 or > ProtocolLimits.MaxValidateTimeoutMs)
+        {
+            throw InvalidParams($"timeoutMs must be between 1 and {ProtocolLimits.MaxValidateTimeoutMs}.");
+        }
+
+        var maxResults = request.MaxResults ?? ProtocolLimits.DefaultValidateMaxResults;
+        if (maxResults is < 1 or > ProtocolLimits.MaxValidateMaxResults)
+        {
+            throw InvalidParams($"maxResults must be between 1 and {ProtocolLimits.MaxValidateMaxResults}.");
+        }
+
+        return GuardAsync(UixMethods.SelectorValidate, async () =>
+        {
+            try
+            {
+                return await server.Selectors.ValidateAsync(
+                    request.Text, TimeSpan.FromMilliseconds(timeoutMs), maxResults, request.Highlight ?? false, cancellationToken).ConfigureAwait(false);
+            }
+            catch (SelectorSyntaxException ex)
+            {
+                throw new LocalRpcException(ex.Message)
+                {
+                    ErrorCode = UixErrorCodes.SelectorSyntax,
+                    ErrorData = new SelectorSyntaxErrorData
+                    {
+                        Start = ex.Diagnostic.Span.Start,
+                        End = ex.Diagnostic.Span.End,
+                        Expected = ex.Diagnostic.Expected ?? [],
+                    },
+                };
+            }
+        });
+    }
+
+    [JsonRpcMethod(UixMethods.HighlightShow, UseSingleObjectParameterDeserialization = true)]
+    public Task<HighlightShowResult> HighlightShowAsync(HighlightShowParams request, CancellationToken cancellationToken = default)
+    {
+        if (request.Targets.Count is 0 or > ProtocolLimits.MaxHighlightTargets)
+        {
+            throw InvalidParams($"targets must contain 1 to {ProtocolLimits.MaxHighlightTargets} entries.");
+        }
+
+        foreach (var target in request.Targets)
+        {
+            if (target is null || (target.ElementId is null) == (target.Rect is null))
+            {
+                throw InvalidParams("Every target needs exactly one of 'elementId' or 'rect'.");
+            }
+
+            if (target.ElementId is { } id)
+            {
+                RequireElementId(id);
+            }
+            else if (target.Rect is { Width: <= 0 } or { Height: <= 0 })
+            {
+                throw InvalidParams("rect width and height must be positive.");
+            }
+        }
+
+        var color = request.Color is null ? HighlightService.DefaultColorRgb : ParseColor(request.Color);
+        var durationMs = request.DurationMs ?? ProtocolLimits.DefaultHighlightDurationMs;
+        if (durationMs is < 1 or > ProtocolLimits.MaxHighlightDurationMs)
+        {
+            throw InvalidParams($"durationMs must be between 1 and {ProtocolLimits.MaxHighlightDurationMs}.");
+        }
+
+        return GuardAsync(UixMethods.HighlightShow, async () =>
+        {
+            var boxes = new List<HighlightBox>(request.Targets.Count);
+            foreach (var target in request.Targets)
+            {
+                if (target.Rect is { } rect)
+                {
+                    boxes.Add(new HighlightBox(SelectorService.ToScreenRect(rect), request.Label));
+                    continue;
+                }
+
+                // Fresh rectangle: the element may have moved since it was found. Offscreen or without rectangle = skipped
+                // (e.g. list items scrolled out of view would otherwise be framed outside their list).
+                var node = await server.Elements.DescribeAsync(target.ElementId!, cancellationToken).ConfigureAwait(false);
+                if (node.Rect is { Width: > 0, Height: > 0 } bounds && !node.IsOffscreen)
+                {
+                    boxes.Add(new HighlightBox(SelectorService.ToScreenRect(bounds), request.Label ?? NodeLabels.For(node)));
+                }
+            }
+
+            var highlightId = await server.Highlights.ShowAsync(boxes, color, TimeSpan.FromMilliseconds(durationMs)).ConfigureAwait(false);
+            return new HighlightShowResult { HighlightId = highlightId };
+        });
+    }
+
+    [JsonRpcMethod(UixMethods.HighlightClear, UseSingleObjectParameterDeserialization = true)]
+    public async Task<EmptyResult> HighlightClearAsync(HighlightClearParams? request = null)
+    {
+        await server.Highlights.ClearAsync(request?.HighlightId).ConfigureAwait(false);
+        return EmptyResult.Instance;
+    }
+
+    /// <summary><c>#RRGGBB</c> → 0xRRGGBB.</summary>
+    internal static uint ParseColor(string color) =>
+        color.Length == 7 && color[0] == '#' &&
+        uint.TryParse(color.AsSpan(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var rgb)
+            ? rgb
+            : throw InvalidParams($"color '{color}' is invalid; expected '#RRGGBB'.");
+
+    private static void RequireSelectorText(string text)
+    {
+        if (text.Length > ProtocolLimits.MaxSelectorLength)
+        {
+            throw InvalidParams($"text is longer than {ProtocolLimits.MaxSelectorLength} characters.");
+        }
+    }
+
     private static void RequireElementId(string elementId)
     {
         if (!ElementRegistry.IsWellFormed(elementId))
@@ -146,7 +276,8 @@ internal sealed class DaemonRpcTarget(ClientSession session, DaemonServer server
         catch (TimeoutException ex)
         {
             server.Log.Warn($"{method} (client #{session.Id}) timed out: {ex.Message}");
-            throw new LocalRpcException(ex.Message + " The target application may be hung.") { ErrorCode = UixErrorCodes.Timeout };
+            var message = ex is SelectorTimeoutException ? ex.Message : ex.Message + " The target application may be hung.";
+            throw new LocalRpcException(message) { ErrorCode = UixErrorCodes.Timeout };
         }
         catch (Exception ex) when (ex is not (LocalRpcException or OperationCanceledException))
         {

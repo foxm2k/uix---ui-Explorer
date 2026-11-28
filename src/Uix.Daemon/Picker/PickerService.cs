@@ -119,18 +119,6 @@ public sealed class PickerService(IPickerPlatform platform, IElementService elem
         }
     }
 
-    private static string LabelFor(NodeSummary node)
-    {
-        var detail = node.Name ?? node.AutomationId ?? node.ClassName;
-        if (string.IsNullOrWhiteSpace(detail))
-        {
-            return node.Role;
-        }
-
-        detail = detail.ReplaceLineEndings(" ");
-        return $"{node.Role} · {(detail.Length > 60 ? detail[..57] + "…" : detail)}";
-    }
-
     private Session? Current()
     {
         lock (_gate)
@@ -252,7 +240,7 @@ public sealed class PickerService(IPickerPlatform platform, IElementService elem
         {
             if (node.Rect is { } r)
             {
-                await platform.ShowHighlightAsync(new ScreenRect(r.X, r.Y, r.Width, r.Height), LabelFor(node)).ConfigureAwait(false);
+                await platform.ShowHighlightAsync(new ScreenRect(r.X, r.Y, r.Width, r.Height), NodeLabels.For(node)).ConfigureAwait(false);
             }
             else
             {

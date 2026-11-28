@@ -1,5 +1,6 @@
 using System.Drawing;
 using FlaUI.Core.AutomationElements;
+using FlaUI.Core.Definitions;
 using Uix.Platform.Windows;
 
 namespace Uix.Driver.Uia;
@@ -74,7 +75,12 @@ public sealed class UiaDriver : IDisposable
     /// </summary>
     /// <exception cref="ElementStaleException">The element no longer exists.</exception>
     /// <exception cref="ElementAccessDeniedException">The element belongs to a process with higher privileges (UIPI).</exception>
-    public Task<IReadOnlyList<LocatedElement>> GetChildrenAsync(object element, UiaTreeView view, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    /// <param name="checkIntegrity">
+    /// <c>true</c> (tree browsing): an element of a higher-integrity process raises <see cref="ElementAccessDeniedException"/>
+    /// instead of returning an empty or partial list. Selector searches pass <c>false</c> and accept what UIA returns.
+    /// </param>
+    public Task<IReadOnlyList<LocatedElement>> GetChildrenAsync(
+        object element, UiaTreeView view, TimeSpan? timeout = null, CancellationToken cancellationToken = default, bool checkIntegrity = true)
     {
         var native = Unwrap(element);
         return RunAsync<IReadOnlyList<LocatedElement>>(ctx =>
@@ -83,7 +89,7 @@ public sealed class UiaDriver : IDisposable
             {
                 var updated = UiaContext.Refresh(native);
                 var props = updated.Properties;
-                if (ctx.IsHigherIntegrity(props.ProcessId.ValueOrDefault) && !ctx.IsRoot(props.RuntimeId.ValueOrDefault))
+                if (checkIntegrity && ctx.IsHigherIntegrity(props.ProcessId.ValueOrDefault) && !ctx.IsRoot(props.RuntimeId.ValueOrDefault))
                 {
                     throw new ElementAccessDeniedException(UiaErrors.ElevatedHint);
                 }
@@ -93,6 +99,36 @@ public sealed class UiaDriver : IDisposable
                 foreach (var child in children)
                 {
                     var located = Describe(ctx, child);
+                    if (!IsExcluded(located))
+                    {
+                        result.Add(located);
+                    }
+                }
+
+                return result;
+            }
+        }, timeout, cancellationToken);
+    }
+
+    /// <summary>
+    /// All Control-View descendants of <paramref name="element"/> that satisfy <paramref name="criteria"/>, in document
+    /// order, with one UIA <c>FindAll(Descendants)</c> call that caches the summary properties of every hit.
+    /// </summary>
+    /// <exception cref="ElementStaleException">The element no longer exists.</exception>
+    public Task<IReadOnlyList<LocatedElement>> FindDescendantsAsync(
+        object element, UiaSearchCriteria criteria, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(criteria);
+        var native = Unwrap(element);
+        return RunAsync<IReadOnlyList<LocatedElement>>(ctx =>
+        {
+            using (ctx.ElementCache.Activate())
+            {
+                var found = native.FindAll(TreeScope.Descendants, ctx.ConditionFor(criteria));
+                var result = new List<LocatedElement>(found.Length);
+                foreach (var hit in found)
+                {
+                    var located = Describe(ctx, hit);
                     if (!IsExcluded(located))
                     {
                         result.Add(located);

@@ -1,3 +1,4 @@
+using Uix.Core.Drivers;
 using Uix.Protocol.Dtos;
 
 namespace Uix.Daemon.Elements;
@@ -22,6 +23,15 @@ public interface IElementService
     Task<IReadOnlyList<NodeSummary>> GetPathAsync(string elementId, TreeView view, CancellationToken cancellationToken);
 
     Task<ElementPropertiesResult> GetPropertiesAsync(string elementId, CancellationToken cancellationToken);
+
+    /// <summary>Fresh summary of a registered element (e.g. its current rectangle for a highlight).</summary>
+    Task<NodeSummary> DescribeAsync(string elementId, CancellationToken cancellationToken);
+
+    /// <summary>Selector drivers (v1: <c>uia</c>, the default tech). Their nodes can be passed to <see cref="Register"/>.</summary>
+    DriverRegistry Drivers { get; }
+
+    /// <summary>Gives a node found by one of the <see cref="Drivers"/> an <c>elementId</c>.</summary>
+    NodeSummary Register(INode node);
 }
 
 /// <param name="IdentityKey">Stable per element; used to detect "hovered element changed".</param>

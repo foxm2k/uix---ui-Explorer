@@ -37,6 +37,10 @@
       </Grid>
     </GroupBox>
 
+    <!-- Regex-timeout bait: "(a+)+$" backtracks exponentially on a long run of 'a' followed by '!'. -->
+    <TextBlock DockPanel.Dock="Bottom" AutomationProperties.AutomationId="RegexBaitText" FontSize="9" Foreground="Gray"
+               Text="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!" />
+
     <ListBox x:Name="BigList" DockPanel.Dock="Bottom" Height="110" Margin="0,8,0,0"
              AutomationProperties.AutomationId="BigList" AutomationProperties.Name="500 Zeilen"
              VirtualizingPanel.IsVirtualizing="False" />

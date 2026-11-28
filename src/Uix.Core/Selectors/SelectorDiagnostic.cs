@@ -1,0 +1,50 @@
+namespace Uix.Core.Selectors;
+
+public enum DiagnosticSeverity
+{
+    Error,
+    Warning,
+}
+
+/// <summary>A syntax or semantic finding about a selector, with its position in the text.</summary>
+/// <param name="Expected">For syntax errors: what the parser expected at <see cref="Span"/> (e.g. <c>']'</c>).</param>
+public sealed record SelectorDiagnostic(
+    DiagnosticSeverity Severity,
+    string Code,
+    string Message,
+    TextSpan Span,
+    IReadOnlyList<string>? Expected = null)
+{
+    public bool IsError => Severity == DiagnosticSeverity.Error;
+
+    public static SelectorDiagnostic Error(string code, string message, TextSpan span, IReadOnlyList<string>? expected = null) =>
+        new(DiagnosticSeverity.Error, code, message, span, expected);
+
+    public static SelectorDiagnostic Warning(string code, string message, TextSpan span) =>
+        new(DiagnosticSeverity.Warning, code, message, span);
+}
+
+/// <summary>Diagnostic codes (SPEC §5.2, §6.3). Stable strings: clients may switch on them.</summary>
+public static class DiagnosticCodes
+{
+    /// <summary>The text does not follow the grammar (always an error; parsing stops at the first one).</summary>
+    public const string SyntaxError = "SyntaxError";
+
+    /// <summary>The role is not known to the driver (warning: the selector still runs).</summary>
+    public const string UnknownRole = "UnknownRole";
+
+    /// <summary>The attribute key is not known to the driver (error).</summary>
+    public const string UnknownKey = "UnknownKey";
+
+    /// <summary>The <c>tech::</c> prefix names no available driver, or switches technology (reserved for Phase 3).</summary>
+    public const string UnsupportedTech = "UnsupportedTech";
+
+    /// <summary>The value of a <c>=~</c> filter is not a valid .NET regular expression (error).</summary>
+    public const string InvalidRegex = "InvalidRegex";
+
+    /// <summary>Parts of the tree did not respond (e.g. a hung application) and were skipped; the matches are incomplete (warning).</summary>
+    public const string PartialResult = "PartialResult";
+
+    /// <summary>A <c>=~</c> filter exceeded its match timeout; it was treated as "no match" from then on (warning).</summary>
+    public const string RegexTimeout = "RegexTimeout";
+}

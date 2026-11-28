@@ -121,6 +121,81 @@ public class SerializationContractTests
         Assert.Throws<JsonException>(() => Parse<ElementFromPointParams>("""{"x":1}"""));
 
     [Fact]
+    public void Selector_parse_result_and_diagnostic_shape()
+    {
+        Assert.Equal(
+            """{"ok":false,"diagnostics":[{"severity":"error","code":"SyntaxError","message":"m","start":7,"end":8}]}""",
+            Json(new SelectorParseResult
+            {
+                Ok = false,
+                Diagnostics = [new Diagnostic { Severity = DiagnosticSeverity.Error, Code = "SyntaxError", Message = "m", Start = 7, End = 8 }],
+            }));
+        Assert.Equal("""{"ok":true,"canonical":"window","diagnostics":[]}""", Json(new SelectorParseResult { Ok = true, Canonical = "window", Diagnostics = [] }));
+        Assert.Equal(["error", "warning"], Enum.GetValues<DiagnosticSeverity>().Select(v => Json(v).Trim('"')));
+    }
+
+    [Fact]
+    public void Selector_validate_params_and_result_shape()
+    {
+        Assert.Equal("""{"text":"window"}""", Json(new SelectorValidateParams { Text = "window" }));
+        Assert.Equal(
+            """{"text":"w","timeoutMs":100,"maxResults":5,"highlight":true}""",
+            Json(new SelectorValidateParams { Text = "w", TimeoutMs = 100, MaxResults = 5, Highlight = true }));
+        Assert.Throws<JsonException>(() => Parse<SelectorValidateParams>("""{"timeoutMs":100}"""));
+
+        var node = new NodeSummary { ElementId = "e:9", Tech = "uia", Role = "button", Pid = 1, IsOffscreen = false };
+        Assert.Equal(
+            """{"count":3,"truncated":true,"durationMs":12,"segments":[{"index":0,"text":"window","candidates":1}]""" +
+            ""","matches":[{"elementId":"e:9","tech":"uia","role":"button","pid":1,"isOffscreen":false}],"diagnostics":[],"highlightId":"h:1"}""",
+            Json(new SelectorValidateResult
+            {
+                Count = 3,
+                Truncated = true,
+                DurationMs = 12,
+                Segments = [new SegmentResult { Index = 0, Text = "window", Candidates = 1 }],
+                Matches = [node],
+                Diagnostics = [],
+                HighlightId = "h:1",
+            }));
+    }
+
+    [Fact]
+    public void Selector_syntax_error_data_shape()
+    {
+        // The default encoder escapes ' and > (', >): equivalent JSON, so compare the parsed values.
+        using var doc = JsonDocument.Parse(Json(new SelectorSyntaxErrorData { Start = 7, End = 8, Expected = ["'>'", "'>>'"] }));
+        Assert.Equal(["start", "end", "expected"], doc.RootElement.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(7, doc.RootElement.GetProperty("start").GetInt32());
+        Assert.Equal(["'>'", "'>>'"], doc.RootElement.GetProperty("expected").EnumerateArray().Select(e => e.GetString()));
+    }
+
+    [Fact]
+    public void Highlight_dtos_use_optional_fields_instead_of_unions()
+    {
+        Assert.Equal(
+            """{"targets":[{"elementId":"e:1"},{"rect":{"x":1,"y":2,"width":3,"height":4}}],"color":"#FF0000","label":"L","durationMs":500}""",
+            Json(new HighlightShowParams
+            {
+                Targets = [new HighlightTarget { ElementId = "e:1" }, new HighlightTarget { Rect = new Rect(1, 2, 3, 4) }],
+                Color = "#FF0000",
+                Label = "L",
+                DurationMs = 500,
+            }));
+        Assert.Equal("""{"highlightId":"h:2"}""", Json(new HighlightShowResult { HighlightId = "h:2" }));
+        Assert.Equal("{}", Json(new HighlightClearParams()));
+        Assert.Throws<JsonException>(() => Parse<HighlightShowParams>("""{"color":"#FF0000"}"""));
+    }
+
+    [Fact]
+    public void Method_names_of_S3()
+    {
+        Assert.Equal("selector.parse", UixMethods.SelectorParse);
+        Assert.Equal("selector.validate", UixMethods.SelectorValidate);
+        Assert.Equal("highlight.show", UixMethods.HighlightShow);
+        Assert.Equal("highlight.clear", UixMethods.HighlightClear);
+    }
+
+    [Fact]
     public void Shared_options_are_frozen() =>
         Assert.True(UixJson.Options.IsReadOnly);
 

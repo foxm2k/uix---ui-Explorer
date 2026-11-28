@@ -22,13 +22,7 @@ public sealed class CliDesktopTests : IDisposable
 
     public CliDesktopTests()
     {
-        // A daemon from an older build may still run: stop it so the commands auto-start the current one.
-        Uix("stop");
-        var deadline = Stopwatch.StartNew();
-        while (Uix("status").Exit == 0 && deadline.Elapsed < TimeSpan.FromSeconds(10))
-        {
-            Thread.Sleep(100);
-        }
+        StopDaemon();
 
         _hang = new EventWaitHandle(false, EventResetMode.AutoReset, _hangEvent);
         _app = TestAppSession.Launch(TestAppKind.Wpf, $"--hang-event {_hangEvent} --hang-ms {(int)HangDuration.TotalMilliseconds}");
@@ -47,7 +41,7 @@ public sealed class CliDesktopTests : IDisposable
 
         var after = Uix("status");
         Assert.Equal(0, after.Exit);
-        Assert.Contains("capabilities: picker, tree, properties", after.Out);
+        Assert.Contains("capabilities: picker, tree, properties, selectors, highlight", after.Out);
     }
 
     [Fact]
@@ -169,6 +163,17 @@ public sealed class CliDesktopTests : IDisposable
         Uix("stop");
     }
 
+    /// <summary>A daemon from an older build may still run: stop it so the commands auto-start the current one.</summary>
+    internal static void StopDaemon()
+    {
+        Uix("stop");
+        var deadline = Stopwatch.StartNew();
+        while (Uix("status").Exit == 0 && deadline.Elapsed < TimeSpan.FromSeconds(10))
+        {
+            Thread.Sleep(100);
+        }
+    }
+
     private string ElementIdAt(string automationId)
     {
         var bounds = _app.BoundsOf(automationId);
@@ -181,7 +186,7 @@ public sealed class CliDesktopTests : IDisposable
         return node.GetProperty("elementId").GetString()!;
     }
 
-    private static CliResult Uix(params string[] args)
+    internal static CliResult Uix(params string[] args)
     {
         var start = new ProcessStartInfo(RepoPaths.UixExe)
         {
@@ -209,5 +214,5 @@ public sealed class CliDesktopTests : IDisposable
         return new CliResult(process.ExitCode, stdout.Result, stderr.Result);
     }
 
-    private sealed record CliResult(int Exit, string Out, string Err);
+    internal sealed record CliResult(int Exit, string Out, string Err);
 }

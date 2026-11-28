@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/Uix.Cli/Uix.Cli.csproj" />
     <Project Path="src/Uix.Client/Uix.Client.csproj" />
+    <Project Path="src/Uix.Core/Uix.Core.csproj" />
     <Project Path="src/Uix.Daemon/Uix.Daemon.csproj" />
     <Project Path="src/Uix.Driver.Uia/Uix.Driver.Uia.csproj" />
     <Project Path="src/Uix.Platform.Windows/Uix.Platform.Windows.csproj" />
@@ -9,6 +10,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Uix.Cli.Tests/Uix.Cli.Tests.csproj" />
+    <Project Path="tests/Uix.Core.Tests/Uix.Core.Tests.csproj" />
     <Project Path="tests/Uix.Daemon.Tests/Uix.Daemon.Tests.csproj" />
     <Project Path="tests/Uix.Driver.Uia.Tests/Uix.Driver.Uia.Tests.csproj" />
     <Project Path="tests/Uix.Platform.Windows.Tests/Uix.Platform.Windows.Tests.csproj" />

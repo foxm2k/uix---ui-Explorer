@@ -1,3 +1,4 @@
+using Uix.Core.Drivers;
 using Uix.Daemon.Elements;
 using Uix.Driver.Uia;
 using Uix.Protocol.Dtos;
@@ -11,6 +12,17 @@ public sealed class UiaElementService(UiaDriver driver, ElementRegistry registry
     : IElementService
 {
     private readonly TimeSpan _hoverTimeout = hoverTimeout ?? TimeSpan.FromSeconds(3);
+
+    public DriverRegistry Drivers { get; } = new([new UiaSelectorDriver(driver, requestTimeout)], UiaDriver.TechName);
+
+    public NodeSummary Register(INode node) =>
+        node is UiaNode uia ? Register(uia.Element) : throw new ArgumentException($"Not a UIA node: {node?.GetType().Name ?? "null"}.", nameof(node));
+
+    public async Task<NodeSummary> DescribeAsync(string elementId, CancellationToken cancellationToken)
+    {
+        var element = Resolve(elementId);
+        return Register(await ForgetIfStale(elementId, driver.DescribeAsync(element, requestTimeout, cancellationToken)).ConfigureAwait(false));
+    }
 
     public async Task<LocatedNode?> FromPointAsync(int x, int y, CancellationToken cancellationToken)
     {

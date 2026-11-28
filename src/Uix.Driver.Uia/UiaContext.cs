@@ -103,6 +103,34 @@ internal sealed class UiaContext : IDisposable
         return cache;
     }
 
+    /// <summary>
+    /// UIA condition of a selector search: always <c>IsControlElement</c> (Control View, like the tree), plus the
+    /// ControlType and the case-sensitive exact properties of <paramref name="criteria"/>.
+    /// </summary>
+    public ConditionBase ConditionFor(UiaSearchCriteria criteria)
+    {
+        var cf = Automation.ConditionFactory;
+        var conditions = new List<ConditionBase> { new PropertyCondition(Automation.PropertyLibrary.Element.IsControlElement, true) };
+        if (criteria.ControlType is { } controlType)
+        {
+            conditions.Add(cf.ByControlType(controlType));
+        }
+
+        foreach (var (key, value) in criteria.Exact)
+        {
+            conditions.Add(key switch
+            {
+                UiaVocabulary.AutomationId => cf.ByAutomationId(value),
+                UiaVocabulary.Name => cf.ByName(value),
+                UiaVocabulary.ClassName => cf.ByClassName(value),
+                UiaVocabulary.FrameworkId => cf.ByFrameworkId(value),
+                _ => throw new ArgumentException($"'{key}' cannot be delegated to UIA.", nameof(criteria)),
+            });
+        }
+
+        return conditions.Count == 1 ? conditions[0] : new AndCondition([.. conditions]);
+    }
+
     /// <summary>RuntimeId of the desktop root (resolved once per worker).</summary>
     public bool IsRoot(int[]? runtimeId)
     {

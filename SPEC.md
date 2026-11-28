@@ -1,5 +1,5 @@
 # SPEC – Uix Phase 1 (MVP) & Phase 1.5 (MCP)
-Status: v0.3 · 2026-11-28 · Basis für die Umsetzung
+Status: v0.4 · 2026-11-28 · Basis für die Umsetzung
 
 ## 1. Vision & Abgrenzung
 Uix ist ein moderner UI-Explorer und Selector-Daemon. Er macht UI-Elemente beliebiger Desktop-Technologien
@@ -59,10 +59,16 @@ key        := ident ('.' ident)*       ; Punkt-Namensräume reserviert (z. B. sp
 op         := '=' | '!=' | '=~' (Regex, .NET) | '*=' (enthält) | '^=' (beginnt) | '$=' (endet)
 nth        := ':nth(' int ')'          ; 1-basiert, in Dokumentreihenfolge innerhalb des Kontexts
 ident      := [A-Za-z_][A-Za-z0-9_-]*
-string     := '"' … '"'                ; Escapes: \" \\
+string     := '"' … '"'                ; Escapes: \" \\ (jeder andere Backslash bleibt wörtlich, z. B. "\d+")
 ```
 - Ausgewertet wird ab dem Desktop. Ohne führendes `>>` matcht das erste Segment Top-Level-Fenster.
-- Leerraum um Kombinatoren und Kommas ist bedeutungslos.
+- Leerraum ist erlaubt um Kombinatoren, am Anfang/Ende und überall innerhalb von `[…]` und `:nth(…)` (vor dem Flag ` i` optional:
+  `"x"i` ist gültig, kanonisch `"x" i`), sonst nicht:
+  `window button` (Kombinator fehlt) und `window [aid="x"]` (Leerraum vor `[`) sind Syntaxfehler.
+- Strings dürfen rohe Zeilenumbrüche enthalten. Nur `\"` und `\\` sind Escapes; andere Backslash-Folgen bleiben unverändert, damit
+  Regex wie `"^Rechnung \d+$"` (§5.4) ohne Verdopplung geschrieben werden können. Der Formatter escaped einen Backslash nur vor
+  `"`/`\` oder am Stringende.
+- Der Parser bricht beim ersten Syntaxfehler ab (Diagnose `SyntaxError` mit Position und erwarteten Tokens).
 
 ### 5.2 Offene Bezeichner (Treiber-Neutralität)
 - Der Parser in `Uix.Core` ist rein syntaktisch. `tech`, `role` und `key` landen als **Strings** im AST; es gibt dort keine UIA-Enums.
@@ -89,8 +95,20 @@ uia::window[class="CabinetWClass"] >> treeitem[name="Dieser PC" i]
 
 ### 5.5 Semantik & Generierung
 **Auswertung**
-- Die Segmente werden von links nach rechts ausgewertet. Jedes Segment erzeugt eine Kandidatenmenge, die per RuntimeId dedupliziert wird.
-- Exakte Filter (`=`) werden als UIA-Conditions delegiert. Alle anderen Operatoren werden im Daemon geprüft.
+- Die Segmente werden von links nach rechts ausgewertet. Jedes Segment erzeugt eine Kandidatenmenge, die per RuntimeId dedupliziert
+  wird; die Dokumentreihenfolge bleibt erhalten.
+- Gesucht wird in der **Control View** (wie Baum und Picker): `>` = Control-View-Kinder, `>>` = alle Control-View-Nachfahren.
+- Die Rolle und exakte, case-sensitive Filter (`=`) auf `aid/name/class/fw` werden als UIA-Conditions delegiert. Die Engine
+  (`Uix.Core`) prüft danach Rolle und **alle** Filter selbst, die Semantik liegt damit an einer Stelle.
+- Fehlende Attribute gelten als leerer String: `[aid=""]` trifft Elemente ohne AutomationId, `!=` trifft sie ebenfalls.
+- Vergleiche sind ordinal; ` i` macht sie (auch Regex) case-insensitiv. Regex: .NET, `CultureInvariant`, **Match-Timeout 200 ms**.
+  Überschreitet ein Regex den Timeout, gilt er für den Rest der Auswertung als „kein Treffer“ (eine Warnung `RegexTimeout`), damit
+  ein teures Muster den Daemon nicht blockiert. Ein ungültiges Muster ist ein Fehler `InvalidRegex`; es wird dann nichts ausgewertet.
+- `:nth(n)` wählt den n-ten Treffer **pro Kontext** (Treffer des vorigen Segments), in Dokumentreihenfolge. Die Treffer eines Segments
+  stehen pro Kontext in Dokumentreihenfolge, Kontexte nacheinander. Sind Kontexte ineinander verschachtelt, ist die Gesamtfolge daher
+  nicht streng dokumentgeordnet.
+- Verschwindet ein Kontext-Element während der Auswertung, liefert es keine Kandidaten (kein Fehler). Antwortet ein Teil des Baums nicht
+  (hängende App, UIA-Timeout), wird er übersprungen. Das ergibt eine Warnung `PartialResult`, aber keinen `Timeout` für den ganzen Selektor.
 - Kanonische Form: Der Daemon formatiert Selektoren normalisiert (Reihenfolge der Keys `aid, name, class, fw, process`, danach weitere alphabetisch). `Uix.Core` ist der **einzige** Formatter – auch die GUI lässt Text nur über `selector.build` erzeugen.
 
 **Generierung**
@@ -131,7 +149,9 @@ Property        { name, value?: string, valueType: PropertyValueType }          
 PropertyValueType = "string" | "bool" | "int" | "double" | "rect" | "enum" | "other"
 HighlightTarget { elementId?: string, rect?: Rect }                             // genau eins
 SegmentResult   { index: int, text: string, candidates: int }
-Diagnostic      { severity: "error" | "warning", code: string, message: string, start: int, end: int }
+Diagnostic      { severity: "error" | "warning", code: string, message: string, start: int, end: int }   // UTF-16-Offsets, end exklusiv
+                // code: SyntaxError | UnknownRole (warning) | UnknownKey | UnsupportedTech | InvalidRegex
+                //       | RegexTimeout (warning) | PartialResult (warning)
 FilterOp        = "eq" | "ne" | "regex" | "contains" | "prefix" | "suffix"
 ModelAttribute  { key, op: FilterOp, value, included: bool, caseInsensitive: bool }
 ModelSegment    { elementId, included: bool, tech, role, nth?: int, attributes: ModelAttribute[] }
@@ -151,10 +171,10 @@ TreeView        = "control" | "raw" | "content"                                 
 | `element.fromPoint` | `{ x, y }` (physische Pixel) | `{ node: NodeSummary }` (Control View wie beim Picker; kein Element → `NotFound`) |
 | `picker.start` | `{}` | `{}` |
 | `picker.cancel` | `{}` | `{}` |
-| `highlight.show` | `{ targets: HighlightTarget[], color?, label?, durationMs? }` | `{ highlightId }` |
-| `highlight.clear` | `{ highlightId? }` | `{}` |
-| `selector.parse` | `{ text }` | `{ ok: bool, canonical?, diagnostics: Diagnostic[] }` |
-| `selector.validate` | `{ text, timeoutMs? = 5000, maxResults? = 100, highlight? = false }` | `{ count, truncated, durationMs, segments: SegmentResult[], matches: NodeSummary[], diagnostics: Diagnostic[] }` |
+| `highlight.show` | `{ targets: HighlightTarget[] (1–50), color? = "#0091FF", label?, durationMs? = 3000 (1–60000) }` | `{ highlightId }` (`"h:<n>"`) |
+| `highlight.clear` | `{ highlightId? }` | `{}` (ohne Id: alles; mit veralteter Id: nichts) |
+| `selector.parse` | `{ text }` (≤ 8192 Zeichen) | `{ ok: bool, canonical?, diagnostics: Diagnostic[] }` (Syntaxfehler als Diagnose, kein RPC-Fehler) |
+| `selector.validate` | `{ text, timeoutMs? = 5000 (1–60000), maxResults? = 100 (1–1000), highlight? = false }` | `{ count, truncated, durationMs, segments: SegmentResult[], matches: NodeSummary[], diagnostics: Diagnostic[], highlightId? }` |
 | `selector.generate` | `{ elementId }` | `{ text, unique: bool, alternatives: string[], model: SelectorModel }` |
 | `selector.model` | `{ elementId, text? }` | `{ model: SelectorModel, diagnostics: Diagnostic[] }` |
 | `selector.build` | `{ model: SelectorModel }` | `{ text, diagnostics: Diagnostic[] }` |
@@ -162,6 +182,21 @@ TreeView        = "control" | "raw" | "content"                                 
 **Notifications (Server → Client, nur an den Client, der `picker.start` aufgerufen hat):** `picker.hover { node }`, `picker.picked { node, ancestors: NodeSummary[], selector, model }` (`ancestors` = Control-View-Pfad wie `tree.ancestors`, leer, wenn er nicht ermittelbar war; `selector`/`model` ab S4), `picker.cancelled { reason: "user" | "request" | "shutdown" }`
 
 Parameterlose Methoden akzeptieren `{}` oder fehlende `params`. `picker.cancel` darf jeder Client aufrufen.
+
+**Selektoren und Highlight (ab S3):**
+- `selector.validate`: Ein Syntaxfehler ergibt den Fehler `SelectorSyntax` (-32001, `data: { start, end, expected: string[] }`).
+  Semantische Fehler (`UnknownKey`, `UnsupportedTech`, `InvalidRegex`) ergeben ein Ergebnis mit `count: 0` und Diagnosen; ausgewertet
+  wird dann nichts. Warnungen kommen mit den Treffern. `count` ist immer die volle Trefferzahl, `matches` enthält die ersten
+  `maxResults` (`truncated`: es gibt mehr). `segments[i].candidates` = deduplizierte Treffer nach Segment i. Überschreitet die
+  Auswertung `timeoutMs`, kommt `Timeout`. `highlight: true` markiert die ersten 50 Treffer (Standardfarbe, 3 s) und liefert `highlightId`.
+- `highlight.show`: Es gibt genau **ein** aktives Highlight, getrennt vom Picker-Overlay; ein neues ersetzt das alte. Es endet nach
+  `durationMs` oder per `highlight.clear` und ist nicht an die Client-Verbindung gebunden (ein kurzer CLI-Aufruf darf es stehen lassen).
+  Element-Ziele erscheinen mit ihrem aktuellen Rechteck (Label standardmäßig `role · name`). Elemente ohne Rechteck oder mit
+  `isOffscreen` werden übersprungen (auch bei `selector.validate { highlight: true }`).
+  Rechteck-Ziele haben nur mit `label` ein Label. Unbekannte oder veraltete `elementId` → `ElementStale`. `InvalidParams` bei:
+  `color` nicht `#RRGGBB`, 0 oder mehr als 50 Ziele, Ziel ohne oder mit beiden Feldern, Rechteck mit Breite/Höhe ≤ 0.
+- `UnsupportedTech` (-32007) wird in v1 nicht als RPC-Fehler erzeugt; ein unbekannter oder wechselnder `tech` erscheint als Diagnose
+  gleichen Namens. Der Code bleibt für spätere Methoden reserviert.
 
 **Fehlercodes:** `-32602 InvalidParams` · `-32001 SelectorSyntax` (data: `start`, `end`, `expected`) · `-32002 ElementStale` · `-32003 Timeout` · `-32004 AccessDenied` · `-32005 PickerBusy` · `-32006 NotFound` · `-32007 UnsupportedTech`
 
@@ -171,7 +206,7 @@ Parameterlose Methoden akzeptieren `{}` oder fehlende `params`. `picker.cancel` 
 - `Timeout`: Die Ziel-App antwortet nicht (UIA-Transaktions-Timeout 5 s oder Watchdog). Andere Apps bleiben abfragbar.
 - `AccessDenied`: `tree.children` auf ein Element eines Prozesses mit höherer Integritätsstufe (UIPI, z. B. „als Administrator“ gestartet); die Meldung enthält den Hinweis, den Daemon erhöht zu starten.
 
-`system.hello` meldet ab S2 die Capabilities `picker`, `tree` und `properties`.
+`system.hello` meldet ab S2 die Capabilities `picker`, `tree` und `properties`, ab S3 zusätzlich `selectors` und `highlight`.
 
 ## 7. Phase 1.5 – MCP-Server
 ### 7.1 Umfang

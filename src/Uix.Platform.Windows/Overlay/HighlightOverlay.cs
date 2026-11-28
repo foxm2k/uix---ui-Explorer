@@ -42,39 +42,39 @@ public sealed class HighlightOverlay : IAsyncDisposable
     private Part? _frame;
     private Part? _label;
     private uint _fontDpi;
+    private uint _colorRgb;
     private bool _disposed;
 
     private HighlightOverlay(Win32UiThread ui, OverlayStyle style)
     {
         _ui = ui;
         _style = style;
+        _colorRgb = AvoidColorKey(style.ColorRgb);
     }
 
     internal HWND FrameWindow => _frame?.Hwnd ?? HWND.Null;
 
     internal HWND LabelWindow => _label?.Hwnd ?? HWND.Null;
 
-    /// <summary>Test hook: current visibility, extended style and bounds of both windows.</summary>
+    /// <summary>Test hook: current visibility, extended style, bounds and colour of both windows.</summary>
     internal Task<(OverlayWindowState Frame, OverlayWindowState Label)> GetStateAsync() =>
-        _ui.InvokeAsync(() => (ReadState(FrameWindow), ReadState(LabelWindow)));
+        _ui.InvokeAsync(ReadStateCore);
 
     public static async Task<HighlightOverlay> CreateAsync(Win32UiThread ui, OverlayStyle? style = null)
     {
         ArgumentNullException.ThrowIfNull(ui);
-        var overlay = new HighlightOverlay(ui, style ?? OverlayStyle.Picker);
-        await ui.InvokeAsync(overlay.CreateWindows).ConfigureAwait(false);
-        return overlay;
+        return await ui.InvokeAsync(() => CreateOnUiThread(ui, style ?? OverlayStyle.Picker)).ConfigureAwait(false);
     }
 
-    public Task ShowAsync(ScreenRect target, string? label) => _ui.InvokeAsync(() => Show(target, label));
+    public Task ShowAsync(ScreenRect target, string? label) => _ui.InvokeAsync(() => ShowCore(target, label));
 
-    public Task HideAsync() => _ui.InvokeAsync(Hide);
+    public Task HideAsync() => _ui.InvokeAsync(HideCore);
 
     public async ValueTask DisposeAsync()
     {
         try
         {
-            await _ui.InvokeAsync(DestroyWindows).ConfigureAwait(false);
+            await _ui.InvokeAsync(DestroyCore).ConfigureAwait(false);
         }
         catch (ObjectDisposedException)
         {
@@ -82,22 +82,148 @@ public sealed class HighlightOverlay : IAsyncDisposable
         }
     }
 
-    private static OverlayWindowState ReadState(HWND hwnd)
+    /// <summary>Creates the overlay and its (hidden) windows synchronously. Must run on <paramref name="ui"/>.</summary>
+    internal static HighlightOverlay CreateOnUiThread(Win32UiThread ui, OverlayStyle style)
     {
-        if (hwnd.IsNull)
+        ArgumentNullException.ThrowIfNull(ui);
+        ArgumentNullException.ThrowIfNull(style);
+        RequireUiThread(ui);
+        var overlay = new HighlightOverlay(ui, style);
+        try
+        {
+            overlay.CreateWindows();
+        }
+        catch
+        {
+            overlay.DestroyCore();
+            throw;
+        }
+
+        return overlay;
+    }
+
+    /// <summary>
+    /// Shows the frame around <paramref name="target"/> (and the label, unless <paramref name="text"/> is blank).
+    /// <paramref name="colorRgb"/> (0xRRGGBB) replaces the frame/label colour; null keeps the current one.
+    /// Must run on the UI thread.
+    /// </summary>
+    internal void ShowCore(ScreenRect target, string? text, uint? colorRgb = null)
+    {
+        RequireUiThread(_ui);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_frame is null || _label is null)
+        {
+            return;
+        }
+
+        if (target.IsEmpty)
+        {
+            HideCore();
+            return;
+        }
+
+        if (colorRgb is { } rgb)
+        {
+            SetColor(rgb);
+        }
+
+        Show(target, text);
+    }
+
+    /// <summary>Hides both windows. Must run on the UI thread.</summary>
+    internal void HideCore()
+    {
+        RequireUiThread(_ui);
+        if (_frame is not null)
+        {
+            PInvoke.ShowWindow(_frame.Hwnd, SHOW_WINDOW_CMD.SW_HIDE);
+        }
+
+        if (_label is not null)
+        {
+            PInvoke.ShowWindow(_label.Hwnd, SHOW_WINDOW_CMD.SW_HIDE);
+        }
+    }
+
+    /// <summary>Destroys both windows and frees all GDI objects; idempotent. Must run on the UI thread.</summary>
+    internal void DestroyCore()
+    {
+        RequireUiThread(_ui);
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        foreach (var part in new[] { _frame, _label })
+        {
+            if (part is null)
+            {
+                continue;
+            }
+
+            s_parts.TryRemove((nint)part.Hwnd, out _);
+            PInvoke.DestroyWindow(part.Hwnd);
+            part.ReleaseGdi();
+        }
+
+        _frame = null;
+        _label = null;
+    }
+
+    /// <summary>Reads the state of both windows. Must run on the UI thread.</summary>
+    internal (OverlayWindowState Frame, OverlayWindowState Label) ReadStateCore()
+    {
+        RequireUiThread(_ui);
+        return (ReadState(_frame), ReadState(_label));
+    }
+
+    private static void RequireUiThread(Win32UiThread ui)
+    {
+        if (!ui.IsCurrentThread)
+        {
+            throw new InvalidOperationException("Overlay windows may only be touched on their Win32UiThread.");
+        }
+    }
+
+    private static OverlayWindowState ReadState(Part? part)
+    {
+        if (part is null)
         {
             return default;
         }
 
+        var hwnd = part.Hwnd;
         PInvoke.GetWindowRect(hwnd, out var r);
         return new OverlayWindowState(
             PInvoke.IsWindowVisible(hwnd),
             (WINDOW_EX_STYLE)PInvoke.GetWindowLong(hwnd, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE),
-            new ScreenRect(r.left, r.top, r.right - r.left, r.bottom - r.top));
+            new ScreenRect(r.left, r.top, r.right - r.left, r.bottom - r.top),
+            part.ColorRgb);
     }
 
     private static COLORREF ToColorRef(uint rgb) =>
         new(((rgb >> 16) & 0xFF) | (rgb & 0xFF00) | ((rgb & 0xFF) << 16));
+
+    /// <summary>The colour key would render the frame invisible; nudge it to a visually identical colour.</summary>
+    private static uint AvoidColorKey(uint rgb)
+    {
+        rgb &= 0xFFFFFF;
+        return rgb == ColorKeyRgb ? ColorKeyRgb - 0x010000 : rgb;
+    }
+
+    private void SetColor(uint rgb)
+    {
+        rgb = AvoidColorKey(rgb);
+        if (rgb == _colorRgb)
+        {
+            return;
+        }
+
+        _colorRgb = rgb;
+        _frame?.SetColor(rgb);
+        _label?.SetColor(rgb);
+    }
 
     private static int Scale(int dip, uint dpi) => (int)Math.Round(dip * dpi / 96.0);
 
@@ -160,12 +286,12 @@ public sealed class HighlightOverlay : IAsyncDisposable
 
         var frameHwnd = CreateOverlayWindow(instance, "Uix Highlight");
         PInvoke.SetLayeredWindowAttributes(frameHwnd, ToColorRef(ColorKeyRgb), 255, LAYERED_WINDOW_ATTRIBUTES_FLAGS.LWA_COLORKEY);
-        _frame = new Part(frameHwnd, isLabel: false, ToColorRef(_style.ColorRgb), ToColorRef(ColorKeyRgb), ToColorRef(_style.LabelTextRgb));
+        _frame = new Part(frameHwnd, isLabel: false, _colorRgb, ToColorRef(ColorKeyRgb), ToColorRef(_style.LabelTextRgb));
         s_parts[(nint)frameHwnd] = _frame;
 
         var labelHwnd = CreateOverlayWindow(instance, "Uix Highlight Label");
         PInvoke.SetLayeredWindowAttributes(labelHwnd, default, _style.LabelAlpha, LAYERED_WINDOW_ATTRIBUTES_FLAGS.LWA_ALPHA);
-        _label = new Part(labelHwnd, isLabel: true, ToColorRef(_style.ColorRgb), ToColorRef(ColorKeyRgb), ToColorRef(_style.LabelTextRgb));
+        _label = new Part(labelHwnd, isLabel: true, _colorRgb, ToColorRef(ColorKeyRgb), ToColorRef(_style.LabelTextRgb));
         s_parts[(nint)labelHwnd] = _label;
     }
 
@@ -188,15 +314,8 @@ public sealed class HighlightOverlay : IAsyncDisposable
 
     private void Show(ScreenRect target, string? text)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
         if (_frame is null || _label is null)
         {
-            return;
-        }
-
-        if (target.IsEmpty)
-        {
-            Hide();
             return;
         }
 
@@ -286,50 +405,16 @@ public sealed class HighlightOverlay : IAsyncDisposable
         _fontDpi = dpi;
     }
 
-    private void Hide()
-    {
-        if (_frame is not null)
-        {
-            PInvoke.ShowWindow(_frame.Hwnd, SHOW_WINDOW_CMD.SW_HIDE);
-        }
-
-        if (_label is not null)
-        {
-            PInvoke.ShowWindow(_label.Hwnd, SHOW_WINDOW_CMD.SW_HIDE);
-        }
-    }
-
-    private void DestroyWindows()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
-        foreach (var part in new[] { _frame, _label })
-        {
-            if (part is null)
-            {
-                continue;
-            }
-
-            s_parts.TryRemove((nint)part.Hwnd, out _);
-            PInvoke.DestroyWindow(part.Hwnd);
-            part.ReleaseGdi();
-        }
-
-        _frame = null;
-        _label = null;
-    }
-
     /// <summary>State of one overlay window; only touched on the UI thread.</summary>
-    private sealed unsafe class Part(HWND hwnd, bool isLabel, COLORREF color, COLORREF colorKey, COLORREF textColor)
+    private sealed unsafe class Part(HWND hwnd, bool isLabel, uint colorRgb, COLORREF colorKey, COLORREF textColor)
     {
         private HBRUSH _colorBrush;
         private HBRUSH _keyBrush;
 
         public HWND Hwnd { get; } = hwnd;
+
+        /// <summary>Frame/label colour as 0xRRGGBB.</summary>
+        public uint ColorRgb { get; private set; } = colorRgb;
 
         public int Thickness { get; set; }
 
@@ -412,6 +497,24 @@ public sealed class HighlightOverlay : IAsyncDisposable
             }
         }
 
+        /// <summary>Changes the colour; the old brush is freed and the window repainted.</summary>
+        public void SetColor(uint rgb)
+        {
+            if (rgb == ColorRgb)
+            {
+                return;
+            }
+
+            ColorRgb = rgb;
+            if (!_colorBrush.IsNull)
+            {
+                PInvoke.DeleteObject(_colorBrush);
+                _colorBrush = default;
+            }
+
+            PInvoke.InvalidateRect(Hwnd, (RECT?)null, false);
+        }
+
         public void ReleaseGdi()
         {
             if (!_colorBrush.IsNull)
@@ -437,7 +540,7 @@ public sealed class HighlightOverlay : IAsyncDisposable
         {
             if (_colorBrush.IsNull)
             {
-                _colorBrush = PInvoke.CreateSolidBrush(color);
+                _colorBrush = PInvoke.CreateSolidBrush(ToColorRef(ColorRgb));
             }
 
             if (_keyBrush.IsNull)
@@ -448,4 +551,5 @@ public sealed class HighlightOverlay : IAsyncDisposable
     }
 }
 
-internal readonly record struct OverlayWindowState(bool Visible, WINDOW_EX_STYLE ExStyle, ScreenRect Bounds);
+/// <param name="ColorRgb">Frame/label colour as 0xRRGGBB (0 for a window that does not exist).</param>
+internal readonly record struct OverlayWindowState(bool Visible, WINDOW_EX_STYLE ExStyle, ScreenRect Bounds, uint ColorRgb = 0);

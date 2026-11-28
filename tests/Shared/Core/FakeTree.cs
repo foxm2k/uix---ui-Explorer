@@ -1,0 +1,157 @@
+using System.Collections.Concurrent;
+using Uix.Core.Drivers;
+using Uix.Core.Selectors;
+
+namespace Uix.Tests.Shared;
+
+/// <summary>In-memory element for engine tests. Attribute keys are canonical (lower case, like the UIA driver).</summary>
+public sealed class FakeNode : INode
+{
+    private static int s_next;
+    private readonly Dictionary<string, string> _attributes = new(StringComparer.Ordinal);
+    private readonly List<FakeNode> _children = [];
+
+    public FakeNode(string role, params (string Key, string Value)[] attributes)
+    {
+        Role = role;
+        Identity = $"fake:{Interlocked.Increment(ref s_next)}";
+        foreach (var (key, value) in attributes)
+        {
+            _attributes[key] = value;
+        }
+    }
+
+    public string Tech { get; init; } = "uia";
+
+    public string Role { get; }
+
+    public string Identity { get; }
+
+    public FakeNode? Parent { get; private set; }
+
+    public IReadOnlyList<FakeNode> Children => _children;
+
+    /// <summary>Free payload for tests (e.g. the protocol <c>NodeSummary</c> of the daemon fakes).</summary>
+    public object? Tag { get; set; }
+
+    public string? GetAttribute(string key) => _attributes.GetValueOrDefault(key);
+
+    public FakeNode Add(params FakeNode[] children)
+    {
+        foreach (var child in children)
+        {
+            child.Parent = this;
+            _children.Add(child);
+        }
+
+        return this;
+    }
+
+    /// <summary>Pre-order (document order), excluding this node.</summary>
+    public IEnumerable<FakeNode> Descendants()
+    {
+        foreach (var child in _children)
+        {
+            yield return child;
+            foreach (var descendant in child.Descendants())
+            {
+                yield return descendant;
+            }
+        }
+    }
+
+    public FakeNode ByAid(string aid) => Descendants().Single(n => n.GetAttribute("aid") == aid);
+
+    public FakeNode ByName(string name) => Descendants().First(n => n.GetAttribute("name") == name);
+
+    public override string ToString() => $"{Role} {string.Join(" ", _attributes.Select(a => $"{a.Key}={a.Value}"))}";
+}
+
+/// <summary>Driver over a <see cref="FakeNode"/> tree. Returns all children/descendants unfiltered (a valid superset).</summary>
+public sealed class FakeDriver(FakeNode root, string tech = "uia", DriverVocabulary? vocabulary = null) : IDriver
+{
+    public static DriverVocabulary UiaLikeVocabulary { get; } = new(
+        ["window", "pane", "button", "edit", "document", "text", "list", "listitem", "tree", "treeitem", "checkbox", "group", "menu", "menuitem", "image"],
+        ["aid", "name", "class", "fw", "process"],
+        caseInsensitive: true);
+
+    public string Tech { get; } = tech;
+
+    public DriverVocabulary Vocabulary { get; } = vocabulary ?? UiaLikeVocabulary;
+
+    public FakeNode Root { get; } = root;
+
+    public ConcurrentQueue<(INode Context, Segment Segment, Combinator Combinator)> FindCalls { get; } = new();
+
+    /// <summary>Runs before every <see cref="FindAsync"/> (inject delays or failures).</summary>
+    public Func<INode, CancellationToken, Task>? BeforeFind { get; set; }
+
+    /// <summary>Contexts that "do not respond": no candidates, reported as skipped.</summary>
+    public Func<INode, bool>? Unresponsive { get; set; }
+
+    public IEnumerable<SelectorDiagnostic> Check(Segment segment) => Vocabulary.Check(segment, Tech);
+
+    public ValueTask<INode> GetRootAsync(CancellationToken cancellationToken) => ValueTask.FromResult<INode>(Root);
+
+    public async ValueTask<FindResult> FindAsync(INode context, Segment segment, Combinator combinator, CancellationToken cancellationToken)
+    {
+        FindCalls.Enqueue((context, segment, combinator));
+        if (BeforeFind is not null)
+        {
+            await BeforeFind(context, cancellationToken);
+        }
+
+        if (Unresponsive?.Invoke(context) == true)
+        {
+            return new FindResult([], [$"{context.Role} '{context.GetAttribute("name")}'"]);
+        }
+
+        var node = (FakeNode)context;
+        return FindResult.Of(combinator == Combinator.Child ? [.. node.Children] : [.. node.Descendants()]);
+    }
+}
+
+/// <summary>A desktop resembling the TestApps (WPF, WinForms) plus a Notepad window.</summary>
+public static class FakeTree
+{
+    public static FakeNode Desktop()
+    {
+        var wpf = new FakeNode("window", ("aid", "MainWindow"), ("name", "Uix TestApp (WPF)"), ("process", "Uix.TestApp.Wpf.exe"), ("fw", "WPF"), ("class", "Window"));
+        wpf.Add(
+            new FakeNode("text", ("aid", "IntroText"), ("name", "Target app for Uix tests."), ("fw", "WPF")),
+            new FakeNode("button", ("aid", "ClickTargetButton"), ("name", "Click me"), ("fw", "WPF"), ("class", "Button"))
+                .Add(new FakeNode("text", ("name", "Click me"), ("fw", "WPF"))),
+            new FakeNode("text", ("aid", "ClickCounterText"), ("name", "Clicks: 0"), ("fw", "WPF")),
+            new FakeNode("button", ("aid", "FreezeButton"), ("name", "UI 10 s einfrieren"), ("fw", "WPF"), ("class", "Button")),
+            new FakeNode("group", ("aid", "FormGroup"), ("name", "Form"), ("fw", "WPF")).Add(
+                new FakeNode("text", ("name", "Name:"), ("fw", "WPF")),
+                new FakeNode("edit", ("aid", "NameTextBox"), ("fw", "WPF")),
+                new FakeNode("checkbox", ("aid", "NewsletterCheckBox"), ("name", "Subscribe to newsletter"), ("fw", "WPF"))),
+            new FakeNode("list", ("aid", "ItemsList"), ("fw", "WPF")).Add(
+                Item("Rechnung 1001"), Item("Rechnung 1002"), Item("Rechnung 1003"), Item("Gutschrift 2001"), Item("Ümlaut-Eintrag äöü ß")),
+            new FakeNode("list", ("aid", "BigList"), ("name", "500 Zeilen"), ("fw", "WPF")).Add(
+                Enumerable.Range(1, 5).Select(i => Item($"Zeile {i:000}")).ToArray()));
+
+        var winForms = new FakeNode("window", ("aid", "MainForm"), ("name", "Uix TestApp (WinForms)"), ("process", "Uix.TestApp.WinForms.exe"), ("fw", "WinForm"), ("class", "WindowsForms10.Window.8.app.0.1"));
+        winForms.Add(
+            new FakeNode("button", ("aid", "OkButton"), ("name", "OK"), ("fw", "WinForm")),
+            new FakeNode("list", ("aid", "ItemsListBox"), ("fw", "WinForm")).Add(Item("Rechnung 1001"), Item("Rechnung 1002")),
+            new FakeNode("tree", ("aid", "CategoryTree"), ("fw", "WinForm")).Add(
+                new FakeNode("treeitem", ("name", "Dokumente")).Add(
+                    new FakeNode("treeitem", ("name", "Rechnungen")),
+                    new FakeNode("treeitem", ("name", "Gutschriften"))),
+                new FakeNode("treeitem", ("name", "Archiv"))));
+
+        // Nested panes: "pane >> button" reaches the same button through two contexts (de-duplication).
+        var notepad = new FakeNode("window", ("name", "Unbenannt - Editor"), ("process", "notepad.exe"), ("class", "Notepad"), ("fw", "Win32"));
+        notepad.Add(
+            new FakeNode("document", ("aid", "15"), ("class", "Edit")),
+            new FakeNode("pane", ("aid", "OuterPane")).Add(
+                new FakeNode("pane", ("aid", "InnerPane")).Add(
+                    new FakeNode("button", ("name", "Click me"), ("aid", "NotepadButton")))));
+
+        return new FakeNode("pane", ("name", "Desktop 1"), ("class", "#32769")).Add(wpf, winForms, notepad);
+    }
+
+    private static FakeNode Item(string name) => new FakeNode("listitem", ("name", name)).Add(new FakeNode("text", ("name", name)));
+}

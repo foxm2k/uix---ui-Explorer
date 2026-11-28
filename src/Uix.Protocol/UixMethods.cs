@@ -16,6 +16,12 @@ public static class UixMethods
     public const string PickerStart = "picker.start";
     public const string PickerCancel = "picker.cancel";
 
+    public const string HighlightShow = "highlight.show";
+    public const string HighlightClear = "highlight.clear";
+
+    public const string SelectorParse = "selector.parse";
+    public const string SelectorValidate = "selector.validate";
+
     // Notifications (server -> client)
     public const string PickerHover = "picker.hover";
     public const string PickerPicked = "picker.picked";

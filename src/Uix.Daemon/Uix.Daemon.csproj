@@ -4,6 +4,7 @@
     <RootNamespace>Uix.Daemon</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="..\Uix.Core\Uix.Core.csproj" />
     <ProjectReference Include="..\Uix.Protocol\Uix.Protocol.csproj" />
     <ProjectReference Include="..\Uix.Platform.Windows\Uix.Platform.Windows.csproj" />
     <ProjectReference Include="..\Uix.Driver.Uia\Uix.Driver.Uia.csproj" />

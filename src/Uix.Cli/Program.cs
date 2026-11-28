@@ -11,6 +11,8 @@ root.Subcommands.Add(TreeCommand.Create());
 root.Subcommands.Add(ElementCommands.Path());
 root.Subcommands.Add(ElementCommands.Props());
 root.Subcommands.Add(ElementCommands.At());
+root.Subcommands.Add(SelectorCommands.Validate());
+root.Subcommands.Add(SelectorCommands.Highlight());
 root.Subcommands.Add(StatusCommand.Create());
 root.Subcommands.Add(StopCommand.Create());
 

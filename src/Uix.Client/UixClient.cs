@@ -119,6 +119,19 @@ public sealed class UixClient : IAsyncDisposable
     public Task<ElementFromPointResult> ElementFromPointAsync(int x, int y, CancellationToken cancellationToken = default) =>
         InvokeAsync<ElementFromPointResult>(UixMethods.ElementFromPoint, new ElementFromPointParams { X = x, Y = y }, cancellationToken);
 
+    public Task<SelectorParseResult> SelectorParseAsync(string text, CancellationToken cancellationToken = default) =>
+        InvokeAsync<SelectorParseResult>(UixMethods.SelectorParse, new SelectorParseParams { Text = text }, cancellationToken);
+
+    /// <exception cref="UixRpcException"><c>SelectorSyntax</c> if the text does not parse, <c>Timeout</c> if the evaluation exceeds <c>timeoutMs</c>.</exception>
+    public Task<SelectorValidateResult> SelectorValidateAsync(SelectorValidateParams request, CancellationToken cancellationToken = default) =>
+        InvokeAsync<SelectorValidateResult>(UixMethods.SelectorValidate, request, cancellationToken);
+
+    public Task<HighlightShowResult> HighlightShowAsync(HighlightShowParams request, CancellationToken cancellationToken = default) =>
+        InvokeAsync<HighlightShowResult>(UixMethods.HighlightShow, request, cancellationToken);
+
+    public Task HighlightClearAsync(string? highlightId = null, CancellationToken cancellationToken = default) =>
+        InvokeAsync<EmptyResult>(UixMethods.HighlightClear, new HighlightClearParams { HighlightId = highlightId }, cancellationToken);
+
     public async ValueTask DisposeAsync()
     {
         _rpc.Dispose();

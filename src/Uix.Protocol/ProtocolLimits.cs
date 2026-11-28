@@ -8,4 +8,22 @@ public static class ProtocolLimits
 
     /// <summary>Largest accepted <c>limit</c> of <c>tree.children</c>.</summary>
     public const int MaxChildrenLimit = 5000;
+
+    /// <summary>Longest accepted selector text (UTF-16 code units).</summary>
+    public const int MaxSelectorLength = 8192;
+
+    /// <summary>Default and range of <c>selector.validate</c> <c>timeoutMs</c>.</summary>
+    public const int DefaultValidateTimeoutMs = 5000;
+    public const int MaxValidateTimeoutMs = 60000;
+
+    /// <summary>Default and maximum of <c>selector.validate</c> <c>maxResults</c>.</summary>
+    public const int DefaultValidateMaxResults = 100;
+    public const int MaxValidateMaxResults = 1000;
+
+    /// <summary>Most rectangles one highlight shows (SPEC F2).</summary>
+    public const int MaxHighlightTargets = 50;
+
+    /// <summary>Default and range of <c>highlight.show</c> <c>durationMs</c>.</summary>
+    public const int DefaultHighlightDurationMs = 3000;
+    public const int MaxHighlightDurationMs = 60000;
 }

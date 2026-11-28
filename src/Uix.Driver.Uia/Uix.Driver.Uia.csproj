@@ -8,6 +8,7 @@
     <PackageReference Include="FlaUI.UIA3" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\Uix.Core\Uix.Core.csproj" />
     <ProjectReference Include="..\Uix.Platform.Windows\Uix.Platform.Windows.csproj" />
   </ItemGroup>
   <ItemGroup>

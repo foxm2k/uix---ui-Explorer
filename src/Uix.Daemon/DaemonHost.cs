@@ -23,7 +23,7 @@ public static class DaemonHost
     public const string SingleInstanceName = @"Local\Uix.Daemon.v1";
 
     /// <summary>Feature flags reported by <c>system.hello</c>.</summary>
-    public static IReadOnlyList<string> Capabilities { get; } = ["picker", "tree", "properties"];
+    public static IReadOnlyList<string> Capabilities { get; } = ["picker", "tree", "properties", "selectors", "highlight"];
 
     public static string ServerVersion { get; } =
         typeof(DaemonHost).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0]
@@ -52,13 +52,15 @@ public static class DaemonHost
         using var ui = await Win32UiThread.StartAsync().ConfigureAwait(false);
         ui.UnhandledException += ex => log.Error($"UI thread: {ex}");
         await using var overlay = await HighlightOverlay.CreateAsync(ui).ConfigureAwait(false);
+        await using var highlightPool = await HighlightOverlayPool.CreateAsync(ui).ConfigureAwait(false);
         using var driver = new UiaDriver();
         driver.WorkerAbandoned += name => log.Warn($"UIA worker {name} abandoned after a hung call");
 
         var registry = new ElementRegistry();
         var serverOptions = new DaemonServerOptions(pipeName, ServerVersion, [UiaDriver.TechName], Capabilities);
         await using var server = new DaemonServer(
-            serverOptions, new WindowsPickerPlatform(ui, overlay), new UiaElementService(driver, registry), log);
+            serverOptions, new WindowsPickerPlatform(ui, overlay), new UiaElementService(driver, registry), log,
+            new WindowsHighlightPlatform(highlightPool));
 
         var run = server.RunAsync(cancellationToken);
         await server.Listening.ConfigureAwait(false);

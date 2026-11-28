@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
 using System.IO.Pipes;
 using Uix.Daemon.Elements;
+using Uix.Daemon.Highlight;
 using Uix.Daemon.Picker;
 using Uix.Daemon.Rpc;
+using Uix.Daemon.Selectors;
 
 namespace Uix.Daemon;
 
@@ -25,12 +27,16 @@ public sealed class DaemonServer : IAsyncDisposable
     private int _nextSessionId;
     private int _disposed;
 
-    public DaemonServer(DaemonServerOptions options, IPickerPlatform platform, IElementService elements, IDaemonLog? log = null)
+    /// <param name="highlight">Overlay for <c>highlight.*</c>; <c>null</c> = invisible (tests that do not care).</param>
+    public DaemonServer(
+        DaemonServerOptions options, IPickerPlatform platform, IElementService elements, IDaemonLog? log = null, IHighlightPlatform? highlight = null)
     {
         Options = options ?? throw new ArgumentNullException(nameof(options));
         Elements = elements ?? throw new ArgumentNullException(nameof(elements));
         Log = log ?? NullLog.Instance;
         Picker = new PickerService(platform, elements, Log);
+        Highlights = new HighlightService(highlight ?? NullHighlightPlatform.Instance, Log);
+        Selectors = new SelectorService(elements, Highlights);
     }
 
     public DaemonServerOptions Options { get; }
@@ -40,6 +46,10 @@ public sealed class DaemonServer : IAsyncDisposable
     public PickerService Picker { get; }
 
     public IElementService Elements { get; }
+
+    public HighlightService Highlights { get; }
+
+    public SelectorService Selectors { get; }
 
     /// <summary>Completes once the first pipe instance accepts connections.</summary>
     public Task Listening => _listening.Task;
@@ -121,6 +131,7 @@ public sealed class DaemonServer : IAsyncDisposable
         // Picker first: removes hooks/overlay and tells the owner it was cancelled (shutdown).
         Log.Info("shutdown: stopping picker");
         await Picker.DisposeAsync().ConfigureAwait(false);
+        await Highlights.DisposeAsync().ConfigureAwait(false);
 
         foreach (var session in _sessions.Values)
         {

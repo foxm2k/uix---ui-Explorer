@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Driver-neutral selector engine: no Windows, FlaUI or COM (CLAUDE.md invariant 1). -->
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Uix.Core</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Uix.Core.Tests" />
+  </ItemGroup>
+</Project>

@@ -1,11 +1,15 @@
 using System.Collections.Concurrent;
 using System.Threading.Channels;
+using Uix.Core.Drivers;
 using Uix.Daemon.Elements;
+using Uix.Daemon.Highlight;
 using Uix.Daemon.Picker;
 using Uix.Driver.Uia;
 using Uix.Platform.Windows;
 using Uix.Platform.Windows.Input;
+using Uix.Platform.Windows.Overlay;
 using Uix.Protocol.Dtos;
+using Uix.Tests.Shared;
 
 namespace Uix.Daemon.Tests.Fakes;
 
@@ -185,6 +189,45 @@ internal sealed class FakeElementService : IElementService
         });
     }
 
+    public Task<NodeSummary> DescribeAsync(string elementId, CancellationToken cancellationToken)
+    {
+        Calls.Enqueue(("describe", elementId, TreeView.Control));
+        Check(elementId);
+        return Task.FromResult(elementId switch
+        {
+            DesktopId => Desktop,
+            WindowId => Window,
+            _ => Button(int.Parse(elementId[2..], System.Globalization.CultureInfo.InvariantCulture) - 100),
+        });
+    }
+
+    private NodeSummary Button(int index) => NodeFor(index) with { IsOffscreen = Offscreen.Contains(index) };
+
+    /// <summary>Buttons with these indexes report <c>isOffscreen: true</c> (selector matches and <see cref="DescribeAsync"/>).</summary>
+    public HashSet<int> Offscreen { get; } = [];
+
+    /// <summary>Appended to the button names the selector driver sees (e.g. to make a regex backtrack).</summary>
+    public string NamePadding { get; set; } = "";
+
+    /// <summary>Runs before every selector search of the fake driver (inject delays or failures).</summary>
+    public Func<INode, CancellationToken, Task>? BeforeFind { get; set; }
+
+    /// <summary>The same tree as a <see cref="FakeTree"/>-style driver; nodes carry their <see cref="NodeSummary"/> as tag.</summary>
+    public DriverRegistry Drivers
+    {
+        get
+        {
+            var window = new FakeNode("window", ("aid", "FakeWindow"), ("name", "Fake App"), ("process", "fake.exe")) { Tag = Window };
+            window.Add(Enumerable.Range(0, ChildCount)
+                .Select(i => new FakeNode("button", ("aid", $"el{i}"), ("name", $"Element {i}{NamePadding}"), ("process", "fake.exe")) { Tag = Button(i) })
+                .ToArray());
+            var desktop = new FakeNode("pane", ("name", "Desktop 1"), ("class", "#32769")) { Tag = Desktop }.Add(window);
+            return new DriverRegistry([new FakeDriver(desktop) { BeforeFind = BeforeFind }], "uia");
+        }
+    }
+
+    public NodeSummary Register(INode node) => (NodeSummary)((FakeNode)node).Tag!;
+
     private void Check(string elementId)
     {
         if (Failures.TryGetValue(elementId, out var failure))
@@ -239,5 +282,39 @@ internal sealed class FakePickerClient(int id) : IPickerClient
         using var cts = new CancellationTokenSource(timeout ?? TimeSpan.FromSeconds(5));
         var item = await Notifications.Reader.ReadAsync(cts.Token);
         return Assert.IsType<T>(item);
+    }
+}
+
+internal sealed class FakeHighlightPlatform : IHighlightPlatform
+{
+    public ConcurrentQueue<(IReadOnlyList<HighlightBox> Boxes, uint Color)> Shown { get; } = new();
+
+    public int HideCount { get; private set; }
+
+    /// <summary>The next show draws the first box, then fails (e.g. out of window handles).</summary>
+    public bool FailNextShow { get; set; }
+
+    /// <summary>Boxes currently on screen (empty after a hide).</summary>
+    public IReadOnlyList<HighlightBox> Visible { get; private set; } = [];
+
+    public Task ShowAsync(IReadOnlyList<HighlightBox> boxes, uint colorRgb)
+    {
+        if (FailNextShow)
+        {
+            FailNextShow = false;
+            Visible = boxes.Take(1).ToArray();
+            throw new InvalidOperationException("CreateWindowEx failed");
+        }
+
+        Shown.Enqueue((boxes.ToArray(), colorRgb));
+        Visible = boxes.ToArray();
+        return Task.CompletedTask;
+    }
+
+    public Task HideAsync()
+    {
+        HideCount++;
+        Visible = [];
+        return Task.CompletedTask;
     }
 }
