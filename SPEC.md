@@ -1,0 +1,209 @@
+# SPEC – Uix Phase 1 (MVP) & Phase 1.5 (MCP)
+Status: v0.2 · 2026-11-28 · Basis für die Umsetzung
+
+## 1. Vision & Abgrenzung
+Uix ist ein moderner UI-Explorer und Selector-Daemon. Er macht UI-Elemente beliebiger Desktop-Technologien
+inspizierbar und über robuste, textuelle Selektoren adressierbar – für Menschen (Inspector-GUI),
+Skripte (JSON-RPC) und KI-Agenten (MCP).
+
+**Dauerhaft out of scope:** Test-Runner, RPA-Orchestrator, Workflow-Designer, Recorder für Abläufe.
+
+## 2. Zielgruppen
+- Automatisierungs- und Testentwickler, die stabile Selektoren brauchen
+- Skript-Clients (Python u. a.) über das offene Protokoll
+- KI-Agenten über MCP (ab Phase 1.5) – inklusive Claude Code bei der Weiterentwicklung von Uix selbst
+
+## 3. Umfang Phase 1
+### Must
+| ID | Feature |
+|----|---------|
+| F1 | Live-Picker: Hover-Tracking mit Overlay, Klick wählt (Klick wird geschluckt), `Esc` bricht ab |
+| F2 | Highlight-Overlay: einzelnes Element, Rechteck oder alle Treffer eines Selektors (max. 50), mit Label und Farbe; endet nach `durationMs` oder per `clear` |
+| F3 | Visual Tree: lazy geladen, virtualisiert, Ansicht Control/Raw umschaltbar, gewähltes Element wird aufgeklappt und markiert, Textfilter |
+| F4 | Property-Panel: alle UIA-Properties und unterstützten Patterns des Elements |
+| F5 | Selektor-Generierung für das gewählte Element (§5.5) |
+| F6 | Selektor-Editor: Syntax-Highlighting, Live-Diagnosen, Validate (Trefferzahl, Treffer pro Segment, Dauer), Highlight der Treffer, Kopieren |
+| F7 | Daemon mit JSON-RPC über Named Pipe, `uix`-CLI (`daemon`, `pick`, `tree`, `validate`, `highlight`) |
+| F8 | **Attribut-Panel:** zeigt die komplette Vorfahren-Kette des Ziel-Elements als Segmente. Pro Segment: Checkbox „Segment verwenden“, pro verfügbarem Attribut Checkbox, Operator-Auswahl und editierbarer Wert. Jede Änderung schreibt den Selektor-Text live um und stößt eine (entprellte) Validierung an (§5.6). |
+
+### Should
+- UIA2 als Alternative zu UIA3 (Daemon-Option `--automation uia2`)
+- `F2`-Freeze im Picker (3 s) für Hover-Menüs
+
+### Out of Scope Phase 1
+Python-Paket, Aktionen (click/type/invoke), Treiber außer UIA, Remote-Zugriff,
+UIA-Events/Auto-Refresh, Screenshots, elevated Ziele (nur Erkennung und Fehlermeldung), Persistenz von Selektor-Bibliotheken.
+MCP folgt unmittelbar als Phase 1.5 (§7).
+
+## 4. Akzeptanzkriterien Phase 1
+- **AK1 Picker:** In allen Apps der Testmatrix (§10) folgt das Overlay dem Cursor, und zwar korrekt auf zwei Monitoren mit 100 % und 150 % DPI. Ein Klick wählt das Element aus, ohne dass die Ziel-App den Klick erhält. `Esc` hinterlässt keine Hooks und kein Overlay.
+- **AK2 Tree:** Nach dem Pick ist der Pfad bis zum Element aufgeklappt und das Element selektiert. Das Umschalten Control/Raw lädt den Baum korrekt neu.
+- **AK3 Generator:** Jeder generierte Selektor validiert mit `count == 1` für 100 % der Elemente mit AutomationId in den TestApps und für ≥ 90 % der sichtbaren interaktiven Elemente in der übrigen Testmatrix.
+- **AK4 Editor:** Syntaxfehler werden mit Position innerhalb von ≤ 300 ms nach der Eingabe angezeigt. Validate zeigt die Trefferzahl und die Treffer pro Segment, Highlight markiert alle Treffer.
+- **AK5 Robustheit:** Schließt sich die Ziel-App oder hängt sie, liefert der Daemon `ElementStale` bzw. `Timeout` und bleibt benutzbar.
+- **AK6 Offenheit:** `tools/smoke.py` (nur Standardbibliothek) verbindet sich, ruft `system.hello` und `selector.validate` auf und gibt das Ergebnis aus.
+- **AK7 Attribut-Panel:** Nach einem Pick entspricht der Panel-Zustand exakt dem generierten Selektor. Das Umschalten eines Attributs oder Segments aktualisiert den Text in ≤ 100 ms; die Validierung folgt automatisch. Wird ein Zwischensegment abgewählt, wird der Kombinator korrekt von `>` zu `>>`.
+
+## 5. Selektor-Sprache v1
+### 5.1 Grammatik
+```
+selector   := ['>>'] segment (combinator segment)*
+combinator := '>'                      ; direktes Kind
+            | '>>'                     ; beliebiger Nachfahre
+segment    := [tech '::'] (role | '*') filters? nth?
+tech       := ident                    ; reserviert für Phase 3, in v1 nur "uia"
+role       := ident
+filters    := '[' filter (',' filter)* ']'
+filter     := key op string [' i']     ; ' i' = case-insensitive
+key        := ident ('.' ident)*       ; Punkt-Namensräume reserviert (z. B. später "attr.data-testid")
+op         := '=' | '!=' | '=~' (Regex, .NET) | '*=' (enthält) | '^=' (beginnt) | '$=' (endet)
+nth        := ':nth(' int ')'          ; 1-basiert, in Dokumentreihenfolge innerhalb des Kontexts
+ident      := [A-Za-z_][A-Za-z0-9_-]*
+string     := '"' … '"'                ; Escapes: \" \\
+```
+- Ausgewertet wird ab dem Desktop. Ohne führendes `>>` matcht das erste Segment Top-Level-Fenster.
+- Leerraum um Kombinatoren und Kommas ist bedeutungslos.
+
+### 5.2 Offene Bezeichner (Treiber-Neutralität)
+- Der Parser in `Uix.Core` ist rein syntaktisch. `tech`, `role` und `key` landen als **Strings** im AST; es gibt dort keine UIA-Enums.
+- Die Bedeutung liefert der zuständige Treiber: Er bildet `role` auf seine Rollen ab (UIA: ControlType) und kennt seine Keys.
+- Semantische Prüfung (unbekannte Rolle → Warnung, unbekannter Key → Fehler, unbekannter `tech` → Fehler `UnsupportedTech`) erfolgt im Treiber und erscheint als Diagnose in `selector.parse`/`selector.validate`, nicht als Syntaxfehler.
+- **UIA-Vokabular v1:**
+  - Rollen = ControlType in Kleinbuchstaben: `window, pane, button, edit, document, text, list, listitem, tree, treeitem, menu, menuitem, tab, tabitem, checkbox, radiobutton, combobox, …`
+  - Keys: `aid` (AutomationId), `name`, `class` (ClassName), `fw` (FrameworkId), `process` (Prozessname des Elements)
+  - Rollen und Keys vergleicht der UIA-Treiber case-insensitiv; die kanonische Form ist kleingeschrieben.
+
+### 5.3 Technologie-Präfix (reserviert für Phase 3)
+- `tech::segment` wählt den Treiber für dieses Segment **und alle folgenden**, bis zum nächsten Präfix.
+- Fehlt das Präfix, erbt das Segment den `tech` des vorherigen Segments; das erste Segment hat implizit `uia`.
+- v1 akzeptiert ausschließlich `uia::` (gleichbedeutend mit „kein Präfix“). Der kanonische Formatter lässt redundante Präfixe weg.
+- Damit bleiben alle v1-Selektoren in späteren Versionen gültig. Ausblick Phase 3: `window[process="chrome.exe"] >> cdp::button[name="OK"]` – die Treffer des letzten `uia`-Segments dienen dem `cdp`-Treiber als Host-Kontext. Diese Übergabe-Semantik wird erst in Phase 3 spezifiziert.
+
+### 5.4 Beispiele
+```
+window[process="Uix.TestApp.Wpf.exe"] >> button[aid="SaveButton"]
+window[process="notepad.exe", name$=" - Editor"] >> document
+window[aid="MainForm"] > pane >> listitem[name=~"^Rechnung \d+$"]:nth(1)
+uia::window[class="CabinetWClass"] >> treeitem[name="Dieser PC" i]
+```
+
+### 5.5 Semantik & Generierung
+**Auswertung**
+- Die Segmente werden von links nach rechts ausgewertet. Jedes Segment erzeugt eine Kandidatenmenge, die per RuntimeId dedupliziert wird.
+- Exakte Filter (`=`) werden als UIA-Conditions delegiert. Alle anderen Operatoren werden im Daemon geprüft.
+- Kanonische Form: Der Daemon formatiert Selektoren normalisiert (Reihenfolge der Keys `aid, name, class, fw, process`, danach weitere alphabetisch). `Uix.Core` ist der **einzige** Formatter – auch die GUI lässt Text nur über `selector.build` erzeugen.
+
+**Generierung**
+1. Kette der Vorfahren vom Element bis zum Top-Level-Fenster bilden (Control View).
+2. Anker ist das Top-Level-Segment mit `process` plus `aid` oder `class` (bei UWP das App-Content-Fenster).
+3. Für das Zielsegment werden Attribute nach Priorität gewählt: `aid` (wenn nicht leer und nicht rein numerisch oder GUID-artig) → `name` → `class` → nur `role`. Es wird die minimale Menge genommen, die das Element unter dem Anker eindeutig macht.
+4. Zwischen-Segmente fallen weg (`>>`). Ist das Ergebnis nicht eindeutig, wird der nächstgelegene Vorfahre mit stabilen Attributen als Zwischenanker eingefügt.
+5. Letzter Ausweg ist `:nth(n)`.
+6. Das Ergebnis wird immer validiert. Die Antwort enthält `unique`, bis zu drei Alternativen und das zugehörige `SelectorModel` (§5.6).
+
+### 5.6 Selector-Model (Grundlage des Attribut-Panels)
+- Das `SelectorModel` beschreibt die **vollständige** Vorfahren-Kette eines Ziel-Elements: ein `ModelSegment` pro Vorfahre (Top-Level-Fenster → Ziel).
+- Jedes Segment trägt `included`, `role`, optional `nth` und **alle** verfügbaren Kandidaten-Attribute des Elements mit `included`, `op`, `value` und `caseInsensitive`.
+- `selector.build(model)` erzeugt daraus den kanonischen Text. Zwischen zwei aufeinanderfolgenden verwendeten Segmenten steht `>`, wenn sie direkt verwandt sind, sonst `>>`.
+- **Panel → Text** ist immer live.
+- **Text → Panel:** Editiert der User den Text frei, gilt das Panel als „entkoppelt“ (sichtbar markiert). „Neu verknüpfen“ ruft `selector.model { elementId, text }` auf: Das Modell wird für das (eindeutig) gematchte Element neu aufgebaut, und die Auswahl aus dem Text wird übernommen, soweit sich Segmente den Vorfahren zuordnen lassen (best effort). Nicht zuordenbare Teile werden als Diagnose gemeldet.
+
+## 6. Protokoll v1
+### 6.1 Transport
+- JSON-RPC 2.0 als **NDJSON** (eine Nachricht pro Zeile, UTF-8, keine eingebetteten Zeilenumbrüche) über `\\.\pipe\uix.v1.<sessionId>`, ACL nur für den aktuellen Benutzer.
+- Serverseitig StreamJsonRpc mit `NewLineDelimitedMessageHandler` + `SystemTextJsonFormatter`.
+- Discovery über `%LOCALAPPDATA%\Uix\daemon.json` (`pipe`, `pid`, `protocolVersion`). Clients starten den Daemon bei Bedarf selbst (`uix daemon --background`). Pro Sitzung läuft genau eine Instanz (Named Mutex).
+- Lange Requests lassen sich mit `$/cancelRequest` abbrechen.
+
+### 6.2 DTO-Regeln
+- Flache Objekte. Keine Unions/`oneOf`, keine Polymorphie, kein freies `object`, keine Tupel-Arrays.
+- Alternativen sind optionale Felder; „genau eins gesetzt“ prüft der Server und antwortet sonst mit `InvalidParams` (-32602).
+- Enums sind String-Enums. Feldnamen sind camelCase.
+- Grund: `JsonSchemaExporter` → `json-schema-to-typescript` und MCP-`inputSchema` bleiben sauber und identisch zum Wire-Format.
+
+### 6.3 Typen
+```
+Rect            { x: int, y: int, width: int, height: int }                     // physische Pixel
+NodeSummary     { elementId, tech, role, name?, aid?, class?, fw?, pid, process?, rect?: Rect,
+                  isOffscreen: bool, hasChildren?: bool }                       // hasChildren fehlt = unbekannt
+Property        { name, value?: string, valueType: PropertyValueType }          // value = Anzeige-String
+PropertyValueType = "string" | "bool" | "int" | "double" | "rect" | "enum" | "other"
+HighlightTarget { elementId?: string, rect?: Rect }                             // genau eins
+SegmentResult   { index: int, text: string, candidates: int }
+Diagnostic      { severity: "error" | "warning", code: string, message: string, start: int, end: int }
+FilterOp        = "eq" | "ne" | "regex" | "contains" | "prefix" | "suffix"
+ModelAttribute  { key, op: FilterOp, value, included: bool, caseInsensitive: bool }
+ModelSegment    { elementId, included: bool, tech, role, nth?: int, attributes: ModelAttribute[] }
+SelectorModel   { segments: ModelSegment[] }                                    // Top-Level → Ziel
+TreeView        = "control" | "raw" | "content"                                 // Default "control"
+```
+
+### 6.4 Methoden
+| Methode | Params | Result |
+|---|---|---|
+| `system.hello` | `{ client, protocolVersion }` | `{ serverVersion, protocolVersion, drivers: string[], capabilities: string[] }` |
+| `tree.roots` | `{ view? }` | `{ nodes: NodeSummary[] }` |
+| `tree.children` | `{ elementId, view?, offset?, limit? }` | `{ nodes: NodeSummary[], total: int }` |
+| `tree.ancestors` | `{ elementId }` | `{ nodes: NodeSummary[] }` (Desktop → Element) |
+| `element.properties` | `{ elementId }` | `{ properties: Property[], patterns: string[] }` |
+| `element.fromPoint` | `{ x, y }` | `{ node: NodeSummary }` |
+| `picker.start` | `{}` | `{}` |
+| `picker.cancel` | `{}` | `{}` |
+| `highlight.show` | `{ targets: HighlightTarget[], color?, label?, durationMs? }` | `{ highlightId }` |
+| `highlight.clear` | `{ highlightId? }` | `{}` |
+| `selector.parse` | `{ text }` | `{ ok: bool, canonical?, diagnostics: Diagnostic[] }` |
+| `selector.validate` | `{ text, timeoutMs? = 5000, maxResults? = 100, highlight? = false }` | `{ count, truncated, durationMs, segments: SegmentResult[], matches: NodeSummary[], diagnostics: Diagnostic[] }` |
+| `selector.generate` | `{ elementId }` | `{ text, unique: bool, alternatives: string[], model: SelectorModel }` |
+| `selector.model` | `{ elementId, text? }` | `{ model: SelectorModel, diagnostics: Diagnostic[] }` |
+| `selector.build` | `{ model: SelectorModel }` | `{ text, diagnostics: Diagnostic[] }` |
+
+**Notifications (Server → Client):** `picker.hover { node }`, `picker.picked { node, ancestors: NodeSummary[], selector, model }`, `picker.cancelled {}`
+
+**Fehlercodes:** `-32602 InvalidParams` · `-32001 SelectorSyntax` (data: `start`, `end`, `expected`) · `-32002 ElementStale` · `-32003 Timeout` · `-32004 AccessDenied` · `-32005 PickerBusy` · `-32006 NotFound` · `-32007 UnsupportedTech`
+
+## 7. Phase 1.5 – MCP-Server
+### 7.1 Umfang
+- `uix mcp` ist ein MCP-Server über stdio, gebaut mit dem offiziellen C#-MCP-SDK (NuGet `ModelContextProtocol`).
+- Er ist ein **Proxy** zum Daemon über die Pipe und startet ihn bei Bedarf. Engine, Overlay und Picker bleiben im Daemon; `elementId`s sind dieselben wie im Protokoll.
+- Registrierung im Repo über `.mcp.json`, damit Claude Code den Server bei der Weiterentwicklung nutzt.
+
+### 7.2 Tools (read-only plus Highlight und interaktiver Pick)
+| Tool | entspricht |
+|---|---|
+| `uix_tree_roots`, `uix_tree_children`, `uix_tree_ancestors` | `tree.*` |
+| `uix_element_properties`, `uix_element_from_point` | `element.*` |
+| `uix_selector_validate`, `uix_selector_generate`, `uix_selector_build` | `selector.*` |
+| `uix_highlight`, `uix_highlight_clear` | `highlight.*` |
+| `uix_pick` | `picker.start` + wartet auf `picked`/`cancelled` (Timeout Default 60 s) |
+
+- `inputSchema` kommt aus demselben JSON-Schema-Export wie das Protokoll (deshalb die flachen DTOs).
+- Ergebnisse werden als `structuredContent` (JSON) plus kurze Textzusammenfassung geliefert.
+
+### 7.3 Akzeptanzkriterien Phase 1.5
+- **AK-M1:** Claude Code findet über MCP einen Button der TestApp per Selektor, highlightet ihn und erzeugt für ein vom User gepicktes Element einen eindeutigen Selektor.
+- **AK-M2:** Läuft kein Daemon, startet `uix mcp` ihn transparent. Beendet sich der Daemon, meldet das Tool einen klaren Fehler statt zu hängen.
+
+## 8. Nicht-funktionale Anforderungen
+- Overlay-Update ≤ 50 ms (p95) nachdem die Maus stillsteht (TestApps)
+- `tree.children` ≤ 200 ms bei ≤ 500 Kindern; Daemon-Start ≤ 1 s; RAM des Daemons < 150 MB im Leerlauf
+- Kein Absturz durch Ziel-Apps; alle UIA-Fehler werden auf Protokollfehler abgebildet
+- Plattform: Windows 11 23H2+ (x64; ARM64 als Best Effort), .NET 10 LTS
+
+## 9. Definition of Done
+**Phase 1:** Alle Must-Features umgesetzt. AK1–AK7 sind erfüllt. Unit- und Contract-Tests sind grün, die Desktop-Tests
+lokal grün. Die Checkliste `docs/manual-tests.md` ist abgehakt. SPEC und ARCHITECTURE entsprechen dem Code.
+
+**Phase 1.5:** AK-M1 und AK-M2 erfüllt, `.mcp.json` eingecheckt, Tool-Schemas aus dem Export generiert.
+
+## 10. Testmatrix
+Uix.TestApp.Wpf, Uix.TestApp.WinForms, Notepad, Rechner (UWP), Datei-Explorer, Edge (UIA-Ebene)
+– jeweils auf zwei Monitoren mit 100 % und 150 % DPI.
+
+## 11. Roadmap (unverbindlich)
+- **Phase 2:** Python-Client-Paket, UIA-Events für Auto-Refresh, Screenshots von Elementen, Selektor-Robustheit (Anker, Fuzzy-Match)
+- **Phase 3:** Weitere Treiber (MSAA/IA2, Java Access Bridge, Chromium/CDP, SAP GUI Scripting), Technologie-Wechsel per `tech::` (§5.3)
+- **Phase 4 (offen):** Aktions-API (click/type/invoke) mit Sicherheitsmodell
+
+## 12. Offene Fragen
+- Lizenz bzw. Open-Source-Strategie (beeinflusst nur die Auswahl der Abhängigkeiten; aktuell gilt: nur permissive Lizenzen)
+- Exakter Zuordnungsalgorithmus für „Text → Panel neu verknüpfen“ (§5.6) – wird im Slice des Attribut-Panels festgelegt

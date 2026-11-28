@@ -1,0 +1,52 @@
+# ---------- .NET ----------
+bin/
+obj/
+artifacts/
+TestResults/
+*.user
+*.suo
+*.userprefs
+*.rsuser
+.vs/
+*.binlog
+*.nupkg
+*.snupkg
+coverage*.xml
+coverage*.json
+
+# WebView2 user data folders (created next to the exe at runtime)
+*.WebView2/
+EBWebView/
+
+# ---------- Node / Vite ----------
+node_modules/
+dist/
+dist-ssr/
+.vite/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.eslintcache
+
+# ---------- Python (tools/, später clients/python) ----------
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# ---------- IDEs / OS ----------
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+*.swp
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# ---------- Local secrets / machine-specific ----------
+.env
+.env.*
+.claude/settings.local.json
