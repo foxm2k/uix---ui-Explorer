@@ -1,5 +1,5 @@
 # Architektur – Uix
-Status: v0.4 · 2026-11-28 · ergänzt `SPEC.md` (das *Was*) um das *Wie*
+Status: v0.5 · 2026-11-28 · ergänzt `SPEC.md` (das *Was*) um das *Wie*
 
 ## 1. Überblick
 
@@ -257,20 +257,35 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S4 Generator & Modell** | `SelectorModel`, `selector.generate/model/build`, Selektor im `picker.picked`. Audit-Test über alle TestApp-Elemente | AK3 (Messung), `uix pick` zeigt Selektor |
 | ✅ | **S5 Inspector-Gerüst** | `tools/SchemaExport`, generierte TS-Typen, WPF-Shell mit WebView2-Bridge, React-App mit TS-Client und Verbindungsstatus, `--dev-ws` | Inspector startet, verbindet sich, zeigt `hello` |
 | ✅ | **S6 Tree + Properties + Pick in der GUI** | Virtualisierter Baum (lazy, Control/Raw, Filter), Property-Panel, Pick-Button, Pfad wird aufgeklappt | AK1, AK2 |
-| ⬜ | **S7 Editor + Attribut-Panel** | CodeMirror-Sprache mit Diagnosen und Segment-Ergebnissen, Validate/Highlight/Kopieren, Attribut-Panel (Panel → Text live, „Neu verknüpfen“) | AK4, AK7 |
+| ✅ | **S7 Editor + Attribut-Panel** | CodeMirror-Sprache mit Diagnosen und Segment-Ergebnissen, Validate/Highlight/Kopieren, Attribut-Panel (Panel → Text live, „Neu verknüpfen“) | AK4, AK7 |
 | ⬜ | **S8 Härtung (DoD Phase 1)** | Testmatrix komplett, UIA2-Option, F2-Freeze, NFR-Messungen, Doku-Abgleich | DoD Phase 1 |
 | ⬜ | **S9 MCP (Phase 1.5)** | `Uix.Mcp`, `uix mcp`, Tool-Schemas aus dem Export, `.mcp.json` | AK-M1, AK-M2 |
 
-### Übergabe (Stand nach S6 · 2026-11-28)
-- **Stand:** S1–S6 sind fertig und committet. Automatisierte Tests: Unit/Contract .NET 462 (Inspector 65 ohne Desktop), Web (Vitest)
-  101, dazu Desktop/CLI 89 inkl. drei Desktop-Tests mit der echten `Uix.Inspector.exe` (hello/Reconnect, Autostart + Host-Prozess,
-  Pick-Ablauf über die Fake-Plattform); alle grün, `dotnet build` und `npm run lint` warnungsfrei. Abschluss-Review per Sub-Agent:
-  ein Blocker (ein Pick fand ein seit dem letzten Aufklappen neu geöffnetes Fenster nicht, weil die gecachte Kinderliste als
-  vollständig galt) und mehrere kleinere Punkte behoben, jeweils mit Regressionstest. AK1/AK2 sind in der GUI
-  automatisiert bis auf die echten Hooks und die Optik (manual-tests S6). Als Nächstes kommt **S7 Editor + Attribut-Panel**: CodeMirror 6
-  ersetzt `SelectorPreviewView` (`src/ui/DetailsPane.tsx`), Live-Diagnosen über `selector.parse` (AK4 ≤ 300 ms), Validate mit Treffern
-  pro Segment und Highlight, Attribut-Panel auf `selectorPreview` + `SelectorModel` (`picker.picked.model`, `selector.build/model`, AK7).
-  Einstieg: `Workspace.applyPick` (setzt die Vorschau) und `Workspace.select` – dort hängt S7 das Modell an.
+### Übergabe (Stand nach S7 · 2026-11-28)
+- **Stand:** S1–S7 sind fertig und committet. Automatisierte Tests: Unit/Contract .NET 462, Web (Vitest) 153, dazu Desktop/CLI 90
+  inkl. vier Desktop-Tests mit der echten `Uix.Inspector.exe` (neu: Pick → Editor + Attribut-Panel → Build/Validate/Relink/Generate);
+  alle grün, `dotnet build` und `npm run lint` warnungsfrei. Zusätzlich einmal im Browser (Dev-Bridge) gegen den echten Daemon und die
+  WPF-TestApp geprüft. Abschluss-Review per Sub-Agent: keine Blocker; behoben (je mit Regressionstest): ein laufender Validate-Lauf
+  zeigte das vorige Ergebnis nicht als veraltet, ein Pick ohne Selektor ließ Editor/Panel des vorigen Elements stehen, `Strg+Enter`
+  direkt nach einer Panel-Änderung validierte den alten Text, dazu schärfere Desktop-Assertions und kleinere Punkte. AK4/AK7 sind automatisiert bis auf Optik und Timing-Gefühl (manual-tests S7). Als Nächstes kommt
+  **S8 Härtung (DoD Phase 1)**: Testmatrix komplett (Notepad, Rechner, Explorer, Edge, zwei Monitore/DPI), UIA2-Option, F2-Freeze im
+  Picker, NFR-Messungen, Doku-Abgleich SPEC/ARCHITECTURE ↔ Code und die offenen Punkte unten; danach der manuelle Durchlauf von
+  `docs/manual-tests.md` durch den User.
+- **Entscheidungen S7:** Editor-Logik im React-freien `SelectorEditor` (`src/selector`, §10.1); CodeMirror 6 nur als View
+  (`@codemirror/state`, `view`, `commands`, `lint`; MIT; transitiv über `commands` auch `@codemirror/language`,
+  `@codemirror/streamparser`, `@lezer/*`, `style-mod`, `crelt`, `w3c-keyname`, alle MIT und im Bundle). Highlighting über einen eigenen, nachsichtigen Tokenizer
+  (`selectorTokens.ts`, Mark-Decorations, keine Lezer-Grammatik): Er kennt kein Vokabular, Syntax und Semantik kommen nur vom Daemon.
+  Diagnosen: `selector.parse` 150 ms nach der letzten Eingabe (vorheriger Request per `$/cancelRequest` abgebrochen), nie ein
+  automatisches Validate beim Tippen; nach Panel-Änderungen sind die Diagnosen von `selector.build` das Parse-Ergebnis. Validate
+  (Button/`Strg+Enter`, wartet auf einen laufenden Build) mit `maxResults` 50 (Registry schonen) und Highlight; ein Edit macht das
+  gezeigte Ergebnis sofort „outdated“, auch während ein neuer Lauf noch rechnet.
+  Panel-Änderungen → `selector.build`, nur die neueste Antwort zählt und nur, solange kein Edit dazwischenkam; danach eine
+  entprellte Validierung (300 ms, ohne Highlight). Tippen entkoppelt das Panel (`outOfSync`, gesperrt), „Relink“ ruft
+  `selector.model { elementId, text }` und übernimmt das Modell nur ohne Fehler-Diagnosen (Warnungen wie `LooseMapping`,
+  `TargetNotMapped`, `UnmappedSegment` werden angezeigt); „Reset text to panel“ baut neu. **CSP:** CodeMirror (style-mod) schreibt in
+  ein `document` `<style>`-Elemente, die `style-src 'self'` blockiert; deshalb läuft der Editor in einem Shadow Root (adoptierte
+  Stylesheets, CSP-konform), sein Aussehen kommt aus `selectorTheme` mit den CSS-Variablen der Seite. Die S6-Vorschau
+  (`SelectorPreview`) ist entfallen.
 - **Entscheidungen S6:** Die GUI-Logik liegt in React-freien, getesteten Klassen (§10 „GUI-Struktur“); React rendert nur. Der Baum lädt
   nur Wurzeln und aufgeklappte Knoten (Seiten à 500, „Load more“); der Filter durchsucht ausschließlich geladene Knoten. Aufklapp-Zustand
   und Auswahl hängen an der `elementId` und überleben Refresh und Ansichtswechsel. Properties brechen den vorherigen Request per
@@ -284,7 +299,10 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   **nicht** (ein gestoppter Daemon bleibt aus), erster Connect und „Reconnect“ schon. Dev-Bridge mit eigenem minimalem
   WebSocket-Handshake auf `TcpListener(127.0.0.1)` (kein http.sys, keine URL-ACL), danach `WebSocket.CreateFromStream`. Das Interop
   Web-Client ↔ echtes StreamJsonRpc läuft über die Dev-Bridge (`TsClientInteropTests` → `scripts/interop-check.ts`, Node führt TS direkt aus).
-- **Offen:** (1) Aus S3/S4: Worker pro Prozess (S8), verschachtelte `>>`-Kontexte, `maxResults` im Editor (S7); das 3-s-Pick-Budget
+- **Offen:** (0) Aus S7: `SegmentResult` hat keine Textpositionen, deshalb zeigt nur die Tabelle (nicht der Editor), wo ein Selektor
+  bricht; „Relink“ geht nur auf das Element des Modells (Pick/Generate), nicht auf einen einzelnen Validate-Treffer; Autocomplete für
+  Rollen/Keys fehlt (bräuchte Vokabular vom Daemon, Protokollerweiterung); nach einem Pick validiert der Editor einmal zusätzlich zum
+  Generator. (1) Aus S3/S4: Worker pro Prozess (S8), verschachtelte `>>`-Kontexte; das 3-s-Pick-Budget
   deckt `TryGetPathAsync` nicht ab (hängende App bis ~5 s); AK3 für die übrige Testmatrix nur manuell (S4-06); UWP live prüfen
   (S2-14/15, S4-05); `ElementStale` im Generator-Pfad entfernt die Id erst beim nächsten Zugriff. (2) `DaemonServer`: Ein Client, dessen
   Pipe sich unmittelbar vor `DisposeAsync` verbindet, entgeht dem Sweep und sieht erst beim Prozessende EOF (nur beim Shutdown
@@ -338,8 +356,9 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 ```
  main.tsx ─ ConnectionManager ─ bindWorkspace ─► Workspace ─┬ TreeStore        (src/tree)       Baum, Filter, Reveal
                                                            ├ PropertyLoader   (src/properties) element.properties mit Abbruch
-                                                           └ PickController   (src/picker)     picker.* + Host-Erkennung
- App ─ Toolbar · TreePane (TanStack Virtual) · DetailsPane (Selektor-Vorschau, Properties) · StatusBar
+                                                           ├ PickController   (src/picker)     picker.* + Host-Erkennung
+                                                           └ SelectorEditor   (src/selector)   Text, Diagnosen, Validate, Modell ↔ Text
+ App ─ Toolbar · TreePane (TanStack Virtual) · DetailsPane (SelectorPanel + CodeMirror, AttributePanel, Properties) · StatusBar
 ```
 - **Prinzip:** Zustand und Abläufe stecken in React-freien Klassen mit `subscribe`/`getVersion` bzw. `getState`
   (`useSyncExternalStore`); sie bekommen nur eine `UixRequest`-Funktion und ein `onNotification`. Getestet werden sie gegen
@@ -363,5 +382,21 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   aktuellen Auswahl wird angezeigt, auch wenn eine ältere Antwort später kommt.
 - **`PickController`:** `picker.start` → `picking` (Hover aus `picker.hover`) → `picked`/`cancelled`. `PickerBusy` wird erklärt. Ein
   Pick in `hostProcessIds` (Klick ins Inspector-Fenster) gilt als Abbruch. Am Ende ruft der Workspace `activateHost`.
-- **`Workspace.applyPick`:** Selektor-Vorschau (Text, `unique`) setzen, Properties laden, Pfad aufklappen. Die Vorschau ist der
-  Platzhalter für den Editor aus S7.
+- **`Workspace.applyPick`:** Selektor und Modell aus `picker.picked` in den Editor laden (`SelectorEditor.load`, Panel exakt wie
+  generiert, AK7), Properties laden, Pfad aufklappen. Ohne Selektor (Generator > 3 s) werden Editor und Panel geleert und
+  `selector.generate` (5-s-Budget) läuft einmal automatisch; „Generate selector“ (`generateForSelection`) macht dasselbe für die
+  Baum-Auswahl. Treffer einer Validierung zeigt `revealElement` im Baum
+  (`tree.ancestors` der aktuellen Ansicht), `highlightElement`/`highlightMatches` markieren einzelne bzw. alle (≤ 50).
+- **`SelectorEditor`** (React-frei, Zustand per `getState`): `text`/`revision`, `parse` (idle/pending/done/failed), `validate`
+  (idle/running mit vorigem Ergebnis/done/failed), `model` (`target`, `SelectorModel`, gewähltes Segment, `sync`:
+  `synced`/`building`/`outOfSync`/`relinking`, Diagnosen, Problemtext), `generating`. Abgeleitet: `isValidateStale`
+  (Text ≠ validierter Text oder Build läuft), `editorDiagnostics` (Parse- plus passende Validate-Diagnosen, `undefined` = Marker
+  behalten, bis die Antwort für den aktuellen Text da ist). Jeder Request hat einen eigenen `AbortController`; eine Antwort zählt nur,
+  wenn ihr Controller noch der aktuelle ist (und bei Build/Relink, wenn kein Edit dazwischenkam). Ein Verbindungsabbruch verwirft
+  Modell und Ergebnisse, der Text bleibt. Der Frontend-Code formatiert nie selbst Selektoren (nur `selector.generate/build`).
+- **CodeMirror-Anbindung** (`editorExtensions.ts`): `bindSelectorEditor` verbindet View und Controller in beide Richtungen; Edits →
+  `setText`, Controller-Text → Transaktion mit Annotation `externalChange` (kein Echo), Diagnosen → `setDiagnostics` (nur bei
+  Änderung). Meldet der Controller sich aus dem Update-Listener heraus, wird der Rück-Dispatch per Microtask
+  danach ausgeführt (kein verschachteltes Dispatch); der Dedupe-Schlüssel enthält den Text, damit gleiche Diagnosen für neu getippten
+  Text die gemappten Marker ersetzen. `Mod-Enter` (Prec.highest) validiert. Die View
+  hängt in einem Shadow Root (CSP, siehe Übergabe S7); `#selector-editor` ist die AutomationId für Desktop-Tests.

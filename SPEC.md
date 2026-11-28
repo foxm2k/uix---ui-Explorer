@@ -289,4 +289,4 @@ Uix.TestApp.Wpf, Uix.TestApp.WinForms, Notepad, Rechner (UWP), Datei-Explorer, E
 
 ## 12. Offene Fragen
 - Lizenz bzw. Open-Source-Strategie (beeinflusst nur die Auswahl der Abhängigkeiten; aktuell gilt: nur permissive Lizenzen)
-- ~~Exakter Zuordnungsalgorithmus für „Text → Panel neu verknüpfen“ (§5.6)~~ – in S4 festgelegt (§5.6 „Zuordnung“); in S7 am echten Panel prüfen
+- ~~Exakter Zuordnungsalgorithmus für „Text → Panel neu verknüpfen“ (§5.6)~~ – in S4 festgelegt (§5.6 „Zuordnung“); in S7 am echten Panel geprüft (Desktop-Test mit dem Inspector, Browser-Check gegen die WPF-TestApp)

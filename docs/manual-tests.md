@@ -117,8 +117,8 @@ Vorbereitung: WPF-TestApp offen, `Inspector` gestartet (Daemon startet automatis
 - [ ] S6-03 Schnell mit ↓ durch 20 Elemente blättern → das Property-Panel zeigt am Ende genau das ausgewählte Element (Name/AutomationId passen), kein Flackern alter Werte; Daemon-Log ohne Fehler
 - [ ] S6-04 Umschalter Control → Raw → Content → aufgeklappte Pfade bleiben offen, wo die Elemente in der neuen Ansicht vorkommen; Raw zeigt zusätzliche Panes
 - [ ] S6-05 Filter „Click“ → nur geladene Treffer samt Pfad, fett markiert, Zähler „n found“; nicht aufgeklappte Teile werden nicht durchsucht (Hinweis bei 0 Treffern); Filter leeren → normaler Baum
-- [ ] S6-06 „Pick“ → Statusleiste gelb „Move the mouse…“, beim Hovern über die TestApp `button · Click me #ClickTargetButton · Uix.TestApp.Wpf.exe`; Klick → Inspector kommt nach vorn, Pfad aufgeklappt, „Click me“ markiert und sichtbar, Properties geladen, Selektor-Vorschau `window[aid="MainWindow", process="Uix.TestApp.Wpf.exe"] > button[aid="ClickTargetButton"]` mit „unique“; Zähler der TestApp bleibt 0
-- [ ] S6-07 „Copy“ in der Selektor-Vorschau → „Copied“, Zwischenablage enthält genau den Selektor
+- [ ] S6-06 „Pick“ → Statusleiste gelb „Move the mouse…“, beim Hovern über die TestApp `button · Click me #ClickTargetButton · Uix.TestApp.Wpf.exe`; Klick → Inspector kommt nach vorn, Pfad aufgeklappt, „Click me“ markiert und sichtbar, Properties geladen, Selektor im Editor (ab S7) `window[aid="MainWindow", process="Uix.TestApp.Wpf.exe"] > button[aid="ClickTargetButton"]` mit „unique“; Zähler der TestApp bleibt 0
+- [ ] S6-07 „Copy“ im Selektor-Panel → „Copied“, Zwischenablage enthält genau den Selektor
 - [ ] S6-08 „Pick“, dann `Esc` → „Pick cancelled (Esc).“, kein Overlay, Hooks weg (normal klicken geht); „Pick“, dann in das Inspector-Fenster klicken → „Pick cancelled (clicked into the Inspector).“, nichts wird ausgewählt
 - [ ] S6-09 „Pick“, dann per Tab auf „Cancel pick“ und Leertaste → „Pick cancelled.“ (Mausklick auf den Button würde vom Picker geschluckt)
 - [ ] S6-10 Pick, während der Inspector minimiert ist (über die Taskleiste) → nach dem Klick ist der Inspector wiederhergestellt und vorn (Fokus evtl. nur blinkend in der Taskleiste: Windows-Regel, notieren)
@@ -129,7 +129,30 @@ Vorbereitung: WPF-TestApp offen, `Inspector` gestartet (Daemon startet automatis
 - [ ] S6-15 Optik hell/dunkel und 150 % DPI: Baumzeilen nicht abgeschnitten, Auswahl gut sichtbar, Statusleiste lesbar
 
 ## S7 – Editor + Attribut-Panel
-_(noch keine Einträge)_
+Automatisch abgesichert: Tokenizer/Highlighting-Klassen, Parse-Debounce und -Abbruch, „kein Validate beim Tippen“, Validate
+(Abbruch, Stop, veraltet nach Edit, Syntaxfehler mit Position, Timeout), Panel → `selector.build` (Sequenzierung, späte Antworten,
+`>` → `>>`, Operator/Wert/` i`/`:nth`, EmptyModel), Out-of-Sync → Relink (Warnungen, Fehler, Abbruch durch Tippen), Generate (Vitest);
+die echte `Uix.Inspector.exe`: Pick → Editor + Panel exakt wie generiert, automatische Validierung mit Treffern pro Segment,
+Panel-Checkboxen schreiben den Text um, Validate, „Highlight all“, Treffer im Baum zeigen, Edit → „out of sync“ → Relink,
+„Generate selector“ (`InspectorDesktopTests`). Einmal im Browser gegen den echten Daemon und die WPF-TestApp geprüft (Rendering
+im Shadow Root, Relink mit `*=`, ` i`, `:nth`). Hier bleiben Optik, Tastatur-Gefühl, Timing und das CSP-Verhalten im WebView2.
+Vorbereitung: WPF-TestApp offen, `Inspector` gestartet (Build, nicht `--dev-ws`, damit die CSP gilt).
+
+- [ ] S7-01 Editor ist farbig hervorgehoben (Rollen, `>`/`>>`, Keys, Operatoren, Strings, ` i`, `:nth(…)`, `uia::`), Rahmen/Cursor/Auswahl sichtbar, hell und dunkel; DevTools-Konsole (Debug-Build) ohne CSP-Fehler (CodeMirror-Styles kommen als adoptierte Stylesheets im Shadow Root)
+- [ ] S7-02 Tippen `window[aid="MainWindow"] >> button[aid=` → innerhalb eines Augenblicks (≤ 300 ms) rote Wellenlinie/Punktmarke an der Fehlerstelle und Zeile „SyntaxError · col N …“; Hover über die Marke zeigt die Meldung; Weitertippen bis zum gültigen Selektor → „Syntax OK“; während des Tippens erscheint **kein** Highlight und keine Validierung (Daemon-Log: nur `selector.parse`)
+- [ ] S7-03 `window >> button[colour="x"]` → `UnknownKey` als Fehler an `colour`; `window >> knopf` → Warnung `UnknownRole`
+- [ ] S7-04 `Strg+Enter` bzw. „Validate“ → Trefferzahl und Dauer, Tabelle „Matches per segment“, alle Treffer (max. 50) kurz blau markiert; `window[process="Uix.TestApp.Wpf.exe"] >> list > button` → die Zeile, an der der Selektor bricht, ist rot („breaks here“)
+- [ ] S7-05 Nach einem Validate ein Zeichen ändern → Ergebnis sofort grau mit Badge „outdated“ (kein grünes Ergebnis für den neuen Text); `Strg+Enter` → wieder aktuell
+- [ ] S7-06 Breiter Selektor (`>> *`) → „first 50 listed“, Trefferzahl vollständig; „Stop“ während eines langen Laufs beendet ihn, das vorige Ergebnis bleibt; Baum-Ids bleiben gültig (danach im Baum weiterklicken → keine `ElementStale`-Fehler)
+- [ ] S7-07 Trefferliste: „Show in the tree“ → Pfad klappt auf, Element markiert, Properties geladen; Highlighter-Symbol → nur dieser Treffer markiert; „Highlight all“ → alle Treffer erneut markiert
+- [ ] S7-08 Pick auf „Click me“ → Attribut-Panel „in sync“, Segmente `window` und `button` angehakt, beim Button genau `aid` angehakt (AK7: entspricht dem generierten Selektor); automatische Validierung „1 match“
+- [ ] S7-09 Im Panel `name` anhaken → Text sofort (≤ 100 ms, ohne Flackern) `… > button[aid="ClickTargetButton", name="Click me"]`, kurz danach automatische Validierung; Segment `window` abwählen → `>> button[…]`; ein Zwischensegment (z. B. bei einem ListBox-Eintrag die Liste) an- und wieder abwählen → `>` wird zu `>>` und zurück
+- [ ] S7-10 Operator auf `^=` umstellen, Wert kürzen, „Aa“ anhaken, `:nth` = 2 setzen → Text folgt live (`name^="Cli" i` … `:nth(2)`), schnelles Tippen im Wertfeld hinterlässt den Text des letzten Werts; ein `volatile`-Badge erscheint bei generierten Werten (z. B. WinForms-Klassennamen) mit erklärendem Tooltip
+- [ ] S7-11 Frei im Editor tippen → Panel sofort „out of sync“ (gelber Kasten, Panel ausgegraut, nicht bedienbar); „Relink“ → Panel übernimmt Operatoren/Werte/` i`/`:nth` aus dem Text, „in sync“; bei `window >> pane >> button[…]` erscheint die Warnung `UnmappedSegment`, bei einem Selektor auf ein anderes Element `TargetNotMapped`; mit Syntaxfehler bleibt es „out of sync“ mit Hinweis
+- [ ] S7-12 „Reset text to panel“ → Text wird wieder aus dem Panel gebaut, „in sync“
+- [ ] S7-13 Im Baum ein Element wählen (ohne Pick), „Generate selector“ → Editor und Panel gefüllt; für die Desktop-Wurzel → verständliche Meldung statt Fehler-Stacktrace
+- [ ] S7-14 „Copy“ → Zwischenablage enthält genau den Editor-Text; `Strg+Z`/`Strg+Y` im Editor funktionieren, auch nach einem Panel-Update
+- [ ] S7-15 Lange Selektoren (mehrere Zeilen umgebrochen) bleiben lesbar, der Editor scrollt ab ~6 Zeilen; Panel und Properties sind bei kleinem Fenster per Scrollen erreichbar; 150 % DPI ohne abgeschnittene Bedienelemente
 
 ## S8 – Härtung
 _(noch keine Einträge)_
