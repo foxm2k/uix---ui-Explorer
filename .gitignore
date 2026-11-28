@@ -7,18 +7,23 @@ TestResults/
 *.suo
 *.userprefs
 *.rsuser
+*.DotSettings.user
 .vs/
 *.binlog
 *.nupkg
 *.snupkg
+*.trx
 coverage*.xml
 coverage*.json
+coverage/
+# Hang/crash dumps (MTP --hangdump/--crashdump, WER)
+*.dmp
 
 # WebView2 user data folders (created next to the exe at runtime)
 *.WebView2/
 EBWebView/
 
-# ---------- Node / Vite ----------
+# ---------- Node / Vite (src/inspector-web) ----------
 node_modules/
 dist/
 dist-ssr/
@@ -36,6 +41,10 @@ __pycache__/
 .venv/
 .pytest_cache/
 
+# ---------- Logs ----------
+*.log
+logs/
+
 # ---------- IDEs / OS ----------
 .idea/
 .vscode/*
@@ -49,4 +58,10 @@ Desktop.ini
 # ---------- Local secrets / machine-specific ----------
 .env
 .env.*
+*.pfx
+*.p12
+*.pem
+*.key
+*.snk
 .claude/settings.local.json
+.claude/worktrees/
