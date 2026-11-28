@@ -134,10 +134,20 @@ interface INode
   In v1 meldet der Checker einen Tech-Wechsel als `UnsupportedTech`, und der Matcher lehnt ihn ab. Die Schnittstelle ist so geschnitten,
   dass das ohne AST-Änderung nachrüstbar ist.
 
-### 4.3 SelectorModel
-- Wird aus der Vorfahren-Kette eines Elements gebaut. Pro Vorfahre liefert der Treiber alle Kandidaten-Attribute (`Vocabulary`).
-- `Build(model) → SelectorAst → Format() → Text`. Der Formatter in `Uix.Core` ist der einzige Ort, an dem Selektor-Text entsteht.
-- Der Generator (SPEC §5.5) ist eine Funktion `Element → SelectorModel` (Auswahl der `included`-Flags); der Text folgt per `Build`.
+### 4.3 SelectorModel und Generator
+- `SelectorModelMapper.Create(chain, driver)` baut das Modell aus der Kette (`IDriver.GetPathAsync`, Wurzel ausgenommen). Pro Segment
+  stehen alle Vokabular-Keys mit Wert in kanonischer Reihenfolge, mit `=`, nicht ausgewählt; `Volatile` kommt aus dem Profil.
+- `SelectorModelBuilder.Build(model) → SelectorAst → Format() → Text`. Der Formatter bleibt der einzige Text-Erzeuger; der Text wird
+  danach erneut analysiert, damit Diagnosen Positionen im Text tragen. `>` zwischen benachbarten verwendeten Segmenten, sonst `>>`;
+  ein erstes verwendetes Segment ≠ 0 bekommt ein führendes `>>`.
+- `SelectorModelMapper.Map(ast, chain, model, driver)` ordnet Text dem Modell zu (strikt mit Backtracking, sonst über die Rolle; SPEC §5.6).
+- `SelectorGenerator` (SPEC §5.5) setzt nur `included`/`nth` im Modell. Der Text folgt per `Build`.
+  - Treiber-Wissen steckt im `GeneratorProfile` des Treibers (`IDriver.Generation`): Key-Prioritäten, Anker-Keys, Rahmen-Keys,
+    `FindAnchor`, `IsVolatile`. UIA: `UiaVocabulary.Generation` mit der UWP-Regel `FindUwpAnchor` (ApplicationFrameHost → Content-Fenster).
+  - `ValueStability` (Core) enthält die sprachneutrale Heuristik für flüchtige Werte.
+  - Effizienz: Der Anker-Präfix wird einmal ausgewertet; Kandidaten der Zielrolle kommen pro Kontext mit **einem** `FindAsync` und dem
+    finalen Combinator (Cache); alle Attributmengen werden lokal mit `SelectorMatcher.CompiledStep` bewertet. Die Endvalidierung läuft
+    mit `MatchOptions.StopAfter = 2`. Typisch sind 3–5 Treiberaufrufe; gemessen auf den TestApps: Median ~250 ms, Maximum < 900 ms.
 
 ## 5. Protokoll & DTOs (`Uix.Protocol`)
 - **Wire:** `new JsonRpc(new NewLineDelimitedMessageHandler(pipe, pipe, new SystemTextJsonFormatter { JsonSerializerOptions = UixJson.Options }))`.
@@ -231,28 +241,29 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S1 Skelett + Picker** | Solution, `Directory.*.props`, alle Projekte leer, aber baubar. `UixJson`, NDJSON-Pipe-Server, Discovery und Autostart, `system.hello`, `picker.start/cancel`, Notifications `hover/picked/cancelled` (ohne Selektor). UIA-Worker mit Timeouts, Win32-Thread mit LL-Hooks und Overlay, PerMonitorV2-Manifest. Minimale `Uix.TestApp.Wpf`. CLI `uix daemon`, `uix pick` | `uix pick` auf dem Desktop: Overlay folgt, Klick wird geschluckt, Ausgabe des gepickten Elements; DPI-Check |
 | ✅ | **S2 Baum & Properties** | Handle-Registry (LRU, Stale-Erkennung), `tree.roots/children/ancestors`, `element.properties/fromPoint`, Watchdog, `AccessDenied`. `Uix.TestApp.WinForms`, erste Desktop-Tests. CLI `uix tree` | `uix tree`, Desktop-Tests, AK5 |
 | ✅ | **S3 Selektoren** | Parser (inkl. `tech::`, offene Bezeichner), Formatter, Matcher gegen FakeTree (test-first), UIA-Bindung, `selector.parse/validate`, `highlight.show/clear` mit Overlay-Pool. CLI `uix validate`, `uix highlight`, `tools/smoke.py` | AK6, Highlight mehrerer Treffer |
-| ⬜ | **S4 Generator & Modell** | `SelectorModel`, `selector.generate/model/build`, Selektor im `picker.picked`. Audit-Test über alle TestApp-Elemente | AK3 (Messung), `uix pick` zeigt Selektor |
+| ✅ | **S4 Generator & Modell** | `SelectorModel`, `selector.generate/model/build`, Selektor im `picker.picked`. Audit-Test über alle TestApp-Elemente | AK3 (Messung), `uix pick` zeigt Selektor |
 | ⬜ | **S5 Inspector-Gerüst** | `tools/SchemaExport`, generierte TS-Typen, WPF-Shell mit WebView2-Bridge, React-App mit TS-Client und Verbindungsstatus, `--dev-ws` | Inspector startet, verbindet sich, zeigt `hello` |
 | ⬜ | **S6 Tree + Properties + Pick in der GUI** | Virtualisierter Baum (lazy, Control/Raw, Filter), Property-Panel, Pick-Button, Pfad wird aufgeklappt | AK1, AK2 |
 | ⬜ | **S7 Editor + Attribut-Panel** | CodeMirror-Sprache mit Diagnosen und Segment-Ergebnissen, Validate/Highlight/Kopieren, Attribut-Panel (Panel → Text live, „Neu verknüpfen“) | AK4, AK7 |
 | ⬜ | **S8 Härtung (DoD Phase 1)** | Testmatrix komplett, UIA2-Option, F2-Freeze, NFR-Messungen, Doku-Abgleich | DoD Phase 1 |
 | ⬜ | **S9 MCP (Phase 1.5)** | `Uix.Mcp`, `uix mcp`, Tool-Schemas aus dem Export, `.mcp.json` | AK-M1, AK-M2 |
 
-### Übergabe (Stand nach S3 · 2026-11-28)
-- **Stand:** S1–S3 sind fertig und committet. Automatisierte Tests: Unit/Contract (Core 128, Protocol 20, Daemon 114 ohne Desktop) plus
-  Desktop/CLI; alle grün, Build warnungsfrei. `tools/smoke.py` ist durch `SmokeScriptDesktopTests` gegen den echten Daemon abgesichert:
-  10× seriell, 8× parallel, Umlaute, RPC-Fehler, kein Daemon, stummer Server mit Deadline, Fehler ohne Id. Als Nächstes kommt
-  **S4 Generator & Modell**: `SelectorModel`, `selector.generate/model/build` (Formatter und `DriverVocabulary.Keys` als Key-Priorität sind
-  vorhanden).
-- **Entscheidungen:** Die Selektor-Semantik liegt komplett in `Uix.Core`; Treiber filtern nur vor (Obermenge). Unbekannte
-  Backslash-Folgen bleiben wörtlich (SPEC-Beispiel `\d`). Fehlende Attribute gelten als `""`, `:nth` zählt pro Kontext. Regex hat
-  200 ms Timeout, danach gilt der Filter als „kein Treffer“. Semantische Fehler in `validate` ergeben Diagnosen statt eines RPC-Fehlers.
-  Es gibt ein globales Highlight (ersetzt, nicht an die Verbindung gebunden, offscreen wird übersprungen). Neu im Protokoll (additiv):
-  `highlightId?` im Validate-Ergebnis, Diagnose `PartialResult`, Capabilities `selectors`/`highlight`. `elementId` bleibt eine
-  Registry-Id; `IElementService.Register(INode)` übersetzt Core-Knoten.
-- **Offen:** (1) Der UIA-Worker serialisiert weiterhin (Vorschlag für S8: ein Worker pro Zielprozess, braucht die Zustimmung des Users).
-  Mit hängender App braucht `>>` ab dem Desktop ~5–7 s, mehr als das Default-Budget `timeoutMs` = 5000. (2) Ein laufender UIA-Aufruf
-  ist nicht abbrechbar: Nach Ablauf des Budgets läuft die aktuelle Fenstersuche zu Ende. (3) Bei verschachtelten `>>`-Kontexten
-  (`>> pane >> button`) wird redundant gesucht, und die Gesamtfolge ist nicht streng dokumentgeordnet. (4) Validate registriert bis zu
-  `maxResults` Elemente in der LRU (4096): Live-Validierung im Editor (S7) sollte `maxResults` klein halten. (5) UWP-Pfad live prüfen
-  (manual-tests S2-14/15).
+### Übergabe (Stand nach S4 · 2026-11-28)
+- **Stand:** S1–S4 sind fertig und committet. Automatisierte Tests: Unit/Contract (Core 200, Protocol 22, Daemon ~130 ohne Desktop)
+  plus Desktop/CLI; alle grün, Build warnungsfrei. **AK3 ist gemessen:** WPF 21/21 und WinForms 15/15 Elemente mit aid eindeutig;
+  interaktive Elemente ohne aid 100 % (`SelectorGeneratorDesktopTests`, über die CLI `CliGeneratorDesktopTests`). Generierung:
+  Median ~250 ms, Maximum < 900 ms. Als Nächstes kommt **S5 Inspector-Gerüst**: `tools/SchemaExport` (alle DTOs inkl.
+  `SelectorModel`, `FilterOp`), generierte TS-Typen, WPF-Shell mit WebView2-Bridge, React-App mit TS-Client.
+- **Entscheidungen S4:** Treiber-Wissen für den Generator steckt im `GeneratorProfile` (`IDriver.Generation`); die UWP-Regel
+  (ApplicationFrameHost → Content-Fenster) liegt nur im UIA-Treiber und ist gegen `FakeTree` getestet. Flüchtige Werte erkennt
+  `ValueStability` (Core) plus die UIA-Regel für Index-aids. Der Generator holt Kandidaten einmal pro Kontext und Rolle, bewertet
+  lokal und validiert mit `StopAfter = 2`. `SelectorModel` listet alle Attribute mit Wert (`included`, `op`, `volatile`). Text entsteht
+  nur über `selector.build` (Formatter); Text → Modell ist strikt mit Backtracking (memoisiert), sonst über die Rolle, mit Warnungen.
+  Protokoll additiv: `selector.generate/model/build`, `picker.picked { selector?, unique?, model? }`, Capability `generator`. Neu in der
+  WPF-TestApp: Gruppe „Generator“ (GUID-aid pro Start, numerische aid, doppelte Namen, identische Geschwister).
+- **Offen:** (1) wie nach S3 (Worker pro Prozess in S8, verschachtelte `>>`-Kontexte, `maxResults` im Editor S7). (2) Picker-Pfad: Das
+  3-s-Budget deckt Auflösen und Generieren ab, nicht aber das vorherige `TryGetPathAsync` (bei hängender App bis ~5 s). Die
+  Generierung läuft nach einem Owner-Disconnect noch zu Ende (nur Rechenzeit, keine Hooks). (3) AK3 für die übrige Testmatrix ist nur
+  manuell (manual-tests S4-06); Notepad vorab 20/20. Tests starten nie Notepad (Windows 11 öffnet einen Tab im Fenster des Users).
+  (4) UWP live prüfen (S2-14/15, S4-05). (5) `ElementStale` bei der Pfadermittlung im Generator entfernt die Id erst beim nächsten
+  Zugriff aus der Registry.

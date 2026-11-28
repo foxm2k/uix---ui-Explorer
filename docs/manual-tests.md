@@ -75,7 +75,17 @@ Ersetzen der Highlight-Rahmen (`CliSelectorDesktopTests`, `HighlightOverlayPoolD
 - [ ] S3-10 `python tools/smoke.py 'window[process="notepad.exe"] >> document'` mit offenem Notepad → `count: 1`, Ausgabe lesbar (Umlaute korrekt)
 
 ## S4 – Generator & Modell
-_(noch keine Einträge)_
+Automatisch abgesichert: AK3 auf beiden TestApps (`SelectorGeneratorDesktopTests`, `CliGeneratorDesktopTests`), UWP-Anker gegen
+`FakeTree` (`UiaGeneratorProfileTests`). Hier bleibt der Picker (nicht automatisierbar) und die **übrige Testmatrix** für AK3 (≥ 90 %).
+
+- [ ] S4-01 `uix pick` auf „Click me“ (WPF-TestApp) → Ausgabe enthält `selector: window[aid="MainWindow", process="Uix.TestApp.Wpf.exe"] > button[aid="ClickTargetButton"]`, ohne „(not unique)“; der Pick erscheint ohne spürbare Verzögerung (< 1 s nach dem Klick)
+- [ ] S4-02 `uix pick` auf „Speichern“ (Gruppe „Generator“) → `selector:` endet auf `>> button[name="Speichern"]` (keine GUID); `uix pick --json` → `model.segments[-1].attributes` enthält `aid` mit `"volatile":true`
+- [ ] S4-03 `uix pick` auf das rechte „Übernehmen“ → `>> group[aid="RightGroup"] > button[name="Übernehmen"]`; auf das dritte „Löschen“ → `:nth(3)`
+- [ ] S4-04 TestApp schließen und neu starten, den Selektor aus S4-02 mit `uix validate` prüfen → `1 match` (GUID hat sich geändert, Selektor nicht)
+- [ ] S4-05 **UWP:** Rechner im Vordergrund, `uix pick` auf „7“ → `selector: window[class="ApplicationFrameWindow"] > window[class="Windows.UI.Core.CoreWindow", process="CalculatorApp.exe"] >> button[aid="num7Button"]`; `uix validate` darauf → `1 match`
+- [ ] S4-06 **AK3 Testmatrix:** Notepad, Datei-Explorer, Edge – je 20 sichtbare interaktive Elemente: `uix validate '<window-anker> >> button' --json` (bzw. `menuitem`, `tabitem`, `listitem`, `edit`) für Ids, dann `uix generate <id>` und `uix validate "<text>"` → Quote „1 match für genau dieses Element“ notieren (Ziel ≥ 90 %). Vorab gemessen (2026-11-28, Notepad mit 6 Tabs): 20/20.
+- [ ] S4-07 `uix generate <id> --model` für ein Explorer-Element → Modellzeilen plausibel (`[x]` = verwendet), flüchtige Werte (z. B. numerische aids) mit „(volatile)“ markiert
+- [ ] S4-08 Pick auf ein Element einer hängenden App (TestApp „UI 10 s einfrieren“, sofort danach picken) → Pick kommt nach spätestens ~3 s ohne Selektor („could not be generated in time“), kein Hänger des Pickers
 
 ## S5 – Inspector-Gerüst
 _(noch keine Einträge)_

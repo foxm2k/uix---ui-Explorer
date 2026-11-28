@@ -8,7 +8,7 @@ Phase 1.5: MCP-Server (`uix mcp`).
 - **Wie** es gebaut ist: `docs/ARCHITECTURE.md`
 - **Manuelle Prüfungen** (Overlay, Picker, GUI, DPI): `docs/manual-tests.md`
 
-> Stand: Slices S1–S3 umgesetzt (Daemon, Picker, Overlay, Baum/Properties, Handle-Registry, Watchdog, Selektor-Engine in `Uix.Core`, `selector.parse/validate`, Multi-Highlight; `uix daemon|pick|status|stop|tree|path|props|at|validate|highlight`, `tools/smoke.py`). Befehle mit (später) kommen erst mit dem genannten Slice.
+> Stand: Slices S1–S4 umgesetzt (Daemon, Picker, Overlay, Baum/Properties, Handle-Registry, Watchdog, Selektor-Engine in `Uix.Core`, `selector.parse/validate`, Multi-Highlight, Generator und `SelectorModel` mit `selector.generate/model/build`, Selektor im Pick; `uix daemon|pick|status|stop|tree|path|props|at|validate|highlight|generate`, `tools/smoke.py`). Befehle mit (später) kommen erst mit dem genannten Slice.
 
 ## Befehle
 - Build: `dotnet build Uix.slnx` – Ausgaben landen in `artifacts/bin/<Projekt>/debug/` (z. B. `artifacts/bin/Uix.Cli/debug/uix.exe`)
@@ -23,6 +23,8 @@ Phase 1.5: MCP-Server (`uix mcp`).
 - Lesend, ohne Hooks: `uix tree [--depth 2] [--process notepad.exe] [--root e:N] [--view control|raw|content] [--limit 50] [--json]`, `uix path e:N`, `uix props e:N`, `uix at <x> <y>` (physische Pixel). elementIds gelten, solange Daemon und Element leben.
 - TestApps: `artifacts/bin/Uix.TestApp.Wpf/debug/Uix.TestApp.Wpf.exe` (Button „UI 10 s einfrieren“ für Timeout-Tests), `artifacts/bin/Uix.TestApp.WinForms/debug/Uix.TestApp.WinForms.exe`; beide mit `--topmost --position x,y`
 - Selektoren (lesend): `uix validate "<selector>" [--timeout 5000] [--max 100] [--highlight] [--json]` (Exit 0 = Treffer, 2 = kein Treffer, 1 = Fehler mit Position)
+- Generator (lesend): `uix generate e:N [--model] [--json]` (Exit 0 = eindeutig, 2 = nicht eindeutig); `uix pick` zeigt den generierten Selektor
+- **Nie `notepad.exe` o. Ä. aus Tests/Probes starten:** Windows-11-Notepad öffnet sich als Tab im (evtl. vorhandenen) Fenster des Users; Tests nutzen nur die TestApps
 - Highlight (nur Overlay, keine Hooks): `uix highlight "<selector>" | --element e:N… | --rect x,y,w,h… [--color #RRGGBB] [--label …] [--duration 3000]`, `uix highlight --clear`
 - Protokoll-Smoke (nur Python-Standardbibliothek, Daemon muss laufen): `python tools/smoke.py ["<selector>"]`
 - (S9) MCP-Server: `uix mcp`
