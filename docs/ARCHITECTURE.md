@@ -1,5 +1,5 @@
 # Architektur – Uix
-Status: v0.7 · 2026-11-29 · ergänzt `SPEC.md` (das *Was*) um das *Wie*
+Status: v0.8 · 2026-11-29 · ergänzt `SPEC.md` und `docs/SPEC-PHASE2.md` (das *Was*) um das *Wie*
 
 ## 1. Überblick
 
@@ -305,6 +305,18 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S7 Editor + Attribut-Panel** | CodeMirror-Sprache mit Diagnosen und Segment-Ergebnissen, Validate/Highlight/Kopieren, Attribut-Panel (Panel → Text live, „Neu verknüpfen“) | AK4, AK7 |
 | ✅ | **S8 Härtung (DoD Phase 1)** | Worker pro Prozess, Shutdown-Race, Pick-Budget, verschachtelte `>>`, UIA2-Option, F2-Pause, NFR-Messungen, Doku-Abgleich | DoD Phase 1 (manueller Endtest) |
 | ✅ | **S9 MCP (Phase 1.5)** | `Uix.Mcp`, `uix mcp`, Tool-Schemas aus dem Export, `.mcp.json` | AK-M1, AK-M2 |
+| ⬜ | **S10 Element-Screenshots** | Bildschirm-Aufnahme in `Uix.Platform.Windows` (BitBlt mit `CAPTUREBLT`, `StretchBlt`/`HALFTONE`), eigener PNG-Encoder (`ZLibStream`, CRC-32), Overlays per `WDA_EXCLUDEFROMCAPTURE` ausgeschlossen, `element.screenshot` + `NotCapturable`, `uix screenshot`, MCP-Tool `uix_element_screenshot` (`ImageContent`), Vorschau im Inspector | Encoder-/Clipping-Unit-Tests, Desktop-Farbflächen- und Overlay-Ausschluss-Test, CLI-Test, MCP-Test, Vitest; AK-S1…S3 |
+| ⬜ | **S11 Fuzzy Matching** | `~=` mit Schwellwert in Parser/Formatter/Checker/Matcher (test-first gegen `FakeTree`), OSA-Score mit Band, `FilterOp.fuzzy` + `threshold` im Modell, Tokenizer und Attribut-Panel, MCP-Syntaxreferenz | Core-, Contract-, Vitest- und Inspector-Desktop-Tests; AK-F1, AK-F2 |
+| ⬜ | **S12a Anker: Engine, Protokoll, CLI, Generator** | `INode`-Rechteck, Anker-Pseudos in Parser/Matcher (Abstandssortierung, Warnungen), UIA-Key `labeledby`, Generator-Schritt 4b, `selector.anchor`, `SegmentResult.anchors`, `uix validate`-Ausgabe, Tokenizer, Formular in den TestApps | Core-Tests (`FakeTree` mit Rechtecken), Driver-/CLI-Desktop-Tests, AK3-Audit; AK-A1 |
+| ⬜ | **S12b Anker: Inspector** | Anker im Attribut-Panel, „Pick anchor“ über `selector.anchor`, Anker-Zählung im Validate-Ergebnis | Vitest gegen `fakeDaemon`, Inspector-Desktop-Test mit Fake-Picker; AK-A2 |
+| ⬜ | **S13 Python-Client** | `python/` (`uix-client`, Import `uix`), Codegen in `tools/SchemaExport`, `ctypes`-Overlapped-Pipe, Autostart, typisierte Exceptions, `$/cancelRequest`, `wait_for`/`wait_for_gone`, opt-in `uix.pytest` | `unittest` gegen `TestDaemon` und TestApp (aus .NET-Tests gestartet), Contract-Test der generierten Typen; AK-P1, AK-P2 |
+
+### Plan Phase 2 (Stand 2026-11-29)
+- **Was:** `docs/SPEC-PHASE2.md` (verbindlich). Reihenfolge S10 → S11 → S12a → S12b → S13; das Python-Paket kommt zuletzt, damit die
+  generierten Typen alle neuen DTOs enthalten. UIA-Events/Auto-Refresh sind bewusst verschoben.
+- **Leitplanken:** `protocolVersion` bleibt 1, neue Funktionen als Capabilities (`screenshot`, `fuzzy`, `spatial`); Clients tolerieren
+  unbekannte Enum-Werte und Diagnose-Codes. Fuzzy und Anker liegen treiberneutral in `Uix.Core` (Invarianten 1/2); `labeledby` ist
+  UIA-Vokabular. Der manuelle Endtest des Users findet gesammelt am Ende von Phase 2 statt (zusammen mit dem offenen Endtest von Phase 1).
 
 ### Übergabe (Stand nach S9 · 2026-11-29)
 - **Stand:** S1–S9 sind fertig und committet; Phase 1 und Phase 1.5 sind automatisiert abgeschlossen. Automatisierte Tests: Unit/Contract

@@ -1,0 +1,328 @@
+# SPEC – Uix Phase 2 (Screenshots, Fuzzy, Anker, Python-Client)
+Status: v0.1 · 2026-11-29 · verbindlich für Phase 2, ergänzt `SPEC.md` (v0.7). Bei Widerspruch gilt für Phase-2-Themen dieses Dokument;
+alles, was hier nicht geändert wird, gilt unverändert aus `SPEC.md`. Am Ende von Phase 2 wird der Inhalt in `SPEC.md` übernommen.
+
+## 1. Umfang
+| ID | Feature | Slice |
+|----|---------|-------|
+| F9 | **Element-Screenshots:** Ausschnitt eines Elements oder Rechtecks als PNG (Protokoll, CLI, MCP mit `ImageContent`, Vorschau im Inspector) | S10 |
+| F10 | **Unscharfe Treffer:** Operator `~=` mit Ähnlichkeits-Score 0.0–1.0, Schwellwert optional (Default 0.8), kombinierbar mit ` i` | S11 |
+| F11 | **Räumliche Anker:** `:right-of(…)`, `:left-of(…)`, `:above(…)`, `:below(…)`, `:near(…)`; UIA-Key `labeledby`; Generator nutzt `labeledby` und Anker vor `:nth` | S12a (Engine, Protokoll, CLI, Generator), S12b (Inspector) |
+| F12 | **Python-Client `uix-client`:** reines Python ≥ 3.11 ohne Laufzeit-Abhängigkeiten, generierte Typen, Autostart, typisierte Exceptions, Abbruch, `wait_for` | S13 |
+
+**Verschoben (spätere Roadmap):** UIA-Events / Auto-Refresh. **Weiter out of scope:** Aktionen (click/type/invoke), weitere Treiber,
+Remote-Zugriff, Persistenz von Selektor-Bibliotheken, Veröffentlichung auf PyPI.
+
+## 2. Versionierung und Abwärtskompatibilität
+- Alle Änderungen sind **additiv**. `protocolVersion` bleibt **1**, die Pipe bleibt `uix.v1.<sessionId>`, `daemon.json` bleibt unverändert.
+- Neue Fähigkeiten meldet `system.hello` als Capabilities: `screenshot` (S10), `fuzzy` (S11), `spatial` (S12a; schließt `labeledby` ein).
+  Clients prüfen die Capability, bevor sie eine Funktion anbieten.
+- **Neue Regel zu SPEC §6.2 (Forward-Compatibility):** Clients müssen unbekannte Felder, unbekannte Werte von String-Enums in
+  *Ergebnissen* (z. B. `FilterOp`) und unbekannte Diagnose-Codes tolerieren (anzeigen oder ignorieren, nicht abstürzen). Die eigenen
+  Clients (Inspector, `uix mcp`, Python) halten sich daran; der Python-Generator erzeugt tolerante Enums (§9.3).
+- Jeder v1-Selektor bleibt gültig und liefert dieselben Treffer in derselben Reihenfolge. Neue Werte in Ergebnis-Enums (`FilterOp.fuzzy`,
+  `ModelSegment.anchors`) entstehen nur, wenn der Client die neue Syntax benutzt.
+- Ein v1-Daemon lehnt v2-Syntax mit `SelectorSyntax` ab; Clients erkennen das vorab an der fehlenden Capability.
+
+## 3. Element-Screenshots (S10)
+### 3.1 Aufnahme
+- Aufgenommen wird **der Bildschirminhalt** (das, was der User sieht) im angefragten Rechteck: GDI-`BitBlt` vom Bildschirm-DC mit
+  `SRCCOPY | CAPTUREBLT` in eine 32-bpp-DIB, auf einem Thread mit `PER_MONITOR_AWARE_V2`-Kontext. Koordinaten sind physische Pixel
+  (Invariante 7). Die Ziel-App wird dabei **nicht** angesprochen: Eine hängende App kann die Aufnahme nicht blockieren, nur das Holen des
+  aktuellen Element-Rechtecks läuft (wie beim Highlight) über die Lane des Prozesses (Invariante 3) und kann `Timeout` liefern.
+- Zielbereich: Element-Rechteck (frisch gelesen) bzw. das übergebene `rect`, um `padding` Pixel auf allen Seiten vergrößert und auf den
+  virtuellen Bildschirm geclippt. Das Ergebnis meldet das **tatsächlich aufgenommene** Rechteck.
+- Bereiche des virtuellen Bildschirms ohne Monitor (nicht rechteckige Anordnung) erscheinen schwarz. Geschützte Inhalte (DRM) und
+  HDR-Monitore können schwarz bzw. farblich verfälscht erscheinen (nur dokumentiert).
+- **Eigene Overlays erscheinen nie im Bild.** Alle Overlay-Fenster des Daemons (Highlight-Pool, Picker-Overlay samt Label) bekommen beim
+  Erzeugen `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`. Ein Desktop-Test prüft das auf den echten Layered Windows (Rahmen per
+  Color-Key, Label mit Alpha). Wirkt es dort nicht zuverlässig, gilt der Fallback: Overlays für die Aufnahme verstecken, `DwmFlush`,
+  aufnehmen, wieder zeigen. Nebenwirkung von `WDA_EXCLUDEFROMCAPTURE`: Die Overlays fehlen auch in Screenshots/Bildschirmfreigaben
+  anderer Tools (dokumentiert in `docs/manual-tests.md`).
+- **Verkleinern:** Ist `max(width, height)` größer als `maxDimension`, wird proportional verkleinert (GDI `StretchBlt` mit `HALFTONE`),
+  jede Kante mindestens 1 px. `scale` = Bildbreite / Rechteckbreite (≤ 1). Es wird nie vergrößert.
+- **Kodierung:** PNG im Speicher (keine temporären Dateien), RGB 8 bit ohne Alpha, Zeilenfilter adaptiv, Deflate über `ZLibStream`,
+  CRC-32 selbst implementiert – keine neue Abhängigkeit, kein COM.
+- **Verdeckung (`occluded`):** nur bei Element-Zielen. An fünf Punkten des sichtbaren Element-Rechtecks (Mitte und die vier Viertelpunkte)
+  wird `WindowFromPoint` gefragt; gehört ein Treffer weder zum Prozess des Elements noch zum Daemon, ist `occluded: true`. Die Aufnahme
+  erfolgt trotzdem (sie zeigt dann das verdeckende Fenster). Overlay-Fenster des Daemons sind `WS_DISABLED` und werden von
+  `WindowFromPoint` ohnehin übergangen.
+
+### 3.2 Protokoll
+```
+ElementScreenshotParams { elementId?, rect?: Rect, padding?: int = 0 (0–500), maxDimension?: int (16–8192) }   // genau eins von elementId/rect
+ElementScreenshotResult { mimeType: "image/png", data: string (base64), width: int, height: int,
+                          rect: Rect (aufgenommen, physische Pixel), scale: double, occluded?: bool }
+```
+| Methode | Params | Result |
+|---|---|---|
+| `element.screenshot` | `ElementScreenshotParams` | `ElementScreenshotResult` |
+
+- Grenzen: Der aufgenommene Bereich darf höchstens 8192 × 8192 Pixel groß sein. Ein größeres `rect` (nach Padding und Clipping) →
+  `InvalidParams`; ein Element, dessen Bereich größer ist → `NotCapturable`.
+- Fehler: unbekannte/veraltete `elementId` → `ElementStale`; beide oder keines von `elementId`/`rect`, Rechteck mit Breite/Höhe ≤ 0,
+  Werte außerhalb der Bereiche → `InvalidParams`; Element ohne Rechteck, mit `isOffscreen`, Bereich nach dem Clipping leer, Aufnahme
+  scheitert (gesperrter/sicherer Desktop) → **neu `-32008 NotCapturable`** (Meldung nennt den Grund); hängende App beim Lesen des
+  Rechtecks → `Timeout`.
+- Capability `screenshot`.
+
+### 3.3 CLI
+`uix screenshot <e:N | selector> | --rect x,y,w,h  --out <datei.png | -> [--padding N] [--max-dimension N] [--json]`
+- Ein Selektor muss genau ein Element treffen (`selector.validate` mit `maxResults: 2`), sonst Exit 2 mit Trefferzahl.
+- `--out -` schreibt die PNG-Bytes nach stdout; sonst erscheint eine Zeile `wrote <pfad> (WxH, rect=x,y,w,h, scale=…)`, bei Verdeckung
+  zusätzlich `warning: occluded …` auf stderr. `--json` gibt das Ergebnis ohne `data`, aber mit `path` aus.
+- Exit-Codes: 0 = geschrieben, 1 = Fehler, 2 = Selektor ohne eindeutigen Treffer.
+
+### 3.4 MCP (12. Tool)
+| Tool | entspricht | MCP-Standard (Protokoll) |
+|---|---|---|
+| `uix_element_screenshot` | `element.screenshot` | `maxDimension` 1568, höchstens 4096 (keiner / 8192) |
+- Ergebnis: ein `ImageContent` (`image/png`, base64) **plus** ein Text-Content (`Screenshot of e:42 button "OK" …: 312x48 px, rect=…, scale=…`,
+  ggf. „occluded by another window“). `structuredContent` = Protokoll-Result **ohne `data`** (sonst wäre das Bild doppelt in der Antwort).
+- Annotations: `readOnlyHint: true`, `destructiveHint: false`, `openWorldHint: false`. Die Beschreibung weist darauf hin, dass der
+  Bildinhalt an das Modell geht.
+- Schema wie gehabt aus `ProtocolSchema.BuildInputSchema(ElementScreenshotParams)` plus Dokumentation; `NotCapturable` wird als
+  `isError` mit Hinweis gemeldet („scroll the element into view / bring its window to the front“).
+
+### 3.5 Inspector
+- Das Detail-Panel zeigt für das ausgewählte Element eine kompakte Vorschau (`maxDimension` 480, Anzeige per CSS höchstens so breit wie
+  das Panel), mit „Refresh“ und dem Hinweis „verdeckt“ bei `occluded`. Jede neue Auswahl bricht die laufende Aufnahme ab
+  (`$/cancelRequest`); angezeigt wird nur das Ergebnis der aktuellen Auswahl.
+- Darstellung als `<img src="data:image/png;base64,…">`. Die Build-CSP erlaubt bereits `img-src 'self' data:`; `script-src` und
+  `style-src` bleiben unverändert `'self'` (Größen nur über Attribute/CSS-Klassen, keine Inline-Styles im Markup).
+- Ohne Capability `screenshot` (älterer Daemon) bleibt der Bereich ausgeblendet.
+
+## 4. Selektor-Sprache v2
+### 4.1 Grammatik (Änderungen gegenüber SPEC §5.1 fett)
+```
+selector    := ['>>'] segment (combinator segment)*
+combinator  := '>' | '>>'
+segment     := [tech '::'] (role | '*') filters? spatial* nth?          ; neu: spatial*
+filters     := '[' filter (',' filter)* ']'
+filter      := key op string [threshold] [' i']                       ; neu: threshold
+op          := '=' | '!=' | '=~' | '*=' | '^=' | '$=' | '~='           ; neu: '~=' (unscharf)
+threshold   := digit ['.' digit{1,3}]                                 ; nur nach '~=', Wert 0 < t ≤ 1, Default 0.8
+spatial     := ':' relation '(' anchor [',' int] ')'                  ; int = maxDistance (physische Pixel, ≥ 1)
+relation    := 'right-of' | 'left-of' | 'above' | 'below' | 'near'    ; geschlossene Menge (Sprache, kein Treiber-Vokabular)
+anchor      := ['>' | '>>'] aseg (combinator aseg)*                   ; relativer Selektor; ohne Präfix = '>>'
+aseg        := [tech '::'] (role | '*') filters? nth?                 ; keine spatial-Pseudos im Anker (keine Verschachtelung)
+nth, key, ident, string, int    wie v1
+```
+- **Konfliktfreiheit:** v1 erlaubt nach einem String nur ` i`, `,` und `]`; eine Zahl ist dort neu. Nach dem Segment erlaubt v1 nur `::`
+  bzw. `:nth(`; `:<relation>(` ist neu. `right-of` usw. sind schon gültige v1-`ident`s. `~=` war in v1 ein Syntaxfehler.
+- **Leerraum:** wie v1 überall innerhalb von `[…]`, `:nth(…)` und neu `:<relation>(…)`; zwischen String, Schwellwert und ` i` optional
+  (`"x"0.7i` ist gültig), kanonisch je ein Leerzeichen: `[name~="x" 0.7 i]`.
+- **Reihenfolge:** Anker-Pseudos stehen vor `:nth`. `:nth(1):right-of(…)` ist ein Syntaxfehler (erwartet: Kombinator oder Ende).
+  Mehrere Anker-Pseudos an einem Segment sind erlaubt (UND-verknüpft), ihre Reihenfolge bleibt erhalten.
+- **Syntaxfehler:** Schwellwert bei einem anderen Operator („A threshold is only allowed after '~='“), Schwellwert außerhalb von
+  `(0, 1]` oder mit mehr als 3 Nachkommastellen, unbekannte Relation (erwartet: die fünf Namen bzw. `nth`), Anker-Pseudo im Anker,
+  `maxDistance` < 1.
+- **Kanonische Form:** Schwellwert 0.8 entfällt; sonst kürzeste invariante Dezimaldarstellung (`0.75`, `1`). Anker-Text ohne führendes
+  `>>`, mit führendem `>` nur, wenn angegeben. `maxDistance` nur, wenn angegeben. Redundante `uia::`-Präfixe im Anker entfallen wie in v1.
+- **Beispiele:**
+  ```
+  window[process="Uix.TestApp.Wpf.exe"] >> button[name~="Speichern"]
+  window[aid="MainForm"] >> listitem[name~="rechnung 2024" 0.7 i]
+  window[aid="LoginWindow"] >> edit:right-of(text[name="Benutzername:"])
+  window[aid="LoginWindow"] >> edit:below(text[name="Passwort"]):nth(1)
+  window[aid="Settings"] >> checkbox:near(> text[aid="ProxyHint"], 40)
+  window[aid="LoginWindow"] >> edit[labeledby="Benutzername:"]
+  ```
+
+### 4.2 Unscharfer Vergleich `~=` (S11)
+- **Score:** `s = 1 − d / max(|a|, |b|)` mit `d` = OSA-Damerau-Levenshtein-Distanz (Einfügen, Löschen, Ersetzen, Vertauschen
+  benachbarter Zeichen) über **Unicode-Codepoints** der normalisierten Werte; zwei leere Werte ergeben 1.0. Treffer, wenn `s ≥ t`.
+- **Normalisierung** (beide Seiten): NFC, Leerraum an den Enden entfernt, Leerraumfolgen im Inneren zu einem Leerzeichen; mit ` i`
+  zusätzlich invariantes Kleinschreiben pro Codepoint. Akzente werden nicht entfernt.
+- Fehlende Attribute gelten wie in v1 als leerer String (`[name~="x"]` trifft sie also nicht).
+- **Kosten:** Banded-Berechnung mit Abbruch: Aus `t` folgt die maximal erlaubte Distanz `k = ⌊(1 − t) · max(|a|, |b|)⌋`; ist der
+  Längenunterschied größer als `k`, wird gar nicht gerechnet. Sind nach der Normalisierung beide Werte länger als 1024 Codepoints, wird nur
+  auf Gleichheit geprüft. `~=` wird nie an UIA delegiert (wie Regex/`*=`); die Rolle und exakte Filter desselben Segments schon.
+- **Warnung `FuzzyLooksLikeRegex`** (Checker in `Uix.Core`, Position = Operator): der Wert beginnt mit `^`, endet mit `$` oder enthält
+  `\d`, `\w`, `\s`, `.*`, `.+` oder `(?` – vermutlich war `=~` gemeint.
+- Der Generator erzeugt nie `~=`. Es gibt keinen Score pro Treffer im Ergebnis.
+
+### 4.3 Räumliche Anker (S12a)
+**Geometrie** (Rechtecke halboffen, physische Pixel; `C` = Kandidat, `A` = Anker; Toleranz 2 px):
+
+| Relation | Bedingung | Abstand |
+|---|---|---|
+| `right-of(A)` | `C.left ≥ A.right − 2` und vertikale Überlappung (`C.top < A.bottom ∧ A.top < C.bottom`) | `max(0, C.left − A.right)` |
+| `left-of(A)` | `C.right ≤ A.left + 2` und vertikale Überlappung | `max(0, A.left − C.right)` |
+| `below(A)` | `C.top ≥ A.bottom − 2` und horizontale Überlappung | `max(0, C.top − A.bottom)` |
+| `above(A)` | `C.bottom ≤ A.top + 2` und horizontale Überlappung | `max(0, A.top − C.bottom)` |
+| `near(A)` | Abstand ≤ `maxDistance`, Default **100 px** (fest, unabhängig von der DPI) | `√(dx² + dy²)` der Lücke zwischen den Rechtecken (0 bei Überlappung) |
+
+- `maxDistance` begrenzt bei den Richtungs-Relationen zusätzlich den Abstand (Default: unbegrenzt).
+- Nie verwandt sind: `C` und `A` identisch (Identity) sowie Rechtecke, von denen eines das andere enthält (Container des Ankers).
+- Elemente ohne Rechteck oder mit `isOffscreen` sind weder Kandidat noch Anker eines Anker-Pseudos (Warnung `MissingBounds` mit Anzahl).
+- **Anker-Kontext:** Der Anker-Selektor wird pro Kontext des Segments ausgewertet (dieselben Kontexte wie das Segment, also die Treffer
+  des vorigen Segments bzw. der Desktop beim ersten Segment), ohne Präfix als `>>`, mit `>` als Kinder. Einmal pro Kontext und Pseudo.
+- **Mehrdeutige Anker:** Ein Kandidat erfüllt das Pseudo, wenn die Relation zu **mindestens einem** Anker des Kontexts gilt; sein Abstand
+  ist der kleinste. Findet ein Anker-Selektor in einem Kontext mehr als ein Element → Warnung `AmbiguousAnchor` (Position = Anker-Text,
+  Meldung mit der größten Anzahl). Findet er in keinem Kontext etwas → Warnung `AnchorNotFound`; das Segment hat dann keine Treffer.
+- **Reihenfolge:** Segmente mit Anker-Pseudos ordnen ihre Treffer **pro Kontext nach dem Abstand zum ersten Pseudo** (aufsteigend, bei
+  Gleichstand Dokumentreihenfolge). `:nth(n)` wählt danach den n-nächsten: `edit:right-of(text[name="Name:"]):nth(1)` = das nächste
+  Eingabefeld rechts vom Label. Segmente ohne Anker behalten die Dokumentreihenfolge (v1 unverändert). Bei verschachtelten Kontexten
+  (SPEC §5.5) wird für Segmente mit Anker jeder Kontext einzeln ausgewertet (keine Zusammenlegung).
+- **Ergebnis:** `SegmentResult.anchors` meldet pro Anker-Pseudo die gefundenen Anker (Summe über die Kontexte).
+- `INode` bekommt ein Snapshot-Rechteck und `isOffscreen` (Core-eigener Rechtecktyp, keine Windows-Typen; Invariante 1). Der UIA-Treiber
+  liest `BoundingRectangle`/`IsOffscreen` im selben CacheRequest wie die übrigen Attribute.
+
+### 4.4 UIA-Key `labeledby` (S12a)
+- Neuer Key im UIA-Vokabular: `labeledby` = `Name` des Elements aus der UIA-Property `LabeledBy` (fehlt sie: leer). Kanonische
+  Key-Reihenfolge damit `aid, name, labeledby, class, fw, process`, danach weitere alphabetisch (v1-Selektoren ändern sich nicht, weil
+  `labeledby` dort ein unbekannter Key war).
+- Kosten: Der Name des Label-Elements braucht einen weiteren Roundtrip pro Element mit `LabeledBy`. Der Treiber holt ihn deshalb nur,
+  wenn ein Segment `labeledby` filtert, für `element.properties`/das Modell und im Generator – nie für alle Kandidaten einer Suche.
+  `labeledby` wird nicht an UIA delegiert.
+
+## 5. Generator und SelectorModel
+### 5.1 Generator (S12a, Änderungen gegenüber SPEC §5.5)
+- Schritt 3: Ziel-Keys in der Reihenfolge `aid` → `name` → **`labeledby`** → `class`. Damit hat `labeledby` immer Vorrang vor
+  geometrischen Ankern.
+- **Neuer Schritt 4b** (vor dem letzten Ausweg `:nth`): Ist das Ziel nach Schritt 4 nicht eindeutig und hat es ein Rechteck, sucht der
+  Generator im Kontext des Zielsegments Anker-Kandidaten: Elemente der Anker-Rollen des Treiber-Profils (UIA: `text`) mit einem stabilen
+  Wert aus den Anker-Keys (UIA: `aid`, `name`), die im Kontext eindeutig sind. Die bis zu 5 nächsten werden in der Relationsfolge
+  `right-of` (Label links), `below` (Label darüber), `left-of`, `above`, `near` geprüft – mit der Rolle des Ziels und, falls vorhanden,
+  der selektivsten Attributmenge. Gewonnen hat das erste Paar, das das Ziel **eindeutig** macht; sonst das erste, bei dem das Ziel der
+  nächste Treffer ist (`:nth(1)`). Erst danach greift Schritt 5 (`:nth(n)` ohne Anker).
+- Kosten: pro Kontext ein zusätzliches `FindAsync` für die Anker-Rolle, der Rest lokal über die Snapshot-Rechtecke; Budgets unverändert
+  (5 s bzw. 3 s beim Pick).
+- Ziel (AK-A1): Namenlose Eingabefelder der TestApps bekommen einen Selektor mit `labeledby` oder Anker statt eines reinen `:nth(n)`.
+
+### 5.2 SelectorModel
+```
+FilterOp          += "fuzzy"                                   (S11)
+ModelAttribute    += threshold?: double                        (S11; fehlt = 0.8; nur bei op "fuzzy")
+ModelSegment      += anchors?: ModelAnchor[]                   (S12a)
+ModelAnchor        { relation: SpatialRelation, selector: string, maxDistance?: int, included: bool, elementId? }
+SpatialRelation    = "rightOf" | "leftOf" | "above" | "below" | "near"
+```
+- `ModelAnchor.selector` ist der kanonische Text des relativen Anker-Selektors (String statt verschachteltem Modell: rekursive Typen
+  lassen sich nicht als inline aufgelöstes MCP-`inputSchema` darstellen). `selector.build` prüft ihn mit und meldet Fehler mit Positionen
+  im erzeugten Gesamttext.
+- **Relink (`selector.model { elementId, text }`) bleibt rein strukturell:** Anker-Pseudos werden ungeprüft als `ModelAnchor`
+  (`included: true`, ohne `elementId`) übernommen; ob sie zum Element passen, zeigt erst Validate. Fuzzy-Filter werden beim strikten
+  Zuordnen wie andere Filter gegen den Snapshot-Wert geprüft.
+- Der Generator setzt Anker nur, wenn er Schritt 4b nutzt; das Panel kann weitere per Anker-Pick hinzufügen (§8).
+
+## 6. Protokoll-Delta (Überblick)
+| Änderung | Slice |
+|---|---|
+| Methode `element.screenshot` (`ElementScreenshotParams` → `ElementScreenshotResult`), Fehler `-32008 NotCapturable`, Capability `screenshot` | S10 |
+| `FilterOp.fuzzy`, `ModelAttribute.threshold`, Diagnose `FuzzyLooksLikeRegex` (warning), Capability `fuzzy` | S11 |
+| `ModelSegment.anchors`, `ModelAnchor`, `SpatialRelation`, `SegmentResult.anchors?: AnchorResult[]` mit `AnchorResult { index, text, candidates }`, Diagnosen `AmbiguousAnchor`/`AnchorNotFound`/`MissingBounds` (warning), UIA-Key `labeledby`, Capability `spatial` | S12a |
+| Methode `selector.anchor { elementId, anchorElementId, contextElementId? }` → `{ anchor: ModelAnchor, unique: bool, diagnostics }` | S12a (genutzt in S12b) |
+
+- `selector.anchor`: bestimmt die Relation des Ziels (`elementId`) zum Anker (`anchorElementId`) – die erste zutreffende in der
+  Reihenfolge von §5.1, sonst `near` mit `maxDistance` = aufgerundeter Abstand, falls > 100 – und erzeugt den relativen Anker-Selektor im
+  Kontext `contextElementId` (Default: Top-Level-Fenster des Ziels) nach den Regeln des Generators (eindeutig, sonst mit `:nth`).
+  `unique` sagt, ob der Anker-Selektor im Kontext eindeutig ist. Ziel oder Anker ohne Rechteck bzw. offscreen → `InvalidParams` mit
+  Grund; veraltete Ids → `ElementStale`.
+- Jede Protokolländerung folgt Invariante 11 (DTO → `tools/SchemaExport` → Protokoll-Tabelle → Contract-Snapshots), die
+  Protokoll-Tabelle in `SPEC.md` §6 wird pro Slice nachgezogen.
+
+## 7. CLI und MCP
+- `uix screenshot` (S10, §3.3). `uix validate` zeigt ab S12a pro Segment auch die Anker-Zählung (`anchor 1: text[name="…"] → 1`).
+- MCP: neues Tool `uix_element_screenshot` (S10, §3.4). Die Kurzreferenz der Syntax in Tool-Beschreibungen und `SelectorSyntax`-Fehlern
+  lernt `~=` mit Schwellwert (S11) und die Anker-Pseudos (S12a). Die `instructions` von `initialize` bleiben < 4096 Zeichen.
+
+## 8. Inspector
+- **S10:** Screenshot-Vorschau im Detail-Panel (§3.5).
+- **S11:** Tokenizer (`selectorTokens.ts`) kennt `~=` und den Schwellwert; das Attribut-Panel bietet `~=` in der Operator-Auswahl und
+  zeigt bei `fuzzy` ein Zahlenfeld für den Schwellwert (0.05er-Schritte, leer = 0.8).
+- **S12a:** Tokenizer kennt `:<relation>(…)` mit verschachteltem Anker-Selektor (nachsichtig wie bisher, Semantik nur vom Daemon).
+- **S12b:** Attribut-Panel zeigt pro Segment die Anker (Checkbox, Relation, Anker-Text, `maxDistance`, Entfernen) und „Pick anchor“:
+  Picker starten → `selector.anchor { elementId: Segment-Element, anchorElementId: gepickt, contextElementId: voriges verwendetes
+  Segment }` → Anker ins Modell → `selector.build` → entprellte Validierung (wie AK7). Validate zeigt die Anker-Zählung pro Segment.
+  Der Text entsteht weiter nur über `selector.build`.
+
+## 9. Python-Client `uix-client` (S13)
+### 9.1 Paket
+- Verzeichnis `python/` mit `pyproject.toml` (Build-Backend `setuptools`, nur zur Build-Zeit), Distributionsname **`uix-client`**,
+  Import-Name **`uix`**, `requires-python = ">=3.11"`, **keine** Laufzeit-Abhängigkeiten, `py.typed`. Installierbar per
+  `pip install ./python`. Keine Veröffentlichung auf PyPI in Phase 2.
+- Layout: `src/uix/__init__.py` (öffentliche API), `_pipe.py` (Transport), `_client.py`, `_discovery.py`, `_autostart.py`,
+  `errors.py`, `waiting.py`, `pytest.py` (opt-in Plugin), `_generated/protocol.py` und `_generated/methods.py` (generiert, eingecheckt,
+  nie von Hand editieren); Tests unter `python/tests/`.
+
+### 9.2 Transport
+- Named Pipe per `ctypes` (`CreateFileW` mit `FILE_FLAG_OVERLAPPED`, `ReadFile`/`WriteFile` overlapped, `WaitForSingleObject`/
+  `GetOverlappedResult`, `CancelIoEx`): Ein synchroner Handle würde Lesen und Schreiben serialisieren (ein blockierendes `ReadFile` im
+  Leser-Thread blockiert jedes `WriteFile`), dann gingen weder Notifications noch `$/cancelRequest`. Kein privates `_winapi`, kein asyncio.
+- Eine **persistente** Verbindung pro `Client`, ein Leser-Thread zerlegt NDJSON-Zeilen (UTF-8) und verteilt Antworten (per `id`) und
+  Notifications. Gesendet wird kompakt (`separators=(",", ":")`, `ensure_ascii=False`), nie mit Zeilenumbrüchen.
+- **Discovery** wie `tools/smoke.py`: `UIX_PIPE` vor `%LOCALAPPDATA%\Uix\daemon.json`; `ERROR_PIPE_BUSY` → kurz warten und erneut
+  versuchen. Danach `system.hello` mit Versionsprüfung (`ProtocolVersionError`).
+- **Autostart** (Default an): `uix.exe` aus `UIX_EXE`, sonst `PATH`, sonst `artifacts/bin/Uix.Cli/debug/uix.exe` relativ zu einem
+  übergebenen Repo-Pfad; Start von `uix daemon --background` mit `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW`,
+  `close_fds=True` und stdio auf `DEVNULL` (keine geerbten Handles), danach Warten auf die Discovery (Budget 10 s).
+
+### 9.3 API und Typen
+- Synchrone API: `Client.connect(autostart=True, timeout=10.0, pipe=None, client_name="uix-python")`, Kontextmanager, `close()`.
+  Generierte, typisierte Methoden pro Protokollmethode (`client.selector_validate(text, *, timeout_ms=None, max_results=None, …)` →
+  `SelectorValidateResult`), dazu generisch `client.call(method, params, *, timeout=None, cancel=None)`.
+- Notifications: `client.on_notification(callback)` bzw. `client.notifications()` (Queue); Callbacks laufen auf dem Leser-Thread und
+  müssen kurz sein (dokumentiert).
+- **Typen** generiert von `tools/SchemaExport` aus `protocol/schema/*.json` (C#-Generator, kein Node): `@dataclass(frozen=True, slots=True,
+  kw_only=True)` mit snake_case-Feldern, `from_dict`/`to_dict` (camelCase auf dem Wire), optionale Felder `T | None = None` (beim Senden
+  weggelassen). String-Enums als `StrEnum`; **unbekannte Enum-Werte** bleiben als `str` erhalten, unbekannte Felder werden ignoriert
+  (§2). Kopfzeile mit dem SHA-256 der Schema-Dateien wie beim TS; `--check` und Contract-Test „generiert == eingecheckt“.
+  `PROTOCOL_VERSION` und die Fehlercodes kommen aus `methods.json`.
+- Helfer: `ElementScreenshotResult.png_bytes()` dekodiert `data`.
+
+### 9.4 Fehler und Abbruch
+- `UixError(code, message, data)` als Basis; generiert pro Fehlercode: `InvalidParamsError`, `SelectorSyntaxError` (`start`, `end`,
+  `expected`), `ElementStaleError`, **`UixTimeoutError`** (kein Schatten von Pythons `TimeoutError`; `client_side: bool`),
+  `AccessDeniedError`, `PickerBusyError`, `NotFoundError`, `UnsupportedTechError`, `NotCapturableError`. Dazu `RequestCancelledError`,
+  `ConnectionLostError`, `DaemonNotFoundError`, `ProtocolVersionError`. Unbekannte Codes → `UixError`.
+- **Abbruch:** `timeout=` (Sekunden) und `cancel=` (`threading.Event`) pro Aufruf. Läuft eines davon ab, schickt der Client
+  `$/cancelRequest` und wirft **sofort** (`UixTimeoutError(client_side=True)` bzw. `RequestCancelledError`), ohne auf die Antwort zu
+  warten (Lehre aus S9); eine spätere Antwort wird verworfen. Verbindungsende → alle offenen Aufrufe `ConnectionLostError`.
+
+### 9.5 Warten (`wait_for`) und pytest
+- `client.wait_for(selector, *, timeout=10.0, interval=0.1, max_interval=1.0, unique=False) -> NodeSummary` pollt `selector.validate`
+  (UIA-Events sind verschoben) mit wachsendem Intervall, bis es mindestens einen (bei `unique=True` genau einen) Treffer gibt, und liefert
+  den ersten. `client.wait_for_gone(selector, *, timeout=10.0, …)` wartet auf 0 Treffer. Bei Ablauf: `WaitTimeoutError`
+  (Unterklasse von `UixTimeoutError`) mit dem letzten Ergebnis (Trefferzahl, Kandidaten pro Segment, Diagnosen) in der Meldung.
+  Syntax- und semantische Fehler werden sofort geworfen, nicht gepollt.
+- `uix.pytest` (opt-in per `pytest_plugins = ["uix.pytest"]`, kein `pytest11`-Entry-Point): Fixture `uix_client` (Session-Scope,
+  Autostart) und Marker-freie Helfer. pytest ist reine Dev-Abhängigkeit (MIT).
+- Tests: Kern-Tests mit `unittest` (Standardbibliothek) gegen den `TestDaemon` mit Fake-Plattform (von einem .NET-Test gestartet, Pipe per
+  `UIX_PIPE`) und als Desktop-Test gegen die TestApp; die Tests von `uix.pytest` laufen nur, wenn pytest installiert ist.
+
+## 10. Akzeptanzkriterien Phase 2
+- **AK-S1 Screenshot:** `uix screenshot` einer Farbfläche der WPF-TestApp liefert ein PNG mit den erwarteten Farben in allen vier
+  Quadranten (Ausrichtung geprüft), auch mit aktivem Highlight genau darüber (Overlay nicht im Bild); `maxDimension` wird eingehalten;
+  Verdeckung wird als `occluded` gemeldet. Manuell zusätzlich auf zwei Monitoren mit 100 %/150 % DPI.
+- **AK-S2 MCP:** `uix_element_screenshot` liefert ein `ImageContent` (`image/png`) und einen Text; `structuredContent` enthält kein `data`.
+  Manuell: Claude Code zeigt bzw. beschreibt das Bild.
+- **AK-S3 Inspector:** Die Auswahl eines Elements zeigt die Vorschau; die Build-CSP ist unverändert.
+- **AK-F1 Fuzzy:** `~=` findet Tippfehler- und Umlautvarianten der TestApp-Beschriftungen mit dem Default 0.8 und verfehlt deutlich
+  andere Texte; Schwellwert und ` i` wirken wie spezifiziert; Panel und Tokenizer kennen `~=`.
+- **AK-F2 Kompatibilität:** Alle bestehenden Parser-, Matcher-, Generator- und Contract-Tests bleiben unverändert grün (v1-Selektoren:
+  gleiche Treffer, gleiche Reihenfolge, gleiche kanonische Form).
+- **AK-A1 Anker:** `edit:right-of(text[name="…"])` und `edit:below(…)` treffen die namenlosen Felder des TestApp-Formulars eindeutig; der
+  Generator erzeugt dafür `labeledby` (wo gesetzt) bzw. Anker statt reinem `:nth(n)`; AK3 (SPEC §4) bleibt erfüllt.
+- **AK-A2 Anker-Pick:** Im Inspector fügt „Pick anchor“ einen Anker hinzu; der Text aktualisiert sich in ≤ 100 ms, die Validierung folgt.
+- **AK-P1 Python:** In einem frischen venv installiert `pip install ./python` ohne weitere Pakete; ein Skript verbindet sich (mit
+  Autostart), validiert, wartet per `wait_for`, nimmt einen Screenshot auf und erhält typisierte Exceptions (`SelectorSyntaxError` mit
+  Position, `ElementStaleError`). Ein abgebrochener Aufruf kehrt in ≤ 100 ms zurück, auch wenn der Daemon nicht antwortet.
+- **AK-P2 Typen:** Die generierten Python-Typen entsprechen dem Schema (Contract-Test, `--check`).
+
+## 11. Nicht-funktionale Anforderungen (zusätzlich zu SPEC §8)
+- `element.screenshot` für einen Full-HD-Bereich inklusive PNG ≤ 300 ms (Richtwert, gemessen in S10), kleine Elemente ≤ 50 ms.
+- Fuzzy: 10 000 Vergleiche von Werten mit 64 Zeichen ≤ 100 ms (Core-Test).
+- Anker: höchstens ein zusätzlicher Treiberaufruf pro Kontext und Anker-Pseudo; Generator-Budgets unverändert.
+- Python: `Client.connect` gegen einen laufenden Daemon ≤ 200 ms.
+
+## 12. Definition of Done Phase 2
+Alle Slices S10, S11, S12a, S12b, S13 umgesetzt; AK-S1…AK-P2 automatisiert abgesichert, soweit möglich; Unit-, Contract-, Web-,
+Desktop- und CLI-Tests grün; rein visuelle Prüfungen in `docs/manual-tests.md` gesammelt (manueller Endtest am Ende, zusammen mit dem
+offenen Endtest von Phase 1); `SPEC.md`, `docs/ARCHITECTURE.md` und `CLAUDE.md` entsprechen dem Code.
+
+## 13. Offene Fragen
+- Ob `WDA_EXCLUDEFROMCAPTURE` mit Color-Key-Layered-Windows zuverlässig wirkt, entscheidet der Desktop-Test in S10 (sonst Fallback §3.1).
+- Ob Claude Code `ImageContent` aus MCP-Tools an das Modell gibt, wird im manuellen Endtest bestätigt (S10-Eintrag in `manual-tests.md`).
+- Kosten von `labeledby` in großen Formularen (zusätzlicher Roundtrip pro Element mit `LabeledBy`) – gemessen in S12a.

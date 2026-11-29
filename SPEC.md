@@ -1,5 +1,5 @@
 # SPEC – Uix Phase 1 (MVP) & Phase 1.5 (MCP)
-Status: v0.7 · 2026-11-29 · Basis für die Umsetzung (Phase 1 umgesetzt bis S8, Phase 1.5 in S9)
+Status: v0.7 · 2026-11-29 · Basis für die Umsetzung (Phase 1 umgesetzt bis S8, Phase 1.5 in S9; Phase 2 in `docs/SPEC-PHASE2.md`)
 
 ## 1. Vision & Abgrenzung
 Uix ist ein moderner UI-Explorer und Selector-Daemon. Er macht UI-Elemente beliebiger Desktop-Technologien
@@ -340,7 +340,9 @@ Uix.TestApp.Wpf, Uix.TestApp.WinForms, Notepad, Rechner (UWP), Datei-Explorer, E
 – jeweils auf zwei Monitoren mit 100 % und 150 % DPI.
 
 ## 11. Roadmap (unverbindlich)
-- **Phase 2:** Python-Client-Paket, UIA-Events für Auto-Refresh, Screenshots von Elementen, Selektor-Robustheit (Anker, Fuzzy-Match)
+- **Phase 2 (verbindlich spezifiziert in `docs/SPEC-PHASE2.md`):** Element-Screenshots (S10), Fuzzy-Match `~=` (S11), räumliche Anker
+  und `labeledby` (S12a/S12b), Python-Client-Paket `uix-client` (S13)
+- **Später (aus Phase 2 verschoben):** UIA-Events für Auto-Refresh
 - **Phase 3:** Weitere Treiber (MSAA/IA2, Java Access Bridge, Chromium/CDP, SAP GUI Scripting), Technologie-Wechsel per `tech::` (§5.3)
 - **Phase 4 (offen):** Aktions-API (click/type/invoke) mit Sicherheitsmodell
 
