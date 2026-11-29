@@ -1,0 +1,390 @@
+using System.Diagnostics;
+using System.Text.Json.Nodes;
+using Uix.Daemon.Tests.Fakes;
+using Uix.Tests.Shared;
+using Uix.Tests.Shared.Mcp;
+
+namespace Uix.Mcp.Tests;
+
+/// <summary>
+/// <see cref="McpHost"/> end to end in this process: MCP over anonymous pipes → <c>Uix.Client</c> → real daemon RPC server
+/// on a fake platform (no hooks, no UIA). Covers the tools, limits, errors, the pick and the lifetime rules of S9.
+/// </summary>
+public sealed class McpServerTests : IAsyncDisposable
+{
+    private readonly TestDaemon _daemon = new();
+    private InProcessMcp? _mcp;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task Initialize_reports_the_server_its_tools_capability_and_usage_instructions()
+    {
+        await StartAsync();
+        var result = _mcp!.InitializeResult;
+        Assert.Equal("uix", result.GetProperty("serverInfo").GetProperty("name").GetString());
+        Assert.True(result.GetProperty("capabilities").TryGetProperty("tools", out _));
+        var instructions = result.GetProperty("instructions").GetString()!;
+        Assert.Contains("uix_selector_validate", instructions);
+        Assert.True(instructions.Length < 4096, "Claude Code truncates server instructions at 4096 characters");
+    }
+
+    [Fact]
+    public async Task Tools_list_has_the_tools_of_spec_7_2_with_annotations()
+    {
+        var client = await StartAsync();
+        var tools = await client.ListToolsAsync(Ct);
+        Assert.Equal(
+            ["uix_element_from_point", "uix_element_properties", "uix_highlight", "uix_highlight_clear", "uix_pick",
+             "uix_selector_build", "uix_selector_generate", "uix_selector_validate", "uix_tree_ancestors", "uix_tree_children",
+             "uix_tree_roots"],
+            tools.Select(t => t.GetProperty("name").GetString()).Order(StringComparer.Ordinal));
+        foreach (var tool in tools)
+        {
+            var name = tool.GetProperty("name").GetString();
+            Assert.False(string.IsNullOrWhiteSpace(tool.GetProperty("description").GetString()));
+            Assert.Equal(name != "uix_pick", tool.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean());
+            Assert.False(tool.GetProperty("annotations").GetProperty("destructiveHint").GetBoolean());
+        }
+
+        Assert.Empty(client.WireViolations);
+    }
+
+    [Fact]
+    public async Task Tree_children_pages_with_a_small_default_and_says_how_to_continue()
+    {
+        _daemon.Elements.ChildCount = 120;
+        var client = await StartAsync();
+
+        var roots = await client.CallToolAsync("uix_tree_roots", ct: Ct);
+        Assert.False(roots.IsError, roots.Text);
+        Assert.Contains("e:1 pane \"Desktop 1\" class=\"#32769\"", roots.Text);
+        Assert.Contains("uix_tree_children with elementId=e:1", roots.Text);
+
+        var page = await client.CallToolAsync("uix_tree_children", new JsonObject { ["elementId"] = FakeElementService.WindowId }, ct: Ct);
+        Assert.False(page.IsError, page.Text);
+        Assert.StartsWith("Children 1-50 of 120 of e:2 (control view):", page.Text);
+        Assert.Contains("e:100 button \"Element 0\" aid=\"el0\" rect=0,0,80,100 fake.exe pid=4242", page.Text);
+        Assert.Contains("70 more: call uix_tree_children again with offset=50.", page.Text);
+        Assert.Equal(50, page.Structured!.Value.GetProperty("nodes").GetArrayLength());
+        Assert.Equal(120, page.Structured.Value.GetProperty("total").GetInt32());
+
+        var last = await client.CallToolAsync("uix_tree_children",
+            new JsonObject { ["elementId"] = FakeElementService.WindowId, ["offset"] = 100, ["view"] = "raw" }, ct: Ct);
+        Assert.StartsWith("Children 101-120 of 120 of e:2 (raw view):", last.Text);
+        Assert.DoesNotContain("more", last.Text);
+        Assert.Contains(_daemon.Elements.Calls, c => c is { Method: "children", View: Protocol.Dtos.TreeView.Raw });
+    }
+
+    [Fact]
+    public async Task Invalid_arguments_are_tool_errors_the_model_can_correct()
+    {
+        var client = await StartAsync();
+
+        var tooMany = await client.CallToolAsync("uix_tree_children", new JsonObject { ["elementId"] = "e:2", ["limit"] = 501 }, ct: Ct);
+        Assert.True(tooMany.IsError);
+        Assert.Contains("limit must be between 1 and 500 (got 501)", tooMany.Text);
+
+        var unknown = await client.CallToolAsync("uix_tree_children", new JsonObject { ["elementId"] = "e:2", ["depth"] = 3 }, ct: Ct);
+        Assert.True(unknown.IsError);
+        Assert.Contains("Invalid arguments for uix_tree_children", unknown.Text);
+        Assert.Contains("depth", unknown.Text);
+
+        var missing = await client.CallToolAsync("uix_element_properties", ct: Ct);
+        Assert.True(missing.IsError);
+        Assert.Contains("elementId", missing.Text);
+
+        var badEnum = await client.CallToolAsync("uix_tree_roots", new JsonObject { ["view"] = "everything" }, ct: Ct);
+        Assert.True(badEnum.IsError);
+
+        var protocol = await client.CallToolAsync("uix_element_properties", new JsonObject { ["elementId"] = "bogus" }, ct: Ct);
+        Assert.True(protocol.IsError);
+        Assert.StartsWith("InvalidParams: ", protocol.Text);
+
+        var response = await client.RequestAsync("tools/call", new JsonObject { ["name"] = "uix_click", ["arguments"] = new JsonObject() }, ct: Ct);
+        Assert.Equal(-32602, response.GetProperty("error").GetProperty("code").GetInt32());
+        Assert.Empty(client.WireViolations);
+    }
+
+    [Fact]
+    public async Task Validate_reports_count_segments_and_truncation_with_a_small_default()
+    {
+        _daemon.Elements.ChildCount = 30;
+        var client = await StartAsync();
+        var result = await client.CallToolAsync("uix_selector_validate", new JsonObject { ["text"] = "window[aid=\"FakeWindow\"] > button" }, ct: Ct);
+        Assert.False(result.IsError, result.Text);
+        Assert.Matches(@"^30 matches in \d+ ms\.", result.Text);
+        Assert.Contains("Candidates per segment: window[aid=\"FakeWindow\"] -> 1 | button -> 30", result.Text);
+        Assert.Contains("First 20 of 30 matches:", result.Text);
+        Assert.Contains("10 more not shown: make the selector more specific or raise maxResults (at most 200).", result.Text);
+        var structured = result.Structured!.Value;
+        Assert.Equal(30, structured.GetProperty("count").GetInt32());
+        Assert.True(structured.GetProperty("truncated").GetBoolean());
+        Assert.Equal(20, structured.GetProperty("matches").GetArrayLength());
+
+        var none = await client.CallToolAsync("uix_selector_validate", new JsonObject { ["text"] = "window > edit" }, ct: Ct);
+        Assert.False(none.IsError);
+        Assert.Contains("0 matches", none.Text);
+        Assert.Contains("the first segment with 0 candidates", none.Text);
+    }
+
+    [Fact]
+    public async Task Syntax_errors_name_the_position_with_a_caret_and_the_syntax()
+    {
+        var client = await StartAsync();
+        var result = await client.CallToolAsync("uix_selector_validate", new JsonObject { ["text"] = "window[aid=\"x\" >> button" }, ct: Ct);
+        Assert.True(result.IsError);
+        Assert.Contains("SelectorSyntax: the selector does not parse.", result.Text);
+        Assert.Contains("error SyntaxError at 15-", result.Text);
+        Assert.Contains("  window[aid=\"x\" >> button\n" + new string(' ', 17) + "^", result.Text.ReplaceLineEndings("\n"));
+        Assert.Contains("Selector syntax (CSS-like)", result.Text);
+    }
+
+    [Fact]
+    public async Task Semantic_errors_are_tool_errors_with_diagnostics()
+    {
+        var client = await StartAsync();
+        var result = await client.CallToolAsync("uix_selector_validate", new JsonObject { ["text"] = "window[color=\"red\"]" }, ct: Ct);
+        Assert.True(result.IsError, result.Text);
+        Assert.Contains("error UnknownKey at 7-12", result.Text);
+    }
+
+    [Fact]
+    public async Task Stale_elements_are_reported_with_what_to_do_next()
+    {
+        var client = await StartAsync();
+        var result = await client.CallToolAsync("uix_element_properties", new JsonObject { ["elementId"] = "e:9999" }, ct: Ct);
+        Assert.True(result.IsError);
+        Assert.StartsWith("ElementStale: ", result.Text);
+        Assert.Contains("look it up again", result.Text);
+        Assert.Null(result.Structured);
+    }
+
+    [Fact]
+    public async Task Properties_path_point_generate_build_and_highlight_proxy_the_protocol()
+    {
+        var client = await StartAsync();
+
+        var properties = await client.CallToolAsync("uix_element_properties", new JsonObject { ["elementId"] = "e:101" }, ct: Ct);
+        Assert.Contains("AutomationId: el0", properties.Text);
+        Assert.Contains("Patterns: Invoke", properties.Text);
+
+        var path = await client.CallToolAsync("uix_tree_ancestors", new JsonObject { ["elementId"] = "e:101" }, ct: Ct);
+        Assert.Contains("Path from the desktop to e:101 (3 levels):", path.Text);
+        Assert.Contains("\n    e:101 button \"Element 1\"", path.Text.ReplaceLineEndings("\n"));
+
+        var point = await client.CallToolAsync("uix_element_from_point", new JsonObject { ["x"] = 5, ["y"] = 250 }, ct: Ct);
+        Assert.Contains("Element at 5,250:\ne:102 button \"Element 2\"", point.Text);
+
+        var generated = await client.CallToolAsync("uix_selector_generate", new JsonObject { ["elementId"] = "e:101" }, ct: Ct);
+        Assert.False(generated.IsError, generated.Text);
+        Assert.StartsWith("Selector for e:101 (unique, validated):", generated.Text);
+        var model = generated.Structured!.Value.GetProperty("model");
+        var selector = generated.Structured.Value.GetProperty("text").GetString()!;
+        Assert.Contains("aid=\"el1\"", selector);
+
+        var built = await client.CallToolAsync("uix_selector_build", new JsonObject { ["model"] = JsonNode.Parse(model.GetRawText()) }, ct: Ct);
+        Assert.False(built.IsError, built.Text);
+        Assert.Equal($"Selector: {selector}", built.Text);
+
+        var highlight = await client.CallToolAsync("uix_highlight", new JsonObject
+        {
+            ["targets"] = new JsonArray(new JsonObject { ["elementId"] = "e:101" }, new JsonObject { ["rect"] = new JsonObject { ["x"] = 1, ["y"] = 2, ["width"] = 3, ["height"] = 4 } }),
+            ["color"] = "#FF0000",
+            ["durationMs"] = 5000,
+        }, ct: Ct);
+        Assert.False(highlight.IsError, highlight.Text);
+        Assert.Matches("^Highlight h:\\d+ shows 2 targets for 5000 ms", highlight.Text);
+        Assert.Equal(2, _daemon.Highlight.Visible.Count);
+
+        var cleared = await client.CallToolAsync("uix_highlight_clear", ct: Ct);
+        Assert.Equal("Highlight cleared.", cleared.Text);
+        await Wait.UntilAsync(() => _daemon.Highlight.Visible.Count == 0);
+        Assert.Empty(client.WireViolations);
+    }
+
+    [Fact]
+    public async Task Pick_returns_the_clicked_element_with_path_and_selector()
+    {
+        var client = await StartAsync();
+        var pick = client.CallToolAsync("uix_pick", ct: Ct);
+        var input = await PickerInputAsync();
+        input.Move(5, 150);
+        input.Click(5, 150);
+
+        var result = await pick;
+        Assert.False(result.IsError, result.Text);
+        Assert.StartsWith("Picked: e:101 button \"Element 1\" aid=\"el1\"", result.Text);
+        Assert.Contains("Path: window \"Fake App\" > button \"Element 1\"", result.Text);
+        Assert.Contains("Selector (unique, validated): ", result.Text);
+        Assert.Equal("el1", result.Structured!.Value.GetProperty("node").GetProperty("aid").GetString());
+        Assert.True(result.Structured.Value.GetProperty("unique").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Pick_cancelled_by_the_user_or_after_the_timeout_is_reported_and_leaves_no_picker()
+    {
+        var client = await StartAsync();
+        var pick = client.CallToolAsync("uix_pick", ct: Ct);
+        (await PickerInputAsync()).Escape();
+        var cancelled = await pick;
+        Assert.True(cancelled.IsError);
+        Assert.Contains("The user cancelled the pick (Esc)", cancelled.Text);
+
+        var sw = Stopwatch.StartNew();
+        var timedOut = await client.CallToolAsync("uix_pick", new JsonObject { ["timeoutMs"] = 1000 }, ct: Ct);
+        Assert.True(timedOut.IsError);
+        Assert.Contains("Nothing was picked within 1 s, so the picker was cancelled.", timedOut.Text);
+        Assert.InRange(sw.Elapsed, TimeSpan.FromSeconds(0.9), TimeSpan.FromSeconds(5));
+        await Wait.UntilAsync(() => !_daemon.Server.Picker.IsActive && _daemon.Platform.Input!.Stopped);
+
+        var tooShort = await client.CallToolAsync("uix_pick", new JsonObject { ["timeoutMs"] = 10 }, ct: Ct);
+        Assert.True(tooShort.IsError);
+        Assert.Contains("timeoutMs must be between 1000 and 300000", tooShort.Text);
+    }
+
+    [Fact]
+    public async Task Only_one_pick_runs_at_a_time()
+    {
+        var client = await StartAsync();
+        var first = client.CallToolAsync("uix_pick", ct: Ct);
+        var input = await PickerInputAsync();
+        var second = await client.CallToolAsync("uix_pick", ct: Ct);
+        Assert.True(second.IsError);
+        Assert.Contains("A pick is already running", second.Text);
+        input.Escape();
+        Assert.True((await first).IsError);
+    }
+
+    [Fact]
+    public async Task Eof_during_a_pick_ends_the_server_at_once_and_the_daemon_ends_the_picker()
+    {
+        var client = await StartAsync();
+        await client.SendRequestAsync("tools/call", new JsonObject { ["name"] = "uix_pick", ["arguments"] = new JsonObject() }, Ct);
+        var input = await PickerInputAsync();
+
+        var sw = Stopwatch.StartNew();
+        await client.CloseInputAsync();
+        Assert.Equal(0, await _mcp!.Run.WaitAsync(TimeSpan.FromSeconds(5), Ct));
+        Assert.True(sw.Elapsed < TimeSpan.FromMilliseconds(500), $"server needed {sw.ElapsedMilliseconds} ms after EOF");
+        await Wait.UntilAsync(() => input.Stopped && !_daemon.Server.Picker.IsActive, because: "hooks and overlay must go with the connection");
+        await Wait.UntilAsync(() => _daemon.Server.ConnectedClients == 0);
+    }
+
+    [Fact]
+    public async Task Eof_cancels_a_running_request_also_inside_the_daemon()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _daemon.Elements.BeforeFind = async (_, ct) =>
+        {
+            started.TrySetResult();
+            try
+            {
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                cancelled.TrySetResult();
+                throw;
+            }
+        };
+        var client = await StartAsync();
+        await client.SendRequestAsync("tools/call", new JsonObject
+        {
+            ["name"] = "uix_selector_validate",
+            ["arguments"] = new JsonObject { ["text"] = ">> button", ["timeoutMs"] = 60000 },
+        }, Ct);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+
+        var sw = Stopwatch.StartNew();
+        await client.CloseInputAsync();
+        Assert.Equal(0, await _mcp!.Run.WaitAsync(TimeSpan.FromSeconds(5), Ct));
+        Assert.True(sw.Elapsed < TimeSpan.FromMilliseconds(500), $"server needed {sw.ElapsedMilliseconds} ms after EOF");
+        await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(3), Ct); // not only after its 60 s timeout
+    }
+
+    [Fact]
+    public async Task A_stopped_daemon_is_reported_once_and_the_next_call_connects_again()
+    {
+        var client = await StartAsync();
+        Assert.False((await client.CallToolAsync("uix_tree_roots", ct: Ct)).IsError);
+
+        await _daemon.DisposeAsync();
+        await Task.Delay(100, Ct);
+        var lost = await client.CallToolAsync("uix_tree_roots", timeout: TimeSpan.FromSeconds(10), ct: Ct);
+        Assert.True(lost.IsError);
+        Assert.Contains("The Uix daemon has stopped (connection lost)", lost.Text);
+        Assert.Contains("no longer valid", lost.Text);
+
+        var unreachable = await client.CallToolAsync("uix_tree_roots", timeout: TimeSpan.FromSeconds(10), ct: Ct);
+        Assert.True(unreachable.IsError);
+        Assert.Contains("The Uix daemon is not reachable", unreachable.Text);
+
+        await using var second = new TestDaemon(_daemon.PipeName);
+        var again = await client.CallToolAsync("uix_tree_roots", ct: Ct);
+        Assert.False(again.IsError, again.Text);
+        Assert.Empty(client.WireViolations);
+    }
+
+    [Fact]
+    public async Task A_daemon_that_stops_during_a_call_gives_a_clear_error_instead_of_hanging()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _daemon.Elements.BeforeFind = async (_, ct) =>
+        {
+            started.TrySetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+        };
+        var client = await StartAsync();
+        var call = client.CallToolAsync("uix_selector_validate", new JsonObject { ["text"] = ">> button", ["timeoutMs"] = 60000 }, ct: Ct);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+
+        var sw = Stopwatch.StartNew();
+        await _daemon.DisposeAsync();
+        var result = await call.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        Assert.True(result.IsError);
+        Assert.Contains("The Uix daemon has stopped", result.Text);
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(3), $"took {sw.Elapsed.TotalSeconds:0.0} s");
+    }
+
+    [Fact]
+    public async Task Without_a_daemon_and_auto_start_the_call_says_so()
+    {
+        await using var mcp = await InProcessMcp.StartAsync($"uix.test.none.{Guid.NewGuid():N}", Ct);
+        var result = await mcp.Client.CallToolAsync("uix_tree_roots", ct: Ct);
+        Assert.True(result.IsError);
+        Assert.Contains("The Uix daemon is not reachable: No Uix daemon is listening", result.Text);
+    }
+
+    [Fact]
+    public async Task Initialize_and_tools_list_never_connect_to_the_daemon()
+    {
+        var client = await StartAsync();
+        await client.ListToolsAsync(Ct);
+        await Task.Delay(100, Ct);
+        Assert.Equal(0, _daemon.Server.ConnectedClients);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_mcp is not null)
+        {
+            await _mcp.DisposeAsync();
+        }
+
+        await _daemon.DisposeAsync();
+    }
+
+    private async Task<McpTestClient> StartAsync()
+    {
+        _mcp = await InProcessMcp.StartAsync(_daemon.PipeName, Ct);
+        return _mcp.Client;
+    }
+
+    private async Task<FakeInput> PickerInputAsync()
+    {
+        await Wait.UntilAsync(() => _daemon.Platform.Input is { Stopped: false } && _daemon.Server.Picker.IsActive, because: "picker should start");
+        return _daemon.Platform.Input!;
+    }
+}

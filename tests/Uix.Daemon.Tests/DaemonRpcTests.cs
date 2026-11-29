@@ -15,13 +15,14 @@ public sealed class DaemonRpcTests : IAsyncDisposable
 {
     private readonly string _pipe = $"uix.test.{Guid.NewGuid():N}";
     private readonly FakePickerPlatform _platform = new();
+    private readonly FakeElementService _elements = new();
     private readonly DaemonServer _server;
     private readonly Task _run;
     private readonly StringWriter _logText = new();
 
     public DaemonRpcTests()
     {
-        _server = new DaemonServer(new DaemonServerOptions(_pipe, "9.9.9-test", ["uia"], ["picker"]), _platform, new FakeElementService(),
+        _server = new DaemonServer(new DaemonServerOptions(_pipe, "9.9.9-test", ["uia"], ["picker"]), _platform, _elements,
             new TextWriterLog(TextWriter.Synchronized(_logText)));
         _run = _server.RunAsync(CancellationToken.None);
     }
@@ -217,6 +218,35 @@ public sealed class DaemonRpcTests : IAsyncDisposable
         await run.WaitAsync(TimeSpan.FromSeconds(5), Ct);
         await disposal!.WaitAsync(TimeSpan.FromSeconds(5), Ct);
         await Wait.UntilAsync(() => server.ConnectedClients == 0, because: "the late session must be gone");
+    }
+
+    /// <summary>S9 regression: a client that goes away (uix mcp at stdin EOF) must not leave its requests running.</summary>
+    [Fact]
+    public async Task Requests_of_a_client_that_disconnects_are_cancelled()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _elements.BeforeFind = async (_, ct) =>
+        {
+            started.TrySetResult();
+            try
+            {
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                cancelled.TrySetResult();
+                throw;
+            }
+        };
+        var client = await ConnectAsync();
+        var call = client.SelectorValidateAsync(new SelectorValidateParams { Text = ">> button", TimeoutMs = 60000 }, CancellationToken.None);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+
+        await client.DisposeAsync();
+        await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(3), Ct); // not only after the 60 s selector timeout
+        await Assert.ThrowsAnyAsync<Exception>(() => call);
+        await Wait.UntilAsync(() => _server.ConnectedClients == 0);
     }
 
     [Fact]

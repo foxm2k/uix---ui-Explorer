@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsTestProject>true</IsTestProject>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <!-- Shared/TestSupport.cs defines the Desktop collection; this project has no desktop tests (fake platform only). -->
+    <NoWarn>$(NoWarn);xUnit1073</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Uix.Mcp\Uix.Mcp.csproj" />
+    <!-- Tests host a real daemon RPC server with a fake platform (Uix.Mcp itself must not reference it). -->
+    <ProjectReference Include="..\..\src\Uix.Daemon\Uix.Daemon.csproj" />
+    <ProjectReference Include="..\..\src\Uix.Client\Uix.Client.csproj" />
+    <!-- Build order only: the stdio tests run artifacts/bin/Uix.Cli/<pivot>/uix.exe mcp against the test daemon. -->
+    <ProjectReference Include="..\..\src\Uix.Cli\Uix.Cli.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\**\*.cs" Link="Shared\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="..\Uix.Daemon.Tests\Fakes\Fakes.cs" Link="Fakes\Fakes.cs" />
+  </ItemGroup>
+</Project>

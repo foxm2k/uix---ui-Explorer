@@ -16,5 +16,6 @@ root.Subcommands.Add(SelectorCommands.Highlight());
 root.Subcommands.Add(SelectorCommands.Generate());
 root.Subcommands.Add(StatusCommand.Create());
 root.Subcommands.Add(StopCommand.Create());
+root.Subcommands.Add(McpCommand.Create());
 
 return await root.Parse(args).InvokeAsync();

@@ -17,6 +17,10 @@ internal sealed class ClientSession : IPickerClient, IAsyncDisposable
         Id = id;
         _stream = stream;
         _rpc = UixServerRpc.Create(stream);
+
+        // A client that goes away (uix mcp at stdin EOF, a killed CLI) must not leave its requests running until their
+        // own timeouts: their cancellation tokens fire when the connection closes (S9).
+        _rpc.CancelLocallyInvokedMethodsWhenConnectionIsClosed = true;
         _rpc.AddLocalRpcTarget(new DaemonRpcTarget(this, server), new JsonRpcTargetOptions { AllowNonPublicInvocation = false });
         Completion = _rpc.Completion.ContinueWith(static _ => { }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }

@@ -34,6 +34,31 @@ public partial class SchemaExportContractTests
         Assert.Equal(UixErrorCodes.SelectorSyntax, ProtocolMethods.ErrorCodes.Single(e => e.Key == "SelectorSyntax").Value);
     }
 
+    /// <summary>S9: the MCP tool input schemas are the checked-in definitions with every <c>$ref</c> resolved.</summary>
+    [Fact]
+    public void Input_schemas_are_the_exported_definitions_with_references_inlined()
+    {
+        var defs = JsonNode.Parse(ReadNormalized(ProtocolSchema.TypesFile))!["$defs"]!.AsObject();
+        foreach (var method in ProtocolMethods.Methods)
+        {
+            var expected = Resolve(defs[method.ParamsType.Name]!, defs);
+            var actual = ProtocolSchema.BuildInputSchema(method.ParamsType);
+            Assert.True(JsonNode.DeepEquals(expected, actual), $"{method.Name}: {actual.ToJsonString()} != {expected.ToJsonString()}");
+            Assert.DoesNotContain("$ref", actual.ToJsonString());
+        }
+
+        Assert.Throws<InvalidOperationException>(() => ProtocolSchema.BuildInputSchema(typeof(Dtos.TreeView))); // not an object
+    }
+
+    private static JsonNode Resolve(JsonNode node, JsonObject defs) => node switch
+    {
+        JsonObject obj when obj["$ref"] is { } reference => Resolve(defs[reference.GetValue<string>()["#/$defs/".Length..]]!, defs),
+        JsonObject obj => new JsonObject(obj.Where(p => p.Key != "title")
+            .Select(p => KeyValuePair.Create(p.Key, p.Value is null ? null : Resolve(p.Value, defs)))),
+        JsonArray array => new JsonArray(array.Select(i => i is null ? null : Resolve(i, defs)).ToArray()),
+        _ => node.DeepClone(),
+    };
+
     [Fact]
     public void Checked_in_schema_files_are_up_to_date()
     {

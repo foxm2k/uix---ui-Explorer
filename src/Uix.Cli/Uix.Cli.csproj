@@ -12,5 +12,53 @@
   <ItemGroup>
     <ProjectReference Include="..\Uix.Daemon\Uix.Daemon.csproj" />
     <ProjectReference Include="..\Uix.Client\Uix.Client.csproj" />
+    <ProjectReference Include="..\Uix.Mcp\Uix.Mcp.csproj" />
   </ItemGroup>
+
+  <!--
+    S9: mirror of the Debug output for MCP hosts (.mcp.json → artifacts/mcp/uix.exe). Claude Code keeps `uix mcp` (and the
+    daemon it starts) running for a whole session; started from artifacts/bin they would lock uix.exe/uix.dll and every
+    build would fail. Files of a running mirror are locked too: then the mirror is left alone as a whole (no half-updated
+    mix of old and new assemblies; a message, no error) and updates on the next build after the MCP server was restarted
+    (/mcp) and its daemon stopped (uix stop).
+  -->
+  <UsingTask TaskName="UixMirrorInUse" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Directory ParameterType="System.String" Required="true" />
+      <InUse ParameterType="System.Boolean" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        InUse = false;
+        if (System.IO.Directory.Exists(Directory))
+        {
+            foreach (var file in System.IO.Directory.GetFiles(Directory, "*", System.IO.SearchOption.AllDirectories))
+            {
+                try
+                {
+                    using (System.IO.File.Open(file, System.IO.FileMode.Open, System.IO.FileAccess.ReadWrite, System.IO.FileShare.None)) { }
+                }
+                catch (System.IO.IOException) { InUse = true; break; }
+                catch (System.UnauthorizedAccessException) { InUse = true; break; }
+            }
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <Target Name="MirrorForMcp" AfterTargets="Build" Condition="'$(Configuration)' == 'Debug' And '$(SkipMcpMirror)' != 'true'">
+    <PropertyGroup>
+      <_UixMcpMirror>$(ArtifactsPath)\mcp</_UixMcpMirror>
+    </PropertyGroup>
+    <UixMirrorInUse Directory="$(_UixMcpMirror)">
+      <Output TaskParameter="InUse" PropertyName="_UixMcpMirrorInUse" />
+    </UixMirrorInUse>
+    <Message Importance="high" Condition="'$(_UixMcpMirrorInUse)' == 'true'"
+             Text="uix: artifacts/mcp is in use (uix mcp or its daemon is running) and was left unchanged. Restart the MCP server (/mcp) and run 'uix stop' to update it." />
+    <ItemGroup Condition="'$(_UixMcpMirrorInUse)' != 'true'">
+      <_UixMcpMirrorFiles Include="$(OutDir)**\*" />
+    </ItemGroup>
+    <Copy Condition="'$(_UixMcpMirrorInUse)' != 'true'" SourceFiles="@(_UixMcpMirrorFiles)"
+          DestinationFiles="@(_UixMcpMirrorFiles->'$(_UixMcpMirror)\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
 </Project>

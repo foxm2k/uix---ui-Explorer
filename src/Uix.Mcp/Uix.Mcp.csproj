@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Uix.Mcp</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="ModelContextProtocol.Core" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Invariant 5: the MCP server knows only the protocol (no Core/Driver/Daemon/Platform). -->
+    <ProjectReference Include="..\Uix.Client\Uix.Client.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Uix.Mcp.Tests" />
+  </ItemGroup>
+</Project>

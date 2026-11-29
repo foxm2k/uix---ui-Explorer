@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "uix": {
+      "type": "stdio",
+      "command": "${CLAUDE_PROJECT_DIR:-.}/artifacts/mcp/uix.exe",
+      "args": ["mcp"],
+      "env": {}
+    }
+  }
+}

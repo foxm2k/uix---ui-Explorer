@@ -107,6 +107,61 @@ public static class ProtocolSchema
     /// <summary>File content (indented, LF, trailing newline) of a schema document.</summary>
     public static string Format(JsonNode document) => document.ToJsonString(FileFormat) + "\n";
 
+    /// <summary>
+    /// Self-contained schema of one parameter object, e.g. for an MCP tool <c>inputSchema</c> (SPEC §7.2). Same exporter
+    /// and options as <see cref="BuildTypes"/>; every nested DTO/enum (<c>$ref: #/$defs/X</c> in the type schema) is
+    /// inlined, so the result needs no <c>$defs</c>. The root may be a DTO outside <c>Uix.Protocol.Dtos</c> (e.g. an
+    /// MCP-only parameter object), as long as it is a JSON object.
+    /// </summary>
+    public static JsonObject BuildInputSchema(Type parameterType)
+    {
+        ArgumentNullException.ThrowIfNull(parameterType);
+        var defs = new Dictionary<string, JsonNode>(StringComparer.Ordinal);
+        var pending = new Queue<Type>();
+        var root = Export(parameterType, pending.Enqueue);
+        while (pending.TryDequeue(out var nested))
+        {
+            if (!defs.ContainsKey(nested.Name))
+            {
+                defs[nested.Name] = Export(nested, pending.Enqueue);
+            }
+        }
+
+        if (root is not JsonObject rootObject || rootObject["type"]?.GetValue<string>() != "object")
+        {
+            throw new InvalidOperationException($"{parameterType.Name} is not exported as a JSON object.");
+        }
+
+        return (JsonObject)Inline(rootObject, defs, depth: 0);
+    }
+
+    private static JsonNode Inline(JsonNode node, IReadOnlyDictionary<string, JsonNode> defs, int depth)
+    {
+        if (depth > 32)
+        {
+            throw new InvalidOperationException("Protocol types are nested too deeply (recursive DTO?).");
+        }
+
+        switch (node)
+        {
+            case JsonObject obj when obj["$ref"] is JsonValue reference:
+                var name = reference.GetValue<string>()["#/$defs/".Length..];
+                return Inline(defs[name], defs, depth + 1);
+            case JsonObject obj:
+                var copy = new JsonObject();
+                foreach (var (key, value) in obj)
+                {
+                    copy[key] = value is null ? null : Inline(value, defs, depth);
+                }
+
+                return copy;
+            case JsonArray array:
+                return new JsonArray(array.Select(item => item is null ? null : Inline(item, defs, depth)).ToArray());
+            default:
+                return node.DeepClone();
+        }
+    }
+
     private static IEnumerable<Type> RootTypes() =>
         ProtocolMethods.Methods.SelectMany(m => new[] { m.ParamsType, m.ResultType })
             .Concat(ProtocolMethods.Notifications.Select(n => n.ParamsType))
