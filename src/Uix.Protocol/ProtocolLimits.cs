@@ -33,4 +33,14 @@ public static class ProtocolLimits
     /// <summary>Default and range of <c>highlight.show</c> <c>durationMs</c>.</summary>
     public const int DefaultHighlightDurationMs = 3000;
     public const int MaxHighlightDurationMs = 60000;
+
+    /// <summary>Largest <c>element.screenshot</c> <c>padding</c>.</summary>
+    public const int MaxScreenshotPadding = 500;
+
+    /// <summary>Range of <c>element.screenshot</c> <c>maxDimension</c>.</summary>
+    public const int MinScreenshotDimension = 16;
+    public const int MaxScreenshotDimension = 8192;
+
+    /// <summary>Largest captured area per edge (after padding and clipping).</summary>
+    public const int MaxCaptureEdge = 8192;
 }

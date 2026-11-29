@@ -35,7 +35,7 @@ public sealed class McpServerTests : IAsyncDisposable
         var client = await StartAsync();
         var tools = await client.ListToolsAsync(Ct);
         Assert.Equal(
-            ["uix_element_from_point", "uix_element_properties", "uix_highlight", "uix_highlight_clear", "uix_pick",
+            ["uix_element_from_point", "uix_element_properties", "uix_element_screenshot", "uix_highlight", "uix_highlight_clear", "uix_pick",
              "uix_selector_build", "uix_selector_generate", "uix_selector_validate", "uix_tree_ancestors", "uix_tree_children",
              "uix_tree_roots"],
             tools.Select(t => t.GetProperty("name").GetString()).Order(StringComparer.Ordinal));
@@ -201,6 +201,78 @@ public sealed class McpServerTests : IAsyncDisposable
         Assert.Equal("Highlight cleared.", cleared.Text);
         await Wait.UntilAsync(() => _daemon.Highlight.Visible.Count == 0);
         Assert.Empty(client.WireViolations);
+    }
+
+    [Fact]
+    public async Task Element_screenshot_returns_an_image_content_and_structured_content_without_data()
+    {
+        var client = await StartAsync();
+        var shot = await client.CallToolAsync("uix_element_screenshot", new JsonObject { ["elementId"] = "e:102", ["padding"] = 4 }, ct: Ct);
+
+        Assert.False(shot.IsError, shot.Text);
+        // 0,200,80,100 plus 4 px padding, clipped at the left edge of the (fake) screen.
+        Assert.Equal("Screenshot of e:102: 84x108 px PNG of the screen area 0,196,84,108 (physical pixels).", shot.Text);
+        var blocks = shot.Content!;
+        Assert.Equal(["text", "image"], blocks.Select(b => b.GetProperty("type").GetString()));
+        var image = blocks[1];
+        Assert.Equal("image/png", image.GetProperty("mimeType").GetString());
+        var png = PngTestDecoder.Decode(Convert.FromBase64String(image.GetProperty("data").GetString()!));
+        Assert.Equal((84, 108), (png.Width, png.Height));
+
+        var structured = shot.Structured!.Value;
+        Assert.False(structured.TryGetProperty("data", out _));
+        Assert.Equal("image/png", structured.GetProperty("mimeType").GetString());
+        Assert.Equal(84, structured.GetProperty("width").GetInt32());
+        Assert.False(structured.GetProperty("occluded").GetBoolean());
+
+        // The MCP default maxDimension (1568) reaches the daemon.
+        Assert.Equal(McpLimits.DefaultScreenshotDimension, _daemon.Screen.Captures.Single().MaxDimension);
+        Assert.Empty(client.WireViolations);
+    }
+
+    [Fact]
+    public async Task Element_screenshot_scales_reports_occlusion_and_takes_rectangles()
+    {
+        _daemon.Screen.ProcessAt = _ => 31337;
+        var client = await StartAsync();
+        var shot = await client.CallToolAsync("uix_element_screenshot", new JsonObject { ["elementId"] = "e:2", ["maxDimension"] = 400 }, ct: Ct);
+        Assert.False(shot.IsError, shot.Text);
+        Assert.Contains("400x300 px", shot.Text);
+        Assert.Contains("scaled by 0.5", shot.Text);
+        Assert.Contains("Occluded: another window covers part of the element", shot.Text);
+
+        var rect = await client.CallToolAsync("uix_element_screenshot",
+            new JsonObject { ["rect"] = new JsonObject { ["x"] = 10, ["y"] = 20, ["width"] = 30, ["height"] = 40 } }, ct: Ct);
+        Assert.False(rect.IsError, rect.Text);
+        Assert.StartsWith("Screenshot of the rectangle: 30x40 px", rect.Text);
+        Assert.DoesNotContain("Occluded", rect.Text);
+    }
+
+    [Theory]
+    [InlineData("""{}""", "exactly one of elementId or rect")]
+    [InlineData("""{"elementId":"e:100","rect":{"x":0,"y":0,"width":1,"height":1}}""", "exactly one of elementId or rect")]
+    [InlineData("""{"elementId":"e:100","maxDimension":4097}""", "maxDimension must be between 16 and 4096")]
+    [InlineData("""{"elementId":"e:100","padding":501}""", "padding must be between 0 and 500")]
+    [InlineData("""{"elementId":"e:100","format":"jpeg"}""", "Invalid arguments")]
+    public async Task Element_screenshot_argument_errors_are_tool_errors(string arguments, string message)
+    {
+        var client = await StartAsync();
+        var result = await client.CallToolAsync("uix_element_screenshot", JsonNode.Parse(arguments)!.AsObject(), ct: Ct);
+        Assert.True(result.IsError);
+        Assert.Contains(message, result.Text);
+        Assert.Empty(_daemon.Screen.Captures);
+    }
+
+    [Fact]
+    public async Task Element_screenshot_of_an_offscreen_element_explains_what_to_do()
+    {
+        _daemon.Elements.Offscreen.Add(3);
+        var client = await StartAsync();
+        var result = await client.CallToolAsync("uix_element_screenshot", new JsonObject { ["elementId"] = "e:103" }, ct: Ct);
+        Assert.True(result.IsError);
+        Assert.StartsWith("NotCapturable: Element e:103 is offscreen", result.Text);
+        Assert.Contains("scroll the element into view or bring its window to the front", result.Text);
+        Assert.Single(result.Content!);
     }
 
     [Fact]

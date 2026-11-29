@@ -3,6 +3,7 @@ using StreamJsonRpc;
 using Uix.Daemon.Elements;
 using Uix.Daemon.Highlight;
 using Uix.Daemon.Picker;
+using Uix.Daemon.Screenshots;
 using Uix.Daemon.Selectors;
 using Uix.Driver.Uia;
 using Uix.Platform.Windows.Overlay;
@@ -101,6 +102,50 @@ internal sealed class DaemonRpcTarget(ClientSession session, DaemonServer server
                 ?? throw new LocalRpcException($"No element at {request.X},{request.Y}.") { ErrorCode = UixErrorCodes.NotFound };
             return new ElementFromPointResult { Node = located.Node };
         });
+
+    [JsonRpcMethod(UixMethods.ElementScreenshot, UseSingleObjectParameterDeserialization = true)]
+    public Task<ElementScreenshotResult> ElementScreenshotAsync(ElementScreenshotParams request, CancellationToken cancellationToken = default)
+    {
+        if ((request.ElementId is null) == (request.Rect is null))
+        {
+            throw InvalidParams("Give exactly one of 'elementId' or 'rect'.");
+        }
+
+        if (request.ElementId is { } id)
+        {
+            RequireElementId(id);
+        }
+        else if (request.Rect is { Width: <= 0 } or { Height: <= 0 })
+        {
+            throw InvalidParams("rect width and height must be positive.");
+        }
+
+        if (request.Padding is < 0 or > ProtocolLimits.MaxScreenshotPadding)
+        {
+            throw InvalidParams($"padding must be between 0 and {ProtocolLimits.MaxScreenshotPadding}.");
+        }
+
+        if (request.MaxDimension is < ProtocolLimits.MinScreenshotDimension or > ProtocolLimits.MaxScreenshotDimension)
+        {
+            throw InvalidParams($"maxDimension must be between {ProtocolLimits.MinScreenshotDimension} and {ProtocolLimits.MaxScreenshotDimension}.");
+        }
+
+        return GuardAsync(UixMethods.ElementScreenshot, async () =>
+        {
+            try
+            {
+                return await server.Screenshots.CaptureAsync(request, cancellationToken).ConfigureAwait(false);
+            }
+            catch (NotCapturableException ex)
+            {
+                throw new LocalRpcException(ex.Message) { ErrorCode = UixErrorCodes.NotCapturable };
+            }
+            catch (InvalidScreenshotRequestException ex)
+            {
+                throw InvalidParams(ex.Message);
+            }
+        });
+    }
 
     [JsonRpcMethod(UixMethods.PickerStart, UseSingleObjectParameterDeserialization = true)]
     public async Task<EmptyResult> PickerStartAsync(PickerStartParams? request = null)

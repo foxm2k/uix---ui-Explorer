@@ -29,9 +29,10 @@ public partial class SchemaExportContractTests
     public void Error_codes_are_exported_in_declaration_order()
     {
         Assert.Equal(
-            ["InvalidParams", "SelectorSyntax", "ElementStale", "Timeout", "AccessDenied", "PickerBusy", "NotFound", "UnsupportedTech"],
+            ["InvalidParams", "SelectorSyntax", "ElementStale", "Timeout", "AccessDenied", "PickerBusy", "NotFound", "UnsupportedTech", "NotCapturable"],
             ProtocolMethods.ErrorCodes.Select(e => e.Key));
         Assert.Equal(UixErrorCodes.SelectorSyntax, ProtocolMethods.ErrorCodes.Single(e => e.Key == "SelectorSyntax").Value);
+        Assert.Equal(-32008, ProtocolMethods.ErrorCodes.Single(e => e.Key == "NotCapturable").Value);
     }
 
     /// <summary>S9: the MCP tool input schemas are the checked-in definitions with every <c>$ref</c> resolved.</summary>

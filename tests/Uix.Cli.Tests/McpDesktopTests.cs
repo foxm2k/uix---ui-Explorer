@@ -38,7 +38,7 @@ public sealed class McpDesktopTests : IDisposable
         await using var mcp = McpProcess.Start();
         var client = mcp.Client;
         await client.InitializeAsync(Ct);
-        Assert.Equal(11, (await client.ListToolsAsync(Ct)).Length);
+        Assert.Equal(12, (await client.ListToolsAsync(Ct)).Length);
 
         // AK-M2: no daemon was running; the first tool call starts it transparently.
         var found = await client.CallToolAsync("uix_selector_validate", new JsonObject { ["text"] = Button, ["highlight"] = true }, ct: Ct);

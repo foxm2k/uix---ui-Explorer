@@ -235,7 +235,7 @@ internal static class SelectorCommands
     }
 
     /// <summary><c>selector.parse</c> first: errors are printed with their position (exit 1), warnings come with the result.</summary>
-    private static async Task<bool> CheckAsync(UixClient client, string text, bool json, CancellationToken token)
+    internal static async Task<bool> CheckAsync(UixClient client, string text, bool json, CancellationToken token)
     {
         var parsed = await client.SelectorParseAsync(text, token);
         if (parsed.Diagnostics.All(d => d.Severity != DiagnosticSeverity.Error))

@@ -10,12 +10,13 @@ internal sealed class TestDaemon : IAsyncDisposable
     private readonly Task _run;
     private readonly StringWriter _log = new();
 
-    public TestDaemon(string? pipeName = null)
+    /// <param name="screenshots">Report the <c>screenshot</c> capability and capture from <see cref="Screen"/> (S10).</param>
+    public TestDaemon(string? pipeName = null, bool screenshots = false)
     {
         PipeName = pipeName ?? $"uix.test.{Guid.NewGuid():N}";
         Server = new DaemonServer(
-            new DaemonServerOptions(PipeName, "9.9.9-test", ["uia"], ["picker", "tree"]), Platform, Elements,
-            new TextWriterLog(TextWriter.Synchronized(_log)));
+            new DaemonServerOptions(PipeName, "9.9.9-test", ["uia"], screenshots ? ["picker", "tree", "screenshot"] : ["picker", "tree"]),
+            Platform, Elements, new TextWriterLog(TextWriter.Synchronized(_log)), capture: screenshots ? Screen : null);
         _run = Server.RunAsync(CancellationToken.None);
     }
 
@@ -27,6 +28,8 @@ internal sealed class TestDaemon : IAsyncDisposable
     public FakePickerPlatform Platform { get; } = new();
 
     public FakeElementService Elements { get; } = new();
+
+    public FakeScreenCapturePlatform Screen { get; } = new();
 
     public DaemonServer Server { get; }
 

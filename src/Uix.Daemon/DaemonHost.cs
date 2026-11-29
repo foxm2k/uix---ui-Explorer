@@ -24,8 +24,12 @@ public static class DaemonHost
     /// <summary>Named kernel object that marks "a daemon runs in this session" (no thread affinity, unlike a mutex).</summary>
     public const string SingleInstanceName = @"Local\Uix.Daemon.v1";
 
-    /// <summary>Feature flags reported by <c>system.hello</c> (S8: <c>pause</c> = F2 pause with <c>picker.paused</c>).</summary>
-    public static IReadOnlyList<string> Capabilities { get; } = ["picker", "tree", "properties", "selectors", "highlight", "generator", "pause"];
+    /// <summary>
+    /// Feature flags reported by <c>system.hello</c> (S8: <c>pause</c> = F2 pause with <c>picker.paused</c>; S10: <c>screenshot</c> =
+    /// <c>element.screenshot</c>).
+    /// </summary>
+    public static IReadOnlyList<string> Capabilities { get; } =
+        ["picker", "tree", "properties", "selectors", "highlight", "generator", "pause", "screenshot"];
 
     /// <summary>Capabilities of a daemon with the given backend: UIA2 adds <c>uia2</c>.</summary>
     public static IReadOnlyList<string> CapabilitiesFor(UiaAutomationKind automation) =>
@@ -55,6 +59,11 @@ public static class DaemonHost
         var pipeName = options.PipeName ?? ProtocolInfo.CurrentPipeName;
         var discoveryPath = options.DiscoveryFilePath ?? ProtocolInfo.DefaultDiscoveryFilePath;
 
+        // Pool overlays are created on demand: report a refused capture exclusion whenever it happens.
+        Action<string> exclusionRefused = title =>
+            log.Warn($"overlay window '{title}' could not be excluded from screen capture; highlights may appear in screenshots");
+        HighlightOverlay.CaptureExclusionRefused += exclusionRefused;
+        using var unsubscribe = new CallbackOnDispose(() => HighlightOverlay.CaptureExclusionRefused -= exclusionRefused);
         using var ui = await Win32UiThread.StartAsync().ConfigureAwait(false);
         ui.UnhandledException += ex => log.Error($"UI thread: {ex}");
         await using var overlay = await HighlightOverlay.CreateAsync(ui).ConfigureAwait(false);
@@ -68,7 +77,7 @@ public static class DaemonHost
         var serverOptions = new DaemonServerOptions(pipeName, ServerVersion, [UiaDriver.TechName], CapabilitiesFor(options.Automation));
         await using var server = new DaemonServer(
             serverOptions, new WindowsPickerPlatform(ui, overlay), new UiaElementService(driver, registry), log,
-            new WindowsHighlightPlatform(highlightPool));
+            new WindowsHighlightPlatform(highlightPool), new WindowsScreenCapturePlatform());
 
         var run = server.RunAsync(cancellationToken);
         await server.Listening.ConfigureAwait(false);
@@ -138,4 +147,10 @@ public static class DaemonHost
             log.Warn($"could not remove discovery file '{path}': {ex.Message}");
         }
     }
+}
+
+/// <summary>Runs an action on <see cref="Dispose"/> (scoped event subscriptions).</summary>
+internal sealed class CallbackOnDispose(Action callback) : IDisposable
+{
+    public void Dispose() => callback();
 }

@@ -197,6 +197,48 @@ public sealed class InspectorDesktopTests
     }
 
     /// <summary>
+    /// S10: with the <c>screenshot</c> capability the details pane shows a preview of the picked element (an
+    /// <c>img</c> with a <c>data:</c> URL under the unchanged build CSP); without it the panel is absent.
+    /// </summary>
+    [Fact]
+    public async Task Screenshot_preview_shows_the_picked_element()
+    {
+        Assert.True(File.Exists(InspectorExe), $"Inspector not built: {InspectorExe}");
+        await using var daemon = new TestDaemon(screenshots: true);
+        using var process = Process.Start(new ProcessStartInfo(InspectorExe, ["--pipe", daemon.PipeName]) { UseShellExecute = false })!;
+        using var automation = new UIA3Automation();
+        try
+        {
+            var window = await WaitForAsync(() => FindWindow(automation, process.Id), TimeSpan.FromSeconds(30), "Inspector window");
+            await WaitForTextAsync(window, "Select an element to see it as it appears on screen.", "empty screenshot panel");
+
+            Invoke(await WaitForButtonAsync(window, "Pick"));
+            await Wait.UntilAsync(() => daemon.Server.Picker.IsActive, TimeSpan.FromSeconds(10), "picker.start from the Pick button");
+            daemon.Platform.Input!.Move(5, 150);
+            await WaitForTextAsync(window, "button · Element 1", "hover status from picker.hover");
+            daemon.Platform.Input.Click(5, 150);
+
+            var preview = await WaitForAsync(
+                () => window.FindFirstDescendant(cf => cf.ByAutomationId("screenshot-preview")), TimeSpan.FromSeconds(15), "screenshot preview image");
+            Assert.Equal("Screenshot of the element (0,100 80x100)", preview.Name);
+            Assert.Contains(daemon.Screen.Captures, c => c.Area == new Uix.Platform.Windows.ScreenRect(0, 100, 80, 100) && c.MaxDimension == 480);
+            Assert.True(preview.BoundingRectangle.Width > 0, "the image must be rendered (CSP must allow the data: URL)");
+
+            // Refresh captures again.
+            var before = daemon.Screen.Captures.Count;
+            Invoke(await WaitForButtonAsync(window, "Refresh screenshot"));
+            await Wait.UntilAsync(() => daemon.Screen.Captures.Count > before, TimeSpan.FromSeconds(10), "refresh captures again");
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+    }
+
+    /// <summary>
     /// S7 end to end: a pick fills the CodeMirror editor and the attribute panel with the generated selector (AK7), the
     /// automatic validation shows matches per segment, panel toggles rewrite the text through <c>selector.build</c>
     /// (<c>&gt;</c> becomes <c>&gt;&gt;</c> when the window segment is dropped), Validate and the match list work, an edit

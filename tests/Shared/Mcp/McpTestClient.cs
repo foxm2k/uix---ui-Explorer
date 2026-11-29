@@ -7,7 +7,8 @@ using System.Text.Json.Nodes;
 namespace Uix.Tests.Shared.Mcp;
 
 /// <summary>Result of <c>tools/call</c>: the text content, <c>isError</c> and the structured content.</summary>
-internal sealed record McpToolResult(string Text, bool IsError, JsonElement? Structured);
+/// <param name="Content">Every content block of the result (text and, for screenshots, image).</param>
+internal sealed record McpToolResult(string Text, bool IsError, JsonElement? Structured, JsonElement[]? Content = null);
 
 /// <summary>
 /// Minimal MCP client on raw streams (in-memory pipes or a child's stdio). It reads the server's output byte-wise and
@@ -75,7 +76,7 @@ internal sealed class McpTestClient : IAsyncDisposable
             .Select(c => c.GetProperty("text").GetString()));
         var isError = result.TryGetProperty("isError", out var e) && e.GetBoolean();
         JsonElement? structured = result.TryGetProperty("structuredContent", out var s) ? s.Clone() : null;
-        return new McpToolResult(text, isError, structured);
+        return new McpToolResult(text, isError, structured, result.GetProperty("content").EnumerateArray().Select(c => c.Clone()).ToArray());
     }
 
     /// <summary>Sends a request and returns the whole response object (<c>result</c> or <c>error</c>).</summary>

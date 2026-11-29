@@ -4,6 +4,7 @@ using Uix.Daemon.Elements;
 using Uix.Daemon.Highlight;
 using Uix.Daemon.Picker;
 using Uix.Daemon.Rpc;
+using Uix.Daemon.Screenshots;
 using Uix.Daemon.Selectors;
 
 namespace Uix.Daemon;
@@ -31,8 +32,10 @@ public sealed class DaemonServer : IAsyncDisposable
     private int _running;
 
     /// <param name="highlight">Overlay for <c>highlight.*</c>; <c>null</c> = invisible (tests that do not care).</param>
+    /// <param name="capture">Screen for <c>element.screenshot</c>; <c>null</c> = none (every capture is <c>NotCapturable</c>).</param>
     public DaemonServer(
-        DaemonServerOptions options, IPickerPlatform platform, IElementService elements, IDaemonLog? log = null, IHighlightPlatform? highlight = null)
+        DaemonServerOptions options, IPickerPlatform platform, IElementService elements, IDaemonLog? log = null, IHighlightPlatform? highlight = null,
+        IScreenCapturePlatform? capture = null)
     {
         Options = options ?? throw new ArgumentNullException(nameof(options));
         Elements = elements ?? throw new ArgumentNullException(nameof(elements));
@@ -40,6 +43,7 @@ public sealed class DaemonServer : IAsyncDisposable
         Highlights = new HighlightService(highlight ?? NullHighlightPlatform.Instance, Log);
         Selectors = new SelectorService(elements, Highlights);
         Picker = new PickerService(platform, elements, Log, Selectors);
+        Screenshots = new ScreenshotService(elements, capture ?? NullScreenCapturePlatform.Instance);
     }
 
     public DaemonServerOptions Options { get; }
@@ -53,6 +57,8 @@ public sealed class DaemonServer : IAsyncDisposable
     public HighlightService Highlights { get; }
 
     public SelectorService Selectors { get; }
+
+    public ScreenshotService Screenshots { get; }
 
     /// <summary>Completes once the first pipe instance accepts connections.</summary>
     public Task Listening => _listening.Task;

@@ -37,6 +37,11 @@
       "result": "ElementFromPointResult"
     },
     {
+      "name": "element.screenshot",
+      "params": "ElementScreenshotParams",
+      "result": "ElementScreenshotResult"
+    },
+    {
       "name": "picker.start",
       "params": "PickerStartParams",
       "result": "EmptyResult"
@@ -108,6 +113,7 @@
     "AccessDenied": -32004,
     "PickerBusy": -32005,
     "NotFound": -32006,
-    "UnsupportedTech": -32007
+    "UnsupportedTech": -32007,
+    "NotCapturable": -32008
   }
 }

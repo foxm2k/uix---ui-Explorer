@@ -23,6 +23,7 @@ public static class ProtocolMethods
         new(UixMethods.TreeAncestors, typeof(TreeAncestorsParams), typeof(TreeAncestorsResult)),
         new(UixMethods.ElementProperties, typeof(ElementPropertiesParams), typeof(ElementPropertiesResult)),
         new(UixMethods.ElementFromPoint, typeof(ElementFromPointParams), typeof(ElementFromPointResult)),
+        new(UixMethods.ElementScreenshot, typeof(ElementScreenshotParams), typeof(ElementScreenshotResult)),
         new(UixMethods.PickerStart, typeof(PickerStartParams), typeof(EmptyResult)),
         new(UixMethods.PickerCancel, typeof(PickerCancelParams), typeof(EmptyResult)),
         new(UixMethods.HighlightShow, typeof(HighlightShowParams), typeof(HighlightShowResult)),

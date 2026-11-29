@@ -12,6 +12,7 @@ public static class UixMethods
 
     public const string ElementProperties = "element.properties";
     public const string ElementFromPoint = "element.fromPoint";
+    public const string ElementScreenshot = "element.screenshot";
 
     public const string PickerStart = "picker.start";
     public const string PickerCancel = "picker.cancel";

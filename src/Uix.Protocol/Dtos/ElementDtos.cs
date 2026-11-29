@@ -49,3 +49,44 @@ public sealed record ElementFromPointResult
 {
     public required NodeSummary Node { get; init; }
 }
+
+/// <summary>
+/// <c>element.screenshot</c> (S10, SPEC-PHASE2 §3): exactly one of <see cref="ElementId"/> or <see cref="Rect"/> (checked by the server).
+/// </summary>
+public sealed record ElementScreenshotParams
+{
+    /// <summary>Element to capture (its current rectangle).</summary>
+    public string? ElementId { get; init; }
+
+    /// <summary>Screen rectangle to capture, in physical pixels.</summary>
+    public Rect? Rect { get; init; }
+
+    /// <summary>Pixels added on every side before clipping to the virtual screen; default 0, 0–500.</summary>
+    public int? Padding { get; init; }
+
+    /// <summary>Longest edge of the image; larger captures are scaled down proportionally (never up). 16–8192, default: no scaling.</summary>
+    public int? MaxDimension { get; init; }
+}
+
+public sealed record ElementScreenshotResult
+{
+    /// <summary>Always <c>image/png</c>.</summary>
+    public required string MimeType { get; init; }
+
+    /// <summary>The image, base64-encoded.</summary>
+    public required string Data { get; init; }
+
+    /// <summary>Image size in pixels (after scaling).</summary>
+    public required int Width { get; init; }
+
+    public required int Height { get; init; }
+
+    /// <summary>The captured screen area in physical pixels (after padding and clipping).</summary>
+    public required Rect Rect { get; init; }
+
+    /// <summary>Image width / captured width (1 = not scaled).</summary>
+    public required double Scale { get; init; }
+
+    /// <summary>Element targets only: another window covers part of the element (the image then shows that window).</summary>
+    public bool? Occluded { get; init; }
+}

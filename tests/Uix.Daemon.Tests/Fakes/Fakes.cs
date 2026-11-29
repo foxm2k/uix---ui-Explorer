@@ -208,10 +208,18 @@ internal sealed class FakeElementService : IElementService
         });
     }
 
+    /// <summary>Replaces the summary <see cref="DescribeAsync"/> returns for an id (null = default).</summary>
+    public Func<string, NodeSummary?>? DescribeOverride { get; set; }
+
     public Task<NodeSummary> DescribeAsync(string elementId, CancellationToken cancellationToken)
     {
         Calls.Enqueue(("describe", elementId, TreeView.Control));
         Check(elementId);
+        if (DescribeOverride?.Invoke(elementId) is { } replaced)
+        {
+            return Task.FromResult(replaced);
+        }
+
         return Task.FromResult(elementId switch
         {
             DesktopId => Desktop,
@@ -363,5 +371,59 @@ internal sealed class FakeHighlightPlatform : IHighlightPlatform
         HideCount++;
         Visible = [];
         return Task.CompletedTask;
+    }
+}
+
+/// <summary>Screen of a fixed size; captures are solid images of the requested (scaled) size in <see cref="FillRgb"/>.</summary>
+internal sealed class FakeScreenCapturePlatform : Uix.Daemon.Screenshots.IScreenCapturePlatform
+{
+    public ScreenRect VirtualScreen { get; set; } = new(0, 0, 1920, 1080);
+
+    public ConcurrentQueue<(ScreenRect Area, int? MaxDimension)> Captures { get; } = new();
+
+    /// <summary>Process owning the (deepest) window at a point (occlusion probe); default: none.</summary>
+    public Func<ScreenPoint, int> ProcessAt { get; set; } = _ => 0;
+
+    /// <summary>Process owning that window's top-level window; default: the same as <see cref="ProcessAt"/>.</summary>
+    public Func<ScreenPoint, int>? RootProcessAt { get; set; }
+
+    /// <summary>Colour of every captured pixel as 0xRRGGBB.</summary>
+    public uint FillRgb { get; set; } = 0x336699;
+
+    /// <summary>Thrown by the next capture (e.g. a locked desktop).</summary>
+    public Exception? Failure { get; set; }
+
+    /// <summary>Awaited before a capture completes (e.g. to test cancellation).</summary>
+    public Func<CancellationToken, Task>? BeforeCapture { get; set; }
+
+    public async Task<Uix.Daemon.Screenshots.CapturedImage> CaptureAsync(ScreenRect area, int? maxDimension, CancellationToken cancellationToken)
+    {
+        Captures.Enqueue((area, maxDimension));
+        if (BeforeCapture is { } before)
+        {
+            await before(cancellationToken);
+        }
+
+        if (Failure is { } failure)
+        {
+            throw failure;
+        }
+
+        var (width, height) = Uix.Platform.Windows.Capture.ScreenCapture.ScaledSize(area.Width, area.Height, maxDimension);
+        var bgra = new byte[width * height * 4];
+        for (var i = 0; i < bgra.Length; i += 4)
+        {
+            bgra[i] = (byte)FillRgb;
+            bgra[i + 1] = (byte)(FillRgb >> 8);
+            bgra[i + 2] = (byte)(FillRgb >> 16);
+        }
+
+        return new(Uix.Platform.Windows.Imaging.PngEncoder.EncodeBgra(bgra, width, height, width * 4), width, height);
+    }
+
+    public Uix.Daemon.Screenshots.WindowOwners OwnersAt(ScreenPoint point)
+    {
+        var window = ProcessAt(point);
+        return new(window, RootProcessAt is { } root ? root(point) : window);
     }
 }

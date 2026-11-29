@@ -9,7 +9,7 @@ export type UixRequest = <K extends keyof UixMethodMap>(
   options?: RequestOptions,
 ) => Promise<UixMethodMap[K]['result']>;
 
-export type ElementErrorKind = 'stale' | 'accessDenied' | 'timeout' | 'connection' | 'other';
+export type ElementErrorKind = 'stale' | 'accessDenied' | 'timeout' | 'connection' | 'notCapturable' | 'other';
 
 /** A failed element request, classified for display (message plus what the user can do about it). */
 export interface ElementError {
@@ -32,6 +32,13 @@ export function describeElementError(error: unknown): ElementError {
   }
   if (isRpcError(error, 'Timeout')) {
     return { kind: 'timeout', message, hint: 'The application does not respond. Try again when it is responsive.' };
+  }
+  if (isRpcError(error, 'NotCapturable')) {
+    return {
+      kind: 'notCapturable',
+      message,
+      hint: 'Nothing visible to capture: scroll the element into view or bring its window to the front.',
+    };
   }
   if (isRpcError(error, 'ConnectionClosed')) {
     return { kind: 'connection', message, hint: 'The connection to the daemon is gone.' };

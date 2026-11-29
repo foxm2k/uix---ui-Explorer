@@ -81,6 +81,7 @@ internal static class CliOutput
         UixErrorCodes.PickerBusy => "PickerBusy",
         UixErrorCodes.NotFound => "NotFound",
         UixErrorCodes.UnsupportedTech => "UnsupportedTech",
+        UixErrorCodes.NotCapturable => "NotCapturable",
         _ => $"error {code}",
     };
 
@@ -104,7 +105,7 @@ internal static class CliOutput
             Console.Error.WriteLine($"uix: {Describe(ex)}");
             return ExitError;
         }
-        catch (Exception ex) when (ex is DaemonNotRunningException or IOException or ConnectionLostException)
+        catch (Exception ex) when (ex is DaemonNotRunningException or IOException or ConnectionLostException or UnauthorizedAccessException)
         {
             Console.Error.WriteLine($"uix: {ex.Message}");
             return ExitError;

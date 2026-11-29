@@ -3,6 +3,9 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <RootNamespace>Uix.Platform.Windows</RootNamespace>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- S10: the PNG encoder's per-pixel loops run in every screenshot; unoptimized Debug code made a full-HD capture
+         miss its budget (SPEC-PHASE2 §11). The daemon used day to day is the Debug build, so optimize here always. -->
+    <Optimize>true</Optimize>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Windows.CsWin32" PrivateAssets="all" />

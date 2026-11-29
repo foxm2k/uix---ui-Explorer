@@ -36,6 +36,7 @@ public sealed class HighlightOverlay : IAsyncDisposable
     private static readonly Lock s_classLock = new();
     private static WNDPROC? s_wndProc; // kept alive for the process lifetime
     private static bool s_classRegistered;
+    private static bool s_captureExclusionFailed;
 
     private readonly Win32UiThread _ui;
     private readonly OverlayStyle _style;
@@ -51,6 +52,18 @@ public sealed class HighlightOverlay : IAsyncDisposable
         _style = style;
         _colorRgb = AvoidColorKey(style.ColorRgb);
     }
+
+    /// <summary>
+    /// <c>true</c> if Windows refused <c>WDA_EXCLUDEFROMCAPTURE</c> for any overlay window created so far, so overlays could
+    /// show up in screenshots.
+    /// </summary>
+    public static bool CaptureExclusionFailed => Volatile.Read(ref s_captureExclusionFailed);
+
+    /// <summary>
+    /// Raised (on the UI thread, with the window title) whenever Windows refuses <c>WDA_EXCLUDEFROMCAPTURE</c>; pool overlays
+    /// are created on demand, so this can happen long after start-up. Handlers must return quickly.
+    /// </summary>
+    public static event Action<string>? CaptureExclusionRefused;
 
     internal HWND FrameWindow => _frame?.Hwnd ?? HWND.Null;
 
@@ -171,6 +184,26 @@ public sealed class HighlightOverlay : IAsyncDisposable
         _label = null;
     }
 
+    /// <summary>
+    /// Test hook: turns <c>WDA_EXCLUDEFROMCAPTURE</c> off (to prove a capture would contain the overlay) or back on. Must run
+    /// on the UI thread.
+    /// </summary>
+    internal void SetCaptureExclusionCore(bool exclude)
+    {
+        RequireUiThread(_ui);
+        foreach (var part in new[] { _frame, _label })
+        {
+            if (part is not null)
+            {
+                PInvoke.SetWindowDisplayAffinity(
+                    part.Hwnd, exclude ? WINDOW_DISPLAY_AFFINITY.WDA_EXCLUDEFROMCAPTURE : WINDOW_DISPLAY_AFFINITY.WDA_NONE);
+            }
+        }
+    }
+
+    /// <summary>Test hook: <see cref="SetCaptureExclusionCore"/> from any thread.</summary>
+    internal Task SetCaptureExclusionAsync(bool exclude) => _ui.InvokeAsync(() => SetCaptureExclusionCore(exclude));
+
     /// <summary>Reads the state of both windows. Must run on the UI thread.</summary>
     internal (OverlayWindowState Frame, OverlayWindowState Label) ReadStateCore()
     {
@@ -195,11 +228,13 @@ public sealed class HighlightOverlay : IAsyncDisposable
 
         var hwnd = part.Hwnd;
         PInvoke.GetWindowRect(hwnd, out var r);
+        _ = PInvoke.GetWindowDisplayAffinity(hwnd, out var affinity);
         return new OverlayWindowState(
             PInvoke.IsWindowVisible(hwnd),
             (WINDOW_EX_STYLE)PInvoke.GetWindowLong(hwnd, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE),
             new ScreenRect(r.left, r.top, r.right - r.left, r.bottom - r.top),
-            part.ColorRgb);
+            part.ColorRgb,
+            affinity);
     }
 
     private static COLORREF ToColorRef(uint rgb) =>
@@ -306,6 +341,13 @@ public sealed class HighlightOverlay : IAsyncDisposable
             if (hwnd.IsNull)
             {
                 throw new Win32Exception();
+            }
+
+            // S10: overlays never appear in screenshots (element.screenshot, but also other capture tools).
+            if (!PInvoke.SetWindowDisplayAffinity(hwnd, WINDOW_DISPLAY_AFFINITY.WDA_EXCLUDEFROMCAPTURE))
+            {
+                Volatile.Write(ref s_captureExclusionFailed, true);
+                CaptureExclusionRefused?.Invoke(title);
             }
 
             return hwnd;
@@ -552,4 +594,4 @@ public sealed class HighlightOverlay : IAsyncDisposable
 }
 
 /// <param name="ColorRgb">Frame/label colour as 0xRRGGBB (0 for a window that does not exist).</param>
-internal readonly record struct OverlayWindowState(bool Visible, WINDOW_EX_STYLE ExStyle, ScreenRect Bounds, uint ColorRgb = 0);
+internal readonly record struct OverlayWindowState(bool Visible, WINDOW_EX_STYLE ExStyle, ScreenRect Bounds, uint ColorRgb = 0, uint DisplayAffinity = 0);

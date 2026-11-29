@@ -31,6 +31,9 @@ export interface Call {
 
 type AnyHandler = (params: unknown) => void;
 
+/** A 1x1 PNG (what the fake `element.screenshot` returns as `data`). */
+export const FAKE_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC';
+
 export function summary(element: FakeElement): NodeSummary {
   return {
     elementId: element.id,
@@ -51,6 +54,8 @@ export function summary(element: FakeElement): NodeSummary {
 export class FakeDaemon {
   readonly calls: Call[] = [];
   readonly failures = new Map<string, RpcError>();
+  /** `element.screenshot` reports these elements as covered by another window. */
+  readonly occluded = new Set<string>();
   private readonly byId = new Map<string, { element: FakeElement; parent: FakeElement | undefined }>();
   private readonly handlers = new Map<string, Set<AnyHandler>>();
   private holding = false;
@@ -232,6 +237,22 @@ export class FakeDaemon {
             { name: 'AutomationId', value: element.aid ?? '', valueType: 'string' },
           ],
           patterns: ['Invoke'],
+        };
+        break;
+      }
+      case 'element.screenshot': {
+        this.check(method, id);
+        const max = typeof p.maxDimension === 'number' ? p.maxDimension : 80;
+        const width = Math.min(80, max);
+        const height = Math.max(1, Math.round((width * 40) / 80));
+        result = {
+          mimeType: 'image/png',
+          data: FAKE_PNG_BASE64,
+          width,
+          height,
+          rect: { x: 10, y: 20, width: 80, height: 40 },
+          scale: width / 80,
+          ...(this.occluded.has(id) ? { occluded: true } : { occluded: false }),
         };
         break;
       }

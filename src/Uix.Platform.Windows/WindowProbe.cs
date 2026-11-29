@@ -39,6 +39,22 @@ public static class WindowProbe
         return hwnd.IsNull ? 0 : ProcessIdOf(hwnd);
     }
 
+    /// <summary>
+    /// Owners of the window under a physical screen point (overlays skipped like <see cref="ProcessIdAt"/>): the hit window
+    /// itself (the deepest child, e.g. a WebView2 or UWP CoreWindow of another process) and its top-level window. 0 = none.
+    /// </summary>
+    public static (int Window, int Root) ProcessIdsAt(int x, int y)
+    {
+        var hwnd = PInvoke.WindowFromPoint(new System.Drawing.Point(x, y));
+        if (hwnd.IsNull)
+        {
+            return (0, 0);
+        }
+
+        var root = PInvoke.GetAncestor(hwnd, GET_ANCESTOR_FLAGS.GA_ROOT);
+        return (ProcessIdOf(hwnd), root.IsNull ? 0 : ProcessIdOf(root));
+    }
+
     /// <summary>Process that owns the window, 0 if unknown.</summary>
     public static unsafe int ProcessIdOf(nint windowHandle) => ProcessIdOf(new HWND(windowHandle));
 

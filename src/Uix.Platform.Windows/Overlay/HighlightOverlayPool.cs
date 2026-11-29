@@ -64,6 +64,16 @@ public sealed class HighlightOverlayPool : IAsyncDisposable
         _ui.InvokeAsync<IReadOnlyList<(OverlayWindowState Frame, OverlayWindowState Label)>>(
             () => _overlays.Select(o => o.ReadStateCore()).ToArray());
 
+    /// <summary>Test hook: switches the capture exclusion of every overlay created so far (the counter-check of S10).</summary>
+    internal Task SetCaptureExclusionAsync(bool exclude) =>
+        _ui.InvokeAsync(() =>
+        {
+            foreach (var overlay in _overlays)
+            {
+                overlay.SetCaptureExclusionCore(exclude);
+            }
+        });
+
     /// <summary>Destroys all windows; safe to call repeatedly and after the UI thread is gone.</summary>
     public async ValueTask DisposeAsync()
     {

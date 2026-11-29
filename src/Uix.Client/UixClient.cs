@@ -99,6 +99,9 @@ public sealed class UixClient : IAsyncDisposable
     public Task<ElementFromPointResult> ElementFromPointAsync(int x, int y, CancellationToken cancellationToken = default) =>
         InvokeAsync<ElementFromPointResult>(UixMethods.ElementFromPoint, new ElementFromPointParams { X = x, Y = y }, cancellationToken);
 
+    public Task<ElementScreenshotResult> ElementScreenshotAsync(ElementScreenshotParams request, CancellationToken cancellationToken = default) =>
+        InvokeAsync<ElementScreenshotResult>(UixMethods.ElementScreenshot, request, cancellationToken);
+
     public Task<SelectorParseResult> SelectorParseAsync(string text, CancellationToken cancellationToken = default) =>
         InvokeAsync<SelectorParseResult>(UixMethods.SelectorParse, new SelectorParseParams { Text = text }, cancellationToken);
 

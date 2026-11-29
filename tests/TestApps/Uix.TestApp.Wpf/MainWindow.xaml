@@ -9,6 +9,26 @@
                AutomationProperties.AutomationId="IntroText"
                Text="Target app for Uix tests. The click counter must NOT change when an element is picked." />
 
+    <!-- Screenshot cases (S10): four solid quadrants with known colours (orientation check). A Label because panels and
+         shapes have no automation peer; it is a control element (text) with this AutomationId. -->
+    <Label DockPanel.Dock="Top" HorizontalAlignment="Left" Margin="0,0,0,8" Padding="0" BorderThickness="0"
+           Width="64" Height="32" AutomationProperties.AutomationId="ColorSwatch">
+      <Grid Width="64" Height="32">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition />
+          <ColumnDefinition />
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+          <RowDefinition />
+          <RowDefinition />
+        </Grid.RowDefinitions>
+        <Rectangle Grid.Row="0" Grid.Column="0" Fill="#DC2828" />
+        <Rectangle Grid.Row="0" Grid.Column="1" Fill="#28A03C" />
+        <Rectangle Grid.Row="1" Grid.Column="0" Fill="#1E5ADC" />
+        <Rectangle Grid.Row="1" Grid.Column="1" Fill="#F0C81E" />
+      </Grid>
+    </Label>
+
     <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
       <Button x:Name="ClickTarget" AutomationProperties.AutomationId="ClickTargetButton"
               Content="Click me" Width="120" Height="32" Click="OnClickTarget" />

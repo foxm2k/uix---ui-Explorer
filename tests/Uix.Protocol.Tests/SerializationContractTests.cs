@@ -245,6 +245,33 @@ public class SerializationContractTests
     }
 
     [Fact]
+    public void Screenshot_dtos_use_the_documented_shape()
+    {
+        Assert.Equal("element.screenshot", UixMethods.ElementScreenshot);
+        Assert.Equal(-32008, UixErrorCodes.NotCapturable);
+        Assert.Equal("""{"elementId":"e:7","padding":4,"maxDimension":512}""",
+            Json(new ElementScreenshotParams { ElementId = "e:7", Padding = 4, MaxDimension = 512 }));
+        Assert.Equal("""{"rect":{"x":-10,"y":2,"width":3,"height":4}}""", Json(new ElementScreenshotParams { Rect = new Rect(-10, 2, 3, 4) }));
+        Assert.Equal(
+            """{"mimeType":"image/png","data":"iVBORw==","width":3,"height":4,"rect":{"x":1,"y":2,"width":6,"height":8},"scale":0.5,"occluded":true}""",
+            Json(new ElementScreenshotResult
+            {
+                MimeType = "image/png",
+                Data = "iVBORw==",
+                Width = 3,
+                Height = 4,
+                Rect = new Rect(1, 2, 6, 8),
+                Scale = 0.5,
+                Occluded = true,
+            }));
+        Assert.DoesNotContain("occluded", Json(new ElementScreenshotResult
+        {
+            MimeType = "image/png", Data = "", Width = 1, Height = 1, Rect = new Rect(0, 0, 1, 1), Scale = 1,
+        }));
+        Assert.Throws<JsonException>(() => Parse<ElementScreenshotParams>("""{"padding":"4"}"""));
+    }
+
+    [Fact]
     public void Shared_options_are_frozen() =>
         Assert.True(UixJson.Options.IsReadOnly);
 

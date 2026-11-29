@@ -25,6 +25,7 @@ GetWindowLong
 IsWindowVisible
 GetWindowThreadProcessId
 WindowFromPoint
+GetAncestor
 SendMessageTimeout
 WM_NULL
 EnumWindows
@@ -51,8 +52,21 @@ DrawText
 GetDC
 ReleaseDC
 
+// Screen capture (S10)
+GetSystemMetrics
+CreateCompatibleDC
+DeleteDC
+CreateDIBSection
+BitBlt
+GdiFlush
+BITMAPINFO
+SetWindowDisplayAffinity
+GetWindowDisplayAffinity
+DwmFlush
+
 // DPI / monitors
 SetProcessDpiAwarenessContext
+SetThreadDpiAwarenessContext
 GetThreadDpiAwarenessContext
 GetAwarenessFromDpiAwarenessContext
 MonitorFromPoint

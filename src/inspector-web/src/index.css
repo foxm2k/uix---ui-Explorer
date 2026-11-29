@@ -857,3 +857,20 @@ table.attribute-table tr.used .attr-key {
 .nth-input {
   width: 56px;
 }
+
+/* S10: screenshot preview. Size only from the width/height attributes and this class (no inline styles, CSP). */
+.screenshot-preview {
+  display: block;
+  max-width: 100%;
+  max-height: 240px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  margin-top: 6px;
+}
+
+.panel-header .push-right {
+  margin-left: auto;
+}

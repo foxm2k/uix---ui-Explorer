@@ -100,6 +100,78 @@
         "patterns"
       ]
     },
+    "ElementScreenshotParams": {
+      "title": "ElementScreenshotParams",
+      "type": "object",
+      "properties": {
+        "elementId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rect": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rect"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "padding": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maxDimension": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "ElementScreenshotResult": {
+      "title": "ElementScreenshotResult",
+      "type": "object",
+      "properties": {
+        "mimeType": {
+          "type": "string"
+        },
+        "data": {
+          "type": "string"
+        },
+        "width": {
+          "type": "integer"
+        },
+        "height": {
+          "type": "integer"
+        },
+        "rect": {
+          "$ref": "#/$defs/Rect"
+        },
+        "scale": {
+          "type": "number"
+        },
+        "occluded": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "mimeType",
+        "data",
+        "width",
+        "height",
+        "rect",
+        "scale"
+      ]
+    },
     "EmptyResult": {
       "title": "EmptyResult",
       "type": "object"

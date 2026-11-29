@@ -1,6 +1,7 @@
 import type { NodeSummary, PickerPickedNotification, TreeView } from '../generated/protocol.ts';
 import { PickController, type Subscribe } from '../picker/pickController.ts';
 import { PropertyLoader } from '../properties/propertyLoader.ts';
+import { ScreenshotLoader } from '../screenshot/screenshotLoader.ts';
 import { SelectorEditor, shownValidation } from '../selector/selectorEditor.ts';
 import { TreeStore } from '../tree/treeStore.ts';
 import { describeElementError, nodeLabel, type ElementError, type UixRequest } from './requests.ts';
@@ -13,6 +14,8 @@ export interface WorkspaceConnection {
   onNotification: Subscribe;
   hostProcessIds: () => readonly number[];
   activateHost: () => void;
+  /** Capabilities of the connected daemon (`system.hello`); absent = none of the optional features (tests). */
+  capabilities?: () => readonly string[];
 }
 
 type Listener = () => void;
@@ -26,6 +29,8 @@ type Listener = () => void;
 export class Workspace {
   readonly tree: TreeStore;
   readonly properties: PropertyLoader;
+  /** Screenshot preview of the selection (S10); only used when the daemon reports the `screenshot` capability. */
+  readonly screenshot: ScreenshotLoader;
   readonly pick: PickController;
   readonly editor: SelectorEditor;
   private readonly connection: WorkspaceConnection;
@@ -37,6 +42,7 @@ export class Workspace {
     this.connection = connection;
     this.tree = new TreeStore(connection.request);
     this.properties = new PropertyLoader(connection.request);
+    this.screenshot = new ScreenshotLoader(connection.request);
     this.editor = new SelectorEditor(connection.request);
     this.pick = new PickController({
       request: connection.request,
@@ -64,9 +70,26 @@ export class Workspace {
     return this.notice;
   }
 
+  /** The daemon can capture screenshots (`element.screenshot`, capability `screenshot`). */
+  get screenshotSupported(): boolean {
+    return this.connection.capabilities?.().includes('screenshot') ?? false;
+  }
+
+  /**
+   * "Refresh" of the preview: captures the shown element again (the screen may have changed). Right after a pick the
+   * preview already shows the picked element while the tree is still revealing it, so the preview's element wins.
+   */
+  refreshScreenshot(): void {
+    const target = this.screenshot.elementId ?? this.tree.selectedId;
+    if (target !== undefined && this.screenshotSupported) {
+      void this.screenshot.load(target);
+    }
+  }
+
   async onConnected(): Promise<void> {
     this.notice = undefined;
     this.properties.clear();
+    this.screenshot.clear();
     this.editor.onConnected();
     this.changed();
     await this.tree.refresh();
@@ -75,6 +98,7 @@ export class Workspace {
   onDisconnected(): void {
     this.pick.reset();
     this.properties.clear();
+    this.screenshot.clear();
     this.tree.clear();
     this.editor.clearElements();
     this.changed();
@@ -115,8 +139,12 @@ export class Workspace {
     const selected = this.tree.selectedId;
     if (selected === undefined) {
       this.properties.clear();
+      this.screenshot.clear();
     } else {
       void this.properties.load(selected);
+      if (this.screenshotSupported) {
+        void this.screenshot.load(selected);
+      }
     }
   }
 
@@ -213,6 +241,9 @@ export class Workspace {
       void this.editor.generate(target, { replace: true });
     }
     void this.properties.load(node.elementId);
+    if (this.screenshotSupported) {
+      void this.screenshot.load(node.elementId);
+    }
 
     let path: readonly NodeSummary[] = pick.ancestors;
     if (this.tree.view !== 'control' || path.length === 0) {
@@ -235,15 +266,24 @@ export class Workspace {
     }
   }
 
-  /** Loads the properties of the selection unless they are already shown (an error is retried). */
+  /**
+   * Loads the properties (and the screenshot preview) of the selection unless they are already shown (an error is
+   * retried).
+   */
   private syncProperties(): void {
     const selected = this.tree.selectedId;
     if (selected === undefined) {
       this.properties.clear();
+      this.screenshot.clear();
       return;
     }
     if (this.properties.elementId !== selected || this.properties.getState().status === 'error') {
       void this.properties.load(selected);
+    }
+    if (!this.screenshotSupported) {
+      this.screenshot.clear();
+    } else if (this.screenshot.elementId !== selected || this.screenshot.getState().status === 'error') {
+      void this.screenshot.load(selected);
     }
   }
 

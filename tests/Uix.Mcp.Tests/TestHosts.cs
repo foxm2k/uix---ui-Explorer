@@ -20,8 +20,8 @@ internal sealed class TestDaemon : IAsyncDisposable
     {
         PipeName = pipeName ?? $"uix.test.{Guid.NewGuid():N}";
         Server = new DaemonServer(
-            new DaemonServerOptions(PipeName, "9.9.9-test", ["uia"], ["picker", "tree", "properties", "selectors", "highlight", "generator"]),
-            Platform, Elements, new TextWriterLog(TextWriter.Synchronized(_log)), Highlight);
+            new DaemonServerOptions(PipeName, "9.9.9-test", ["uia"], ["picker", "tree", "properties", "selectors", "highlight", "generator", "screenshot"]),
+            Platform, Elements, new TextWriterLog(TextWriter.Synchronized(_log)), Highlight, Screen);
         _run = Server.RunAsync(CancellationToken.None);
     }
 
@@ -34,6 +34,8 @@ internal sealed class TestDaemon : IAsyncDisposable
     public FakeElementService Elements { get; } = new();
 
     public FakeHighlightPlatform Highlight { get; } = new();
+
+    public FakeScreenCapturePlatform Screen { get; } = new();
 
     public DaemonServer Server { get; }
 

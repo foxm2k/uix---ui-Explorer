@@ -25,7 +25,7 @@ public sealed class McpStdioTests : IAsyncDisposable
         var client = mcp.Client;
         var init = await client.InitializeAsync(Ct);
         Assert.Equal("uix", init.GetProperty("serverInfo").GetProperty("name").GetString());
-        Assert.Equal(11, (await client.ListToolsAsync(Ct)).Length);
+        Assert.Equal(12, (await client.ListToolsAsync(Ct)).Length);
 
         // A mix of results, tool errors and a protocol error; non-ASCII text on the way in and out.
         Assert.False((await client.CallToolAsync("uix_tree_roots", ct: Ct)).IsError);
@@ -45,7 +45,7 @@ public sealed class McpStdioTests : IAsyncDisposable
         Assert.True(client.Lines.Count >= 6, $"only {client.Lines.Count} lines on stdout");
         var stderr = mcp.Stderr;
         Assert.Contains("uix mcp:", stderr);
-        Assert.Contains("ready on stdio (11 tools)", stderr);
+        Assert.Contains("ready on stdio (12 tools)", stderr);
         Assert.Contains("connected to daemon 9.9.9-test", stderr);
         Assert.Contains("input closed (EOF): shutting down", stderr);
         Assert.DoesNotContain(client.Lines, line => line.Contains("uix mcp:", StringComparison.Ordinal));

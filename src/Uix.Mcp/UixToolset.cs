@@ -32,6 +32,13 @@ public static class McpLimits
     public const int MaxPickTimeoutMs = 300_000;
 
     /// <summary>
+    /// <c>uix_element_screenshot</c> <c>maxDimension</c>: the Claude API scales larger images down anyway (long edge ~1568 px),
+    /// bigger ones only cost context.
+    /// </summary>
+    public const int DefaultScreenshotDimension = 1568;
+    public const int MaxScreenshotDimension = 4096;
+
+    /// <summary>
     /// Client-side bound of one tool call, connect (and daemon auto-start, up to 15 s) included, on top of the daemon's own
     /// timeouts: a daemon that never answers must not hang the agent.
     /// </summary>
@@ -47,9 +54,12 @@ public static class McpLimits
 /// <summary>A tool argument's MCP documentation, laid over the exported protocol schema (the shape itself is not changed).</summary>
 internal sealed record ToolArgument(string Name, string Description, int? Default = null, int? Minimum = null, int? Maximum = null);
 
-/// <summary>Text for the model plus the protocol result as structured content.</summary>
+/// <summary>Text for the model plus the protocol result as structured content (and, for screenshots, the image).</summary>
 internal sealed record ToolResult(string Text, object? Structured, bool IsError = false)
 {
+    /// <summary>Base64 PNG sent as an MCP <c>ImageContent</c> after the text.</summary>
+    public string? ImagePngBase64 { get; init; }
+
     public static ToolResult Error(string text) => new(text, null, IsError: true);
 }
 
@@ -137,6 +147,31 @@ internal sealed class UixToolset
             "The element at a screen point (physical pixels), normalized like the picker (control view; text inside a button gives the button).",
             [new ToolArgument("x", "Screen x in physical pixels."), new ToolArgument("y", "Screen y in physical pixels.")],
             ReadOnly("Element at point"), _ => McpLimits.CallBudget, ElementFromPointAsync);
+
+        Define<ElementScreenshotParams>(
+            "uix_element_screenshot", "Element screenshot",
+            "Captures an element (or a screen rectangle) as a PNG image, as the user sees it: a window covering the element " +
+            "is in the image (the text then says 'occluded'); Uix highlights are never in it. The image is sent to the model, " +
+            "so it may show whatever is on screen. Minimized, offscreen or scrolled-out elements give NotCapturable. " +
+            $"Give exactly one of elementId or rect. The image is scaled down to maxDimension (default {McpLimits.DefaultScreenshotDimension}); " +
+            "larger values cost context and busy images may exceed the model's per-image size limit.",
+            [elementId,
+             new ToolArgument("rect", "Screen rectangle { x, y, width, height } in physical pixels instead of an element."),
+             new ToolArgument("padding", "Pixels added on every side (context around the element).", 0, 0, ProtocolLimits.MaxScreenshotPadding),
+             new ToolArgument("maxDimension", "Longest edge of the image in pixels; larger captures are scaled down.",
+                McpLimits.DefaultScreenshotDimension, ProtocolLimits.MinScreenshotDimension, McpLimits.MaxScreenshotDimension)],
+            ReadOnly("Element screenshot"), _ => McpLimits.CallBudget, ElementScreenshotAsync,
+            p =>
+            {
+                CheckRange("padding", p.Padding, 0, ProtocolLimits.MaxScreenshotPadding);
+                CheckRange("maxDimension", p.MaxDimension, ProtocolLimits.MinScreenshotDimension, McpLimits.MaxScreenshotDimension);
+                if ((p.ElementId is null) == (p.Rect is null))
+                {
+                    throw new ToolInputException("give exactly one of elementId or rect.");
+                }
+
+                return p with { MaxDimension = p.MaxDimension ?? McpLimits.DefaultScreenshotDimension };
+            });
 
         Define<SelectorValidateParams>(
             "uix_selector_validate", "Find elements by selector",
@@ -300,6 +335,30 @@ internal sealed class UixToolset
     {
         var result = await client.ElementFromPointAsync(p.X, p.Y, ct).ConfigureAwait(false);
         return new ToolResult(string.Create(CultureInfo.InvariantCulture, $"Element at {p.X},{p.Y}:\n{ToolText.Node(result.Node)}"), result);
+    }
+
+    private static async Task<ToolResult> ElementScreenshotAsync(UixClient client, ElementScreenshotParams p, CancellationToken ct)
+    {
+        var result = await client.ElementScreenshotAsync(p, ct).ConfigureAwait(false);
+        var r = result.Rect;
+        var text = new StringBuilder();
+        text.Append(p.ElementId is { } id ? $"Screenshot of {id}" : "Screenshot of the rectangle")
+            .Append(CultureInfo.InvariantCulture, $": {result.Width}x{result.Height} px PNG of the screen area {r.X},{r.Y},{r.Width},{r.Height} (physical pixels)");
+        if (result.Scale < 1)
+        {
+            text.Append(CultureInfo.InvariantCulture, $", scaled by {result.Scale}");
+        }
+
+        text.Append('.');
+        if (result.Occluded == true)
+        {
+            text.Append(" Occluded: another window covers part of the element; the image shows what is on top.");
+        }
+
+        // structuredContent without the image data: the image is already in the ImageContent (SPEC-PHASE2 §3.4).
+        var structured = JsonSerializer.SerializeToNode(result, UixJson.Options)!.AsObject();
+        structured.Remove("data");
+        return new ToolResult(text.ToString(), structured) { ImagePngBase64 = result.Data };
     }
 
     private static async Task<ToolResult> SelectorValidateAsync(UixClient client, SelectorValidateParams p, CancellationToken ct)
@@ -685,6 +744,7 @@ internal sealed class UixToolset
             UixErrorCodes.Timeout => " The target application did not respond in time (busy or hung). Other applications are not affected; retry later.",
             UixErrorCodes.PickerBusy => " Another client (e.g. the Uix Inspector) is picking right now.",
             UixErrorCodes.NotFound => " There is no element at this point.",
+            UixErrorCodes.NotCapturable => " Nothing visible to capture: scroll the element into view or bring its window to the front (minimized windows cannot be captured).",
             _ => "",
         };
         return $"{ToolText.ErrorName(ex.Code)}: {ex.Message}{hint}";
@@ -692,7 +752,9 @@ internal sealed class UixToolset
 
     private static CallToolResult ToCallResult(ToolResult result) => new()
     {
-        Content = [new TextContentBlock { Text = result.Text }],
+        Content = result.ImagePngBase64 is { } png
+            ? [new TextContentBlock { Text = result.Text }, new ImageContentBlock { Data = Encoding.ASCII.GetBytes(png), MimeType = "image/png" }]
+            : [new TextContentBlock { Text = result.Text }],
         StructuredContent = result.Structured is null
             ? null
             : JsonSerializer.SerializeToElement(result.Structured, result.Structured.GetType(), UixJson.Options),

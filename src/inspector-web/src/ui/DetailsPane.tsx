@@ -12,8 +12,54 @@ export function DetailsPane({ workspace }: { workspace: Workspace }) {
     <div className="details">
       <SelectorPanel workspace={workspace} />
       <AttributePanel editor={workspace.editor} />
+      {workspace.screenshotSupported && <ScreenshotView workspace={workspace} />}
       <PropertiesView workspace={workspace} />
     </div>
+  );
+}
+
+/** Compact preview of the selected element as the user sees it (S10, `element.screenshot`). */
+function ScreenshotView({ workspace }: { workspace: Workspace }) {
+  const state = useStoreState(workspace.screenshot);
+  return (
+    <section className="panel" aria-label="Screenshot">
+      <div className="panel-header">
+        <h2>Screenshot</h2>
+        {state.status === 'loaded' && <span className="muted small">{state.preview.area}</span>}
+        {state.status === 'loading' && <LoaderCircle size={14} className="spin" aria-label="Capturing screenshot" />}
+        <button
+          type="button"
+          className="icon-button push-right"
+          disabled={state.status === 'idle'}
+          onClick={() => {
+            workspace.refreshScreenshot();
+          }}
+          aria-label="Refresh screenshot"
+          title="Capture again"
+        >
+          <RefreshCw size={14} />
+        </button>
+      </div>
+      {state.status === 'idle' && <p className="muted">Select an element to see it as it appears on screen.</p>}
+      {state.status === 'error' && <ElementErrorView error={state.error} />}
+      {state.status === 'loaded' && (
+        <>
+          <img
+            id="screenshot-preview"
+            className="screenshot-preview"
+            src={state.preview.src}
+            width={state.preview.width}
+            height={state.preview.height}
+            alt={`Screenshot of the element (${state.preview.area})`}
+          />
+          {state.preview.occluded && (
+            <p className="muted small" role="note">
+              Partly covered by another window: the image shows what is on top.
+            </p>
+          )}
+        </>
+      )}
+    </section>
   );
 }
 

@@ -23,6 +23,7 @@ public sealed class McpToolSchemaTests
         ["uix_tree_ancestors"] = UixMethods.TreeAncestors,
         ["uix_element_properties"] = UixMethods.ElementProperties,
         ["uix_element_from_point"] = UixMethods.ElementFromPoint,
+        ["uix_element_screenshot"] = UixMethods.ElementScreenshot,
         ["uix_selector_validate"] = UixMethods.SelectorValidate,
         ["uix_selector_generate"] = UixMethods.SelectorGenerate,
         ["uix_selector_build"] = UixMethods.SelectorBuild,

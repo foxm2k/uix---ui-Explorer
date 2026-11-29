@@ -11,4 +11,7 @@ public static class UixErrorCodes
     public const int PickerBusy = -32005;
     public const int NotFound = -32006;
     public const int UnsupportedTech = -32007;
+
+    /// <summary><c>element.screenshot</c>: nothing visible to capture (offscreen, no rectangle, outside the screens, capture failed).</summary>
+    public const int NotCapturable = -32008;
 }

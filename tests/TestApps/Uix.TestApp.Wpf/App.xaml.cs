@@ -7,6 +7,8 @@ namespace Uix.TestApp.Wpf;
 /// Arguments: <c>--topmost</c>, <c>--position x,y</c> (DIP),
 /// <c>--hang-event &lt;name&gt; [--hang-ms n]</c>: every time the named event is signalled, the UI thread blocks for
 /// n ms (default 4000). Lets tests make the app "hang" without sending it any input.
+/// <c>--software-rendering</c>: WPF renders on the CPU (pixel tests, S10). Hardware-rendered content was not on screen in
+/// background/automation sessions (even <c>PrintWindow</c> gave a white client area), GDI-presented content is.
 /// </summary>
 public partial class App : Application
 {
@@ -30,6 +32,9 @@ public partial class App : Application
                     break;
                 case "--hang-event" when i + 1 < e.Args.Length:
                     hangEvent = e.Args[++i];
+                    break;
+                case "--software-rendering":
+                    System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
                     break;
                 case "--hang-ms" when i + 1 < e.Args.Length:
                     hangMs = int.Parse(e.Args[++i], CultureInfo.InvariantCulture);

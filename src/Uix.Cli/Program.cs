@@ -14,6 +14,7 @@ root.Subcommands.Add(ElementCommands.At());
 root.Subcommands.Add(SelectorCommands.Validate());
 root.Subcommands.Add(SelectorCommands.Highlight());
 root.Subcommands.Add(SelectorCommands.Generate());
+root.Subcommands.Add(ScreenshotCommand.Create());
 root.Subcommands.Add(StatusCommand.Create());
 root.Subcommands.Add(StopCommand.Create());
 root.Subcommands.Add(McpCommand.Create());

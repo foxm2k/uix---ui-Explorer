@@ -18,6 +18,10 @@ export function bindWorkspace(manager: ConnectionManager): { workspace: Workspac
     activateHost: () => {
       manager.activateHost();
     },
+    capabilities: () => {
+      const state = manager.getState();
+      return state.status === 'connected' ? state.hello.capabilities : [];
+    },
   });
 
   let connected = false;

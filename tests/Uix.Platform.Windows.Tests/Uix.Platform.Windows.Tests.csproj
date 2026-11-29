@@ -7,4 +7,8 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Uix.Platform.Windows\Uix.Platform.Windows.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Only the platform-neutral PNG decoder: the rest of tests/Shared needs FlaUI. -->
+    <Compile Include="..\Shared\Imaging\*.cs" Link="Shared\Imaging\%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>
