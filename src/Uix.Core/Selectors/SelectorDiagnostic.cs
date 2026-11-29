@@ -47,4 +47,7 @@ public static class DiagnosticCodes
 
     /// <summary>A <c>=~</c> filter exceeded its match timeout; it was treated as "no match" from then on (warning).</summary>
     public const string RegexTimeout = "RegexTimeout";
+
+    /// <summary>The value of a <c>~=</c> filter looks like a regular expression; probably <c>=~</c> was meant (warning).</summary>
+    public const string FuzzyLooksLikeRegex = "FuzzyLooksLikeRegex";
 }

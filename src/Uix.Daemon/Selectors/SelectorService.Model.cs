@@ -134,6 +134,7 @@ public sealed partial class SelectorService
                 Included = a.Included,
                 CaseInsensitive = a.CaseInsensitive,
                 Volatile = a.Volatile ? true : null,
+                Threshold = a.Op == CoreFilterOp.Fuzzy ? a.Threshold : null,
             }).ToArray(),
         }).ToArray(),
     };
@@ -143,7 +144,7 @@ public sealed partial class SelectorService
         s.Tech,
         s.Role,
         s.Nth,
-        s.Attributes.Select(a => new CoreModelAttribute(a.Key, FromDto(a.Op), a.Value, a.Included, a.CaseInsensitive, a.Volatile ?? false)).ToArray())).ToArray());
+        s.Attributes.Select(a => new CoreModelAttribute(a.Key, FromDto(a.Op), a.Value, a.Included, a.CaseInsensitive, a.Volatile ?? false, a.Threshold)).ToArray())).ToArray());
 
     internal static FilterOp ToDto(CoreFilterOp op) => op switch
     {
@@ -153,6 +154,7 @@ public sealed partial class SelectorService
         CoreFilterOp.Contains => FilterOp.Contains,
         CoreFilterOp.StartsWith => FilterOp.Prefix,
         CoreFilterOp.EndsWith => FilterOp.Suffix,
+        CoreFilterOp.Fuzzy => FilterOp.Fuzzy,
         _ => throw new ArgumentOutOfRangeException(nameof(op), op, null),
     };
 
@@ -164,6 +166,7 @@ public sealed partial class SelectorService
         FilterOp.Contains => CoreFilterOp.Contains,
         FilterOp.Prefix => CoreFilterOp.StartsWith,
         FilterOp.Suffix => CoreFilterOp.EndsWith,
+        FilterOp.Fuzzy => CoreFilterOp.Fuzzy,
         _ => throw new ArgumentOutOfRangeException(nameof(op), op, null),
     };
 }

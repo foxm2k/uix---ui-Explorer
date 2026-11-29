@@ -249,6 +249,23 @@ describe('Workspace', () => {
     return { daemon, workspace, activateHost };
   }
 
+  it('offers the fuzzy operator only with the fuzzy capability (S11)', () => {
+    const { workspace } = setup();
+    expect(workspace.fuzzySupported).toBe(false); // no capabilities (older daemon, tests)
+    let capabilities: string[] = ['selectors'];
+    const daemon = new FakeDaemon(sampleTree());
+    const connected = new Workspace({
+      request: daemon.request,
+      onNotification: daemon.onNotification,
+      hostProcessIds: () => [],
+      activateHost: () => undefined,
+      capabilities: () => capabilities,
+    });
+    expect(connected.fuzzySupported).toBe(false);
+    capabilities = ['selectors', 'fuzzy'];
+    expect(connected.fuzzySupported).toBe(true);
+  });
+
   it('loads the tree on connect and properties on selection', async () => {
     const { daemon, workspace } = setup();
     await workspace.onConnected();

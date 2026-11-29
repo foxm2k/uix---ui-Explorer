@@ -11,7 +11,7 @@ export function DetailsPane({ workspace }: { workspace: Workspace }) {
   return (
     <div className="details">
       <SelectorPanel workspace={workspace} />
-      <AttributePanel editor={workspace.editor} />
+      <AttributePanel editor={workspace.editor} fuzzySupported={workspace.fuzzySupported} />
       {workspace.screenshotSupported && <ScreenshotView workspace={workspace} />}
       <PropertiesView workspace={workspace} />
     </div>

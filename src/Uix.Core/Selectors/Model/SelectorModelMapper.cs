@@ -93,8 +93,10 @@ public static class SelectorModelMapper
             }
 
             var index = attributes.FindIndex(a => a.Key == key);
+            // An explicit default threshold maps to "none" (the panel shows the default as an empty field).
+            var threshold = filter is { Op: FilterOp.Fuzzy, Threshold: { } t } && t != FuzzySimilarity.DefaultThreshold ? t : (double?)null;
             var mapped = new ModelAttribute(key, filter.Op, filter.Value, Included: true, filter.CaseInsensitive,
-                Volatile: index >= 0 && attributes[index].Volatile);
+                Volatile: index >= 0 && attributes[index].Volatile, Threshold: threshold);
             if (index >= 0)
             {
                 attributes[index] = mapped;

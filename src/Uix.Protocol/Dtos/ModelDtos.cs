@@ -20,6 +20,9 @@ public enum FilterOp
 
     /// <summary><c>$=</c></summary>
     Suffix,
+
+    /// <summary><c>~=</c>: similarity at least <see cref="ModelAttribute.Threshold"/> (capability <c>fuzzy</c>, SPEC-PHASE2 §4.2).</summary>
+    Fuzzy,
 }
 
 /// <summary>One candidate attribute of a segment; listed whether used or not, so a panel can switch it on and off.</summary>
@@ -37,6 +40,12 @@ public sealed record ModelAttribute
 
     /// <summary>Hint: the element's value looks generated (GUID, number, hash) and is avoided by the generator.</summary>
     public bool? Volatile { get; init; }
+
+    /// <summary>
+    /// Only for <c>op: "fuzzy"</c>: minimum similarity, <c>0 &lt; threshold ≤ 1</c> with at most 3 decimal places; absent = 0.8.
+    /// Ignored for other operators.
+    /// </summary>
+    public double? Threshold { get; init; }
 }
 
 /// <summary>One element of the chain (top-level → target).</summary>

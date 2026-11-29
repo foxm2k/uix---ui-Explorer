@@ -843,7 +843,8 @@ table.attribute-table tr.used .attr-key {
 }
 
 .attr-value input,
-.nth-input {
+.nth-input,
+.threshold-input {
   width: 100%;
   font: inherit;
   font-family: 'Cascadia Mono', Consolas, monospace;
@@ -856,6 +857,16 @@ table.attribute-table tr.used .attr-key {
 
 .nth-input {
   width: 56px;
+}
+
+/* S11: threshold of '~=' next to the operator. */
+.attr-op {
+  white-space: nowrap;
+}
+
+.threshold-input {
+  width: 64px;
+  margin-left: 4px;
 }
 
 /* S10: screenshot preview. Size only from the width/height attributes and this class (no inline styles, CSP). */

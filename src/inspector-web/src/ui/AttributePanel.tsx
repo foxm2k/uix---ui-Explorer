@@ -1,12 +1,16 @@
 import { Link2, LoaderCircle, RotateCcw, TriangleAlert } from 'lucide-react';
-import type { ModelSegment } from '../generated/protocol.ts';
+import { useState } from 'react';
+import type { ModelAttribute, ModelSegment } from '../generated/protocol.ts';
 import type { ModelState, SelectorEditor } from '../selector/selectorEditor.ts';
-import { OPERATORS } from '../selector/display.ts';
+import { DEFAULT_FUZZY_THRESHOLD, operatorChoices, parseThreshold } from '../selector/display.ts';
 import { DiagnosticList } from './DiagnosticList.tsx';
 import { useStoreState } from './useStore.ts';
 
-/** Attribute panel (F8): ancestor chain as segments, attributes of the chosen segment; changes rebuild the text live. */
-export function AttributePanel({ editor }: { editor: SelectorEditor }) {
+/**
+ * Attribute panel (F8): ancestor chain as segments, attributes of the chosen segment; changes rebuild the text live.
+ * `fuzzySupported`: the daemon reports the `fuzzy` capability, so `~=` is offered (S11).
+ */
+export function AttributePanel({ editor, fuzzySupported = false }: { editor: SelectorEditor; fuzzySupported?: boolean }) {
   const state = useStoreState(editor);
   const model = state.model;
   return (
@@ -17,7 +21,7 @@ export function AttributePanel({ editor }: { editor: SelectorEditor }) {
         {model && <SyncBadge model={model} />}
       </div>
       {model ? (
-        <AttributeEditor editor={editor} model={model} textEmpty={state.text.trim() === ''} />
+        <AttributeEditor editor={editor} model={model} textEmpty={state.text.trim() === ''} fuzzySupported={fuzzySupported} />
       ) : (
         <p className="muted">Pick an element, or select one in the tree and use “Generate selector”.</p>
       )}
@@ -46,7 +50,7 @@ function SyncBadge({ model }: { model: ModelState }) {
   }
 }
 
-function AttributeEditor({ editor, model, textEmpty }: { editor: SelectorEditor; model: ModelState; textEmpty: boolean }) {
+function AttributeEditor({ editor, model, textEmpty, fuzzySupported }: { editor: SelectorEditor; model: ModelState; textEmpty: boolean; fuzzySupported: boolean }) {
   const editable = model.sync === 'synced' || model.sync === 'building';
   const segments = model.model.segments;
   const selected = segments[model.selected];
@@ -87,7 +91,7 @@ function AttributeEditor({ editor, model, textEmpty }: { editor: SelectorEditor;
             <SegmentRow key={`${segment.elementId}|${String(index)}`} editor={editor} segment={segment} index={index} selected={index === model.selected} />
           ))}
         </ol>
-        {selected && <SegmentDetails editor={editor} segment={selected} index={model.selected} count={segments.length} />}
+        {selected && <SegmentDetails editor={editor} segment={selected} index={model.selected} count={segments.length} fuzzySupported={fuzzySupported} />}
       </fieldset>
     </>
   );
@@ -128,7 +132,19 @@ function SegmentRow({ editor, segment, index, selected }: { editor: SelectorEdit
   );
 }
 
-function SegmentDetails({ editor, segment, index, count }: { editor: SelectorEditor; segment: ModelSegment; index: number; count: number }) {
+function SegmentDetails({
+  editor,
+  segment,
+  index,
+  count,
+  fuzzySupported,
+}: {
+  editor: SelectorEditor;
+  segment: ModelSegment;
+  index: number;
+  count: number;
+  fuzzySupported: boolean;
+}) {
   return (
     <div className="segment-details" aria-label={`Attributes of segment ${String(index + 1)}`} role="group">
       <div className="segment-details-header">
@@ -192,23 +208,28 @@ function SegmentDetails({ editor, segment, index, count }: { editor: SelectorEdi
                     </span>
                   )}
                 </td>
-                <td>
+                <td className="attr-op">
                   <select
                     value={attribute.op}
                     onChange={(event) => {
-                      const op = OPERATORS.find((o) => o.op === event.target.value)?.op;
+                      const op = operatorChoices(attribute.op, fuzzySupported).find((o) => o.op === event.target.value)?.op;
                       if (op) {
                         editor.setOperator(index, attribute.key, op);
                       }
                     }}
                     aria-label={`Operator for ${attribute.key}`}
                   >
-                    {OPERATORS.map((o) => (
+                    {operatorChoices(attribute.op, fuzzySupported).map((o) => (
                       <option key={o.op} value={o.op} title={o.title}>
                         {o.symbol}
                       </option>
                     ))}
                   </select>
+                  {attribute.op === 'fuzzy' && (
+                    // Keyed by segment: rows are keyed by attribute key only, so without this another segment's field would
+                    // inherit a half-typed draft (review S11).
+                    <ThresholdInput key={`${String(index)}|${attribute.key}`} editor={editor} index={index} attribute={attribute} />
+                  )}
                 </td>
                 <td className="attr-value">
                   <input
@@ -237,5 +258,45 @@ function SegmentDetails({ editor, segment, index, count }: { editor: SelectorEdi
         </table>
       )}
     </div>
+  );
+}
+
+/**
+ * Threshold of a `~=` attribute (S11): number field in 0.05 steps, empty = default 0.8. The typed text is kept locally,
+ * so half-typed values ("0", "0.") stay in the field; only valid values (`parseThreshold`) go to the model.
+ */
+function ThresholdInput({ editor, index, attribute }: { editor: SelectorEditor; index: number; attribute: ModelAttribute }) {
+  const [draft, setDraft] = useState(attribute.threshold === undefined ? '' : String(attribute.threshold));
+  const [shown, setShown] = useState(attribute.threshold);
+  if (attribute.threshold !== shown) {
+    // The model changed from outside (relink, another element): follow it unless the draft already says the same.
+    setShown(attribute.threshold);
+    if (parseThreshold(draft) !== attribute.threshold) {
+      setDraft(attribute.threshold === undefined ? '' : String(attribute.threshold));
+    }
+  }
+  return (
+    <input
+      type="number"
+      className="threshold-input"
+      min={0.05}
+      max={1}
+      step={0.05}
+      value={draft}
+      placeholder={String(DEFAULT_FUZZY_THRESHOLD)}
+      title={`Minimum similarity 0–1 (empty = ${String(DEFAULT_FUZZY_THRESHOLD)})`}
+      onChange={(event) => {
+        const input = event.target;
+        if (input.value === '' && input.validity.badInput) {
+          return; // the browser holds a half-typed number ("0."); wait until it is a number again
+        }
+        setDraft(input.value);
+        const value = parseThreshold(input.value);
+        if (value !== 'invalid') {
+          editor.setThreshold(index, attribute.key, value);
+        }
+      }}
+      aria-label={`Threshold for ${attribute.key}`}
+    />
   );
 }

@@ -38,9 +38,14 @@ public enum FilterOp
 
     /// <summary><c>$=</c></summary>
     EndsWith,
+
+    /// <summary><c>~=</c>: similarity score at least the threshold (SPEC-PHASE2 §4.2, <see cref="FuzzySimilarity"/>).</summary>
+    Fuzzy,
 }
 
-/// <summary>One <c>key op "value" [i]</c> filter. <see cref="Key"/> is an open string (driver vocabulary).</summary>
+/// <summary>One <c>key op "value" [threshold] [i]</c> filter. <see cref="Key"/> is an open string (driver vocabulary).</summary>
+/// <param name="Threshold">Only for <see cref="FilterOp.Fuzzy"/>: the written threshold, <c>null</c> = default 0.8.</param>
+/// <param name="OpSpan">Position of the operator (e.g. for the <see cref="DiagnosticCodes.FuzzyLooksLikeRegex"/> warning).</param>
 public sealed record Filter(
     string Key,
     FilterOp Op,
@@ -48,7 +53,13 @@ public sealed record Filter(
     bool CaseInsensitive,
     TextSpan Span,
     TextSpan KeySpan,
-    TextSpan ValueSpan);
+    TextSpan ValueSpan,
+    double? Threshold = null,
+    TextSpan OpSpan = default)
+{
+    /// <summary>Threshold of a <see cref="FilterOp.Fuzzy"/> filter, the default if none was written.</summary>
+    public double EffectiveThreshold => Threshold ?? FuzzySimilarity.DefaultThreshold;
+}
 
 /// <summary>
 /// One segment <c>[tech::](role|*)[filters][:nth(n)]</c>. <see cref="Tech"/> and <see cref="Role"/> are open strings;

@@ -9,7 +9,8 @@ public sealed record SelectorParseResult(SelectorAst? Ast, SelectorDiagnostic? E
 }
 
 /// <summary>
-/// Purely syntactic, hand-written recursive-descent parser of the selector language v1 (SPEC §5.1). Roles, keys and
+/// Purely syntactic, hand-written recursive-descent parser of the selector language (SPEC §5.1, v2 additions in
+/// SPEC-PHASE2 §4.1: <c>~=</c> with an optional threshold). Roles, keys and
 /// techs stay open strings; their meaning is checked later by the driver. Stops at the first syntax error.
 /// Whitespace is allowed around combinators, at both ends, and anywhere inside <c>[…]</c> and <c>:nth(…)</c>.
 /// </summary>
@@ -183,7 +184,9 @@ public static class SelectorParser
 
             var keySpan = new TextSpan(start, _pos);
             SkipWhitespace();
+            var opStart = _pos;
             var op = ParseOperator();
+            var opSpan = new TextSpan(opStart, _pos);
             SkipWhitespace();
 
             if (AtEnd || Current != '"')
@@ -196,9 +199,23 @@ public static class SelectorParser
             var valueSpan = new TextSpan(valueStart, _pos);
             var end = _pos;
 
+            // Optional threshold (a number; v1 allowed none here, so this is conflict-free), only valid after '~='.
+            double? threshold = null;
+            var save = _pos;
+            SkipWhitespace();
+            if (!AtEnd && char.IsAsciiDigit(Current))
+            {
+                threshold = ParseThreshold(op);
+                end = _pos;
+            }
+            else
+            {
+                _pos = save;
+            }
+
             // Optional case flag: exactly the identifier "i". Anything else is reported by the caller (expected ',' or ']').
             var caseInsensitive = false;
-            var save = _pos;
+            save = _pos;
             SkipWhitespace();
             if (!AtEnd && IsIdentStart(Current) && ReadIdent() == "i")
             {
@@ -210,7 +227,61 @@ public static class SelectorParser
                 _pos = save;
             }
 
-            return new Filter(key, op, value, caseInsensitive, new TextSpan(start, end), keySpan, valueSpan);
+            return new Filter(key, op, value, caseInsensitive, new TextSpan(start, end), keySpan, valueSpan, threshold, opSpan);
+        }
+
+        /// <summary><c>digit ['.' digit{1,3}]</c> with <c>0 &lt; t ≤ 1</c>, parsed culture-independently.</summary>
+        private double ParseThreshold(FilterOp op)
+        {
+            var start = _pos;
+            while (!AtEnd && char.IsAsciiDigit(Current))
+            {
+                _pos++;
+            }
+
+            var decimals = 0;
+            if (!AtEnd && Current == '.')
+            {
+                _pos++;
+                var fractionStart = _pos;
+                while (!AtEnd && char.IsAsciiDigit(Current))
+                {
+                    _pos++;
+                }
+
+                if (_pos == fractionStart)
+                {
+                    throw Unexpected("digit");
+                }
+
+                decimals = _pos - fractionStart;
+            }
+
+            var span = new TextSpan(start, _pos);
+            if (op != FilterOp.Fuzzy)
+            {
+                throw Error(span, "A threshold is only allowed after '~=' (fuzzy match), e.g. [name~=\"Save\" 0.7].", "','", "']'");
+            }
+
+            if (decimals > 3)
+            {
+                throw Error(span, "The threshold has at most 3 decimal places, e.g. 0.75.", "threshold");
+            }
+
+            var value = double.Parse(text.AsSpan(start, _pos - start), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture);
+            if (value is <= 0 or > 1)
+            {
+                throw Error(span, "The threshold must be greater than 0 and at most 1 (default 0.8).", "threshold");
+            }
+
+            // Grammar: exactly one digit before the point (SPEC-PHASE2 §4.1). Longer runs are read in full only for the
+            // clearer messages above ("10" is out of range); "00.5" or "01" are rejected here.
+            if (span.Length - (decimals > 0 ? decimals + 1 : 0) != 1)
+            {
+                throw Error(span, "The threshold has one digit before the point, e.g. 0.75 or 1.", "threshold");
+            }
+
+            return value;
         }
 
         private FilterOp ParseOperator()
@@ -238,10 +309,13 @@ public static class SelectorParser
                     case '$' when next == '=':
                         _pos += 2;
                         return FilterOp.EndsWith;
+                    case '~' when next == '=':
+                        _pos += 2;
+                        return FilterOp.Fuzzy;
                 }
             }
 
-            throw Unexpected("'='", "'!='", "'=~'", "'*='", "'^='", "'$='");
+            throw Unexpected("'='", "'!='", "'=~'", "'*='", "'^='", "'$='", "'~='");
         }
 
         private string ReadString()

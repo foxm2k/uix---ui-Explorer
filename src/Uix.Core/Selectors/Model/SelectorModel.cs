@@ -5,7 +5,8 @@ namespace Uix.Core.Selectors.Model;
 /// so an attribute panel can switch it on/off and change operator and value without touching selector text.
 /// </summary>
 /// <param name="Volatile">Hint: the element's value looks generated (GUID, number, hash) and is avoided by the generator.</param>
-public sealed record ModelAttribute(string Key, FilterOp Op, string Value, bool Included, bool CaseInsensitive = false, bool Volatile = false);
+/// <param name="Threshold">Only for <see cref="FilterOp.Fuzzy"/>: <c>null</c> = default 0.8 (ignored for other operators).</param>
+public sealed record ModelAttribute(string Key, FilterOp Op, string Value, bool Included, bool CaseInsensitive = false, bool Volatile = false, double? Threshold = null);
 
 /// <summary>One element of the ancestor chain (top-level → target).</summary>
 /// <param name="Nth">Applied as <c>:nth(n)</c> when the segment is included.</param>

@@ -318,9 +318,34 @@ export class SelectorEditor {
     this.editAttribute(index, key, (a) => ({ ...a, included }), included);
   }
 
-  /** Changing the operator, value or case flag uses the attribute (and its segment). */
+  /**
+   * Changing the operator, value, case flag or threshold uses the attribute (and its segment). Leaving `~=` drops the
+   * threshold (it only belongs to `fuzzy`); switching to `~=` starts with the default (no threshold, 0.8).
+   */
   setOperator(index: number, key: string, op: FilterOp): void {
-    this.editAttribute(index, key, (a) => ({ ...a, op, included: true }), true);
+    this.editAttribute(index, key, (a) => {
+      const next: ModelAttribute = { ...a, op, included: true };
+      if (op !== 'fuzzy') {
+        delete next.threshold;
+      }
+      return next;
+    }, true);
+  }
+
+  /** Threshold of a `~=` attribute, `0 < t ≤ 1` with at most 3 decimals; `undefined` = default 0.8. Other values are ignored. */
+  setThreshold(index: number, key: string, threshold: number | undefined): void {
+    if (threshold !== undefined && !(Number.isFinite(threshold) && threshold > 0 && threshold <= 1 && Math.round(threshold * 1000) / 1000 === threshold)) {
+      return;
+    }
+    const attribute = this.state.model?.model.segments[index]?.attributes.find((a) => a.key === key);
+    if (attribute?.op !== 'fuzzy' || attribute.threshold === threshold) {
+      return;
+    }
+    this.editAttribute(index, key, (a) => {
+      const next: ModelAttribute = { ...a, included: true };
+      delete next.threshold;
+      return threshold === undefined ? next : { ...next, threshold };
+    }, true);
   }
 
   setValue(index: number, key: string, value: string): void {

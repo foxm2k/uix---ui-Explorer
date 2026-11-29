@@ -3,6 +3,10 @@
     <!-- Driver-neutral selector engine: no Windows, FlaUI or COM (CLAUDE.md invariant 1). -->
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>Uix.Core</RootNamespace>
+    <!-- S11: the fuzzy operator '~=' runs an edit-distance band for every candidate of a search; unoptimized Debug code
+         used most of the 10 000-comparison budget (SPEC-PHASE2 §11). The daemon used day to day is the Debug build
+         (like Uix.Platform.Windows), so optimize here always. -->
+    <Optimize>true</Optimize>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Uix.Core.Tests" />

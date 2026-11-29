@@ -29,7 +29,7 @@ public static class DaemonHost
     /// <c>element.screenshot</c>).
     /// </summary>
     public static IReadOnlyList<string> Capabilities { get; } =
-        ["picker", "tree", "properties", "selectors", "highlight", "generator", "pause", "screenshot"];
+        ["picker", "tree", "properties", "selectors", "highlight", "generator", "pause", "screenshot", "fuzzy"];
 
     /// <summary>Capabilities of a daemon with the given backend: UIA2 adds <c>uia2</c>.</summary>
     public static IReadOnlyList<string> CapabilitiesFor(UiaAutomationKind automation) =>

@@ -99,6 +99,32 @@ public sealed class CliSelectorDesktopTests : IDisposable
     }
 
     [Fact]
+    public void Fuzzy_operator_finds_typo_and_umlaut_variants_of_the_TestApp_labels()
+    {
+        // AK-F1 (SPEC-PHASE2 §10) against the real UIA tree: typos and umlaut variants match with the default 0.8.
+        var typo = Run("validate", $"{Wpf} >> button[name~=\"Speicern\"]");
+        Assert.Equal(0, typo.Exit);
+        Assert.StartsWith("1 match in", typo.Out);
+        Assert.Contains("button  \"Speichern\"", typo.Out);
+
+        var umlaut = Run("validate", $"{Wpf} >> button[name~=\"Ubernehmen\"]");
+        Assert.StartsWith("2 matches", umlaut.Out);
+        Assert.Contains("button  \"Übernehmen\"", umlaut.Out);
+        Assert.StartsWith("1 match in", Run("validate", $"{Wpf} >> listitem[name~=\"Umlaut-Eintrag aöü ß\"]").Out);
+
+        // Threshold and ' i' work as specified.
+        Assert.StartsWith("3 matches", Run("validate", $"{Wpf} >> button[name~=\"LÖSCHN\" 0.8 i]").Out);
+        Assert.Equal(2, Run("validate", $"{Wpf} >> button[name~=\"LÖSCHN\" 0.8]").Exit);
+        Assert.Equal(2, Run("validate", $"{Wpf} >> button[name~=\"Speicern\" 0.95]").Exit);
+        Assert.StartsWith("3 matches", Run("validate", $"{Wpf} >> list[aid=\"ItemsList\"] > listitem[name~=\"Rechnung 1004\"]").Out);
+
+        // Clearly different texts do not match; a value that looks like a regex is flagged.
+        Assert.Equal(2, Run("validate", $"{Wpf} >> button[name~=\"Abbrechen\"]").Exit);
+        var lookalike = Run("validate", $"{Wpf} >> button[name~=\"^Speichern$\"]");
+        Assert.Contains("warning FuzzyLooksLikeRegex", lookalike.Err);
+    }
+
+    [Fact]
     public void Expensive_regex_is_cut_off_and_the_daemon_stays_responsive()
     {
         var sw = Stopwatch.StartNew();

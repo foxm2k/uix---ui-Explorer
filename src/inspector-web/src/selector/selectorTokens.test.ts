@@ -29,8 +29,31 @@ describe('tokenizeSelector', () => {
     ]);
   });
 
-  it.each(['=', '!=', '=~', '*=', '^=', '$='])('knows the operator %s', (op) => {
+  it.each(['=', '!=', '=~', '*=', '^=', '$=', '~='])('knows the operator %s', (op) => {
     expect(pieces(`x[k${op}"v"]`)[3]).toEqual(['operator', op]);
+  });
+
+  it('colours the fuzzy operator with its threshold and the case flag (S11)', () => {
+    expect(pieces('b[name~="Speichern" 0.75 i, aid~="x"0.7i]')).toEqual([
+      ['role', 'b'],
+      ['bracket', '['],
+      ['key', 'name'],
+      ['operator', '~='],
+      ['string', '"Speichern"'],
+      ['number', '0.75'],
+      ['flag', 'i'],
+      ['comma', ','],
+      ['key', 'aid'],
+      ['operator', '~='],
+      ['string', '"x"'],
+      ['number', '0.7'],
+      ['flag', 'i'],
+      ['bracket', ']'],
+    ]);
+    // Half-typed thresholds and digits outside that position stay lenient.
+    expect(pieces('b[name~="x" 0.')).toContainEqual(['number', '0.']);
+    expect(pieces('b[name~="x" 1]')).toContainEqual(['number', '1']);
+    expect(pieces('b[7')).toContainEqual(['invalid', '7']);
   });
 
   it('recognises the tech prefix, the wildcard, the child combinator and :nth', () => {

@@ -255,6 +255,15 @@ internal sealed class DaemonRpcTarget(ClientSession session, DaemonServer server
             {
                 throw InvalidParams("nth is 1-based and must be at least 1.");
             }
+
+            // SPEC-PHASE2 §5.2: only meaningful for "fuzzy" (ignored otherwise), then 0 < t ≤ 1 with at most 3 decimals.
+            foreach (var attribute in segment.Attributes)
+            {
+                if (attribute is { Op: FilterOp.Fuzzy, Threshold: { } t } && !(t > 0 && t <= 1 && Math.Round(t, 3) == t))
+                {
+                    throw InvalidParams($"threshold of '{attribute.Key}' must be greater than 0 and at most 1, with at most 3 decimal places.");
+                }
+            }
         }
 
         return server.Selectors.Build(request.Model);

@@ -86,6 +86,13 @@ public static class SelectorFormatter
                 first = false;
                 text.Append(key).Append(OperatorText(filter.Op));
                 AppendString(text, filter.Value);
+                if (filter.Op == FilterOp.Fuzzy && filter.Threshold is { } threshold && threshold != FuzzySimilarity.DefaultThreshold)
+                {
+                    // Shortest round-trip form, invariant: 0.75, 1 (SPEC-PHASE2 §4.1). Invalid values (from a model) are
+                    // written as they are; re-parsing reports them.
+                    text.Append(' ').Append(threshold.ToString(CultureInfo.InvariantCulture));
+                }
+
                 if (filter.CaseInsensitive)
                 {
                     text.Append(" i");
@@ -111,6 +118,7 @@ public static class SelectorFormatter
         FilterOp.Contains => "*=",
         FilterOp.StartsWith => "^=",
         FilterOp.EndsWith => "$=",
+        FilterOp.Fuzzy => "~=",
         _ => throw new ArgumentOutOfRangeException(nameof(op), op, null),
     };
 

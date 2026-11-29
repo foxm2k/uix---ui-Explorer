@@ -321,6 +321,82 @@ public sealed class InspectorDesktopTests
         }
     }
 
+    /// <summary>
+    /// S11: the attribute panel offers <c>~=</c> (capability <c>fuzzy</c>) with a threshold field; operator and threshold
+    /// rewrite the text through <c>selector.build</c>, switching back removes the threshold, and the fuzzy selector
+    /// validates. Only the Inspector window is operated via UIA (selection, value patterns).
+    /// </summary>
+    [Fact]
+    public async Task Fuzzy_operator_and_threshold_in_the_attribute_panel()
+    {
+        Assert.True(File.Exists(InspectorExe), $"Inspector not built: {InspectorExe}");
+        await using var daemon = new TestDaemon();
+        using var process = Process.Start(new ProcessStartInfo(InspectorExe, ["--pipe", daemon.PipeName]) { UseShellExecute = false })!;
+        using var automation = new UIA3Automation();
+        try
+        {
+            var window = await WaitForAsync(() => FindWindow(automation, process.Id), TimeSpan.FromSeconds(30), "Inspector window");
+            await WaitForTextAsync(window, "Desktop 1", "tree root", substring: true);
+            Invoke(await WaitForButtonAsync(window, "Pick"));
+            await Wait.UntilAsync(() => daemon.Server.Picker.IsActive, TimeSpan.FromSeconds(10), "picker.start");
+            daemon.Platform.Input!.Move(5, 150);
+            await WaitForTextAsync(window, "button · Element 1", "hover status");
+            daemon.Platform.Input.Click(5, 150);
+            const string window1 = "window[aid=\"FakeWindow\", process=\"fake.exe\"] > ";
+            await WaitForEditorTextAsync(window, window1 + "button[aid=\"el1\"]");
+            await WaitForTextAsync(window, "in sync", "panel sync badge");
+
+            // ~= for the name: no threshold field before, the default (none) after switching.
+            Assert.Null(window.FindFirstDescendant(cf => cf.ByName("Threshold for name")));
+            SelectOperator(window, "name", "~=");
+            await WaitForEditorTextAsync(window, window1 + "button[aid=\"el1\", name~=\"Element 1\"]");
+            var threshold = await WaitForAsync(() => window.FindFirstDescendant(cf => cf.ByName("Threshold for name")), TimeSpan.FromSeconds(10), "threshold field");
+
+            // A threshold goes into the text (canonical: shortest number); validation of the fuzzy selector works.
+            SetNumber(threshold, 0.65);
+            await WaitForEditorTextAsync(window, window1 + "button[aid=\"el1\", name~=\"Element 1\" 0.65]");
+            Invoke(await WaitForButtonAsync(window, "Validate"));
+            await WaitForTextAsync(window, "button[aid=\"el1\", name~=\"Element 1\" 0.65]", "segment row of the fuzzy validation");
+            await WaitForTextAsync(window, "1 match", "validation of the fuzzy selector", substring: true);
+
+            // Back to '=': the threshold disappears from text and panel.
+            SelectOperator(window, "name", "=");
+            await WaitForEditorTextAsync(window, window1 + "button[aid=\"el1\", name=\"Element 1\"]");
+            await Wait.UntilAsync(() => window.FindFirstDescendant(cf => cf.ByName("Threshold for name")) is null,
+                TimeSpan.FromSeconds(10), "threshold field removed");
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+    }
+
+    /// <summary>Selects an option of the panel's operator <c>&lt;select&gt;</c> through UIA (expand, select the item).</summary>
+    private static void SelectOperator(Window window, string key, string symbol)
+    {
+        var combo = (window.FindFirstDescendant(cf => cf.ByControlType(FlaUI.Core.Definitions.ControlType.ComboBox).And(cf.ByName($"Operator for {key}")))
+                     ?? throw new InvalidOperationException($"operator of '{key}' not found")).AsComboBox();
+        combo.Select(symbol);
+        combo.Collapse();
+    }
+
+    /// <summary>Sets an <c>&lt;input type="number"&gt;</c> through UIA (Value pattern, else RangeValue).</summary>
+    private static void SetNumber(AutomationElement input, double value)
+    {
+        input.Focus();
+        if (input.Patterns.Value.TryGetPattern(out var text) && !text.IsReadOnly.ValueOrDefault)
+        {
+            text.SetValue(value.ToString(CultureInfo.InvariantCulture));
+        }
+        else
+        {
+            input.Patterns.RangeValue.Pattern.SetValue(value);
+        }
+    }
+
     private static AutomationElement EditorElement(Window window) =>
         window.FindFirstDescendant(cf => cf.ByAutomationId("selector-editor")) ?? throw new InvalidOperationException("selector editor not found");
 

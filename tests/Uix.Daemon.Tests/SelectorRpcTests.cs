@@ -62,6 +62,43 @@ public sealed class SelectorRpcTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Fuzzy_selectors_parse_canonically_and_warn_about_regex_lookalikes()
+    {
+        await using var client = await ConnectAsync();
+        var canonical = await client.SelectorParseAsync("button[name ~= \"Element\"0.750i, aid~=\"x\" 0.8]", Ct);
+        Assert.True(canonical.Ok);
+        Assert.Equal("button[aid~=\"x\", name~=\"Element\" 0.75 i]", canonical.Canonical);
+
+        const string text = "button[name~=\"^Element \\d$\"]";
+        var lookalike = await client.SelectorParseAsync(text, Ct);
+        Assert.True(lookalike.Ok);
+        var warning = Assert.Single(lookalike.Diagnostics);
+        Assert.Equal(("FuzzyLooksLikeRegex", DiagnosticSeverity.Warning), (warning.Code, warning.Severity));
+        Assert.Equal("~=", text[warning.Start..warning.End]);
+
+        var threshold = await client.SelectorParseAsync("button[name=\"x\" 0.7]", Ct);
+        Assert.False(threshold.Ok);
+        Assert.Contains("only allowed after '~='", Assert.Single(threshold.Diagnostics).Message);
+    }
+
+    [Fact]
+    public async Task Validate_matches_fuzzily()
+    {
+        _elements.ChildCount = 7;
+        await using var client = await ConnectAsync();
+        var typo = await client.SelectorValidateAsync(new SelectorValidateParams { Text = "window[process=\"fake.exe\"] >> button[name~=\"Elemnt 3\"]" }, Ct);
+        Assert.Equal(["e:103"], typo.Matches.Select(m => m.ElementId));
+        Assert.Equal([("window[process=\"fake.exe\"]", 1), ("button[name~=\"Elemnt 3\"]", 1)], typo.Segments.Select(s => (s.Text, s.Candidates)));
+
+        var loose = await client.SelectorValidateAsync(new SelectorValidateParams { Text = "window >> button[name~=\"ELEMNT 3\" 0.75 i]" }, Ct);
+        Assert.Equal(7, loose.Count); // every "Element N" differs from "element 3" in at most two code points out of nine
+
+        var warned = await client.SelectorValidateAsync(new SelectorValidateParams { Text = "window >> button[name~=\"Element.*\"]" }, Ct);
+        Assert.Equal(0, warned.Count);
+        Assert.Equal("FuzzyLooksLikeRegex", Assert.Single(warned.Diagnostics).Code);
+    }
+
+    [Fact]
     public async Task Validate_counts_matches_per_segment_and_registers_them()
     {
         _elements.ChildCount = 7;

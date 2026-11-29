@@ -213,9 +213,21 @@ public class SerializationContractTests
             """{"segments":[{"elementId":"e:2","included":true,"tech":"uia","role":"window","attributes":[{"key":"aid","op":"eq","value":"Main","included":true,"caseInsensitive":false}]},""" +
             """{"elementId":"e:9","included":false,"tech":"uia","role":"button","nth":2,"attributes":[{"key":"aid","op":"regex","value":"x","included":false,"caseInsensitive":true,"volatile":true}]}]}""",
             Json(model));
-        Assert.Equal(["eq", "ne", "regex", "contains", "prefix", "suffix"], Enum.GetValues<FilterOp>().Select(v => Json(v).Trim('"')));
+        Assert.Equal(["eq", "ne", "regex", "contains", "prefix", "suffix", "fuzzy"], Enum.GetValues<FilterOp>().Select(v => Json(v).Trim('"')));
         Assert.Throws<JsonException>(() => Parse<ModelAttribute>("""{"key":"aid","op":"equals","value":"x","included":true,"caseInsensitive":false}"""));
         Assert.Throws<JsonException>(() => Parse<ModelSegment>("""{"included":true,"tech":"uia","role":"window","attributes":[]}"""));
+    }
+
+    [Fact]
+    public void Fuzzy_attribute_carries_an_optional_threshold()
+    {
+        // S11 (SPEC-PHASE2 §5.2): additive; absent threshold = 0.8 and is not written.
+        Assert.Equal("""{"key":"name","op":"fuzzy","value":"Speichern","included":true,"caseInsensitive":true,"threshold":0.75}""",
+            Json(new ModelAttribute { Key = "name", Op = FilterOp.Fuzzy, Value = "Speichern", Included = true, CaseInsensitive = true, Threshold = 0.75 }));
+        Assert.Equal("""{"key":"name","op":"fuzzy","value":"x","included":false,"caseInsensitive":false}""",
+            Json(new ModelAttribute { Key = "name", Op = FilterOp.Fuzzy, Value = "x", Included = false, CaseInsensitive = false }));
+        var parsed = Parse<ModelAttribute>("""{"key":"name","op":"fuzzy","value":"x","included":true,"caseInsensitive":false,"threshold":1}""");
+        Assert.Equal((FilterOp.Fuzzy, (double?)1.0), (parsed.Op, parsed.Threshold));
     }
 
     [Fact]

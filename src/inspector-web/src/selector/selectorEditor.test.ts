@@ -265,6 +265,54 @@ describe('SelectorEditor: attribute panel → text (AK7)', () => {
     expect(daemon.callsOf('selector.build').length).toBeGreaterThanOrEqual(5);
   });
 
+  it('~= with a threshold goes into the model; leaving ~= drops the threshold (S11)', async () => {
+    const { daemon, editor } = await loaded();
+    editor.setOperator(2, 'name', 'fuzzy');
+    await settle();
+    expect(editor.getState().text).toBe('window[aid="MainWindow"] >> listitem[name~="Rechnung 0"]');
+    expect(editor.getState().model?.model.segments[2]?.attributes.find((a) => a.key === 'name')?.threshold).toBeUndefined();
+
+    editor.setThreshold(2, 'name', 0.65);
+    await settle();
+    expect(editor.getState().text).toBe('window[aid="MainWindow"] >> listitem[name~="Rechnung 0" 0.65]');
+    const built = daemon.callsOf('selector.build').at(-1)?.params as { model: { segments: { attributes: { key: string; threshold?: number }[] }[] } };
+    expect(built.model.segments[2]?.attributes.find((a) => a.key === 'name')?.threshold).toBe(0.65);
+
+    const builds = daemon.callsOf('selector.build').length;
+    for (const invalid of [0, -1, 1.5, 0.1234, Number.NaN]) {
+      editor.setThreshold(2, 'name', invalid);
+    }
+    editor.setThreshold(2, 'name', 0.65); // unchanged
+    await settle();
+    expect(daemon.callsOf('selector.build')).toHaveLength(builds);
+
+    editor.setThreshold(2, 'name', undefined); // empty field = default 0.8
+    await settle();
+    expect(editor.getState().text).toBe('window[aid="MainWindow"] >> listitem[name~="Rechnung 0"]');
+
+    editor.setThreshold(2, 'name', 0.9);
+    editor.setOperator(2, 'name', 'eq');
+    await settle();
+    const name = editor.getState().model?.model.segments[2]?.attributes.find((a) => a.key === 'name');
+    expect(name).toMatchObject({ op: 'eq', included: true });
+    expect(name && 'threshold' in name).toBe(false);
+    expect(editor.getState().text).toBe('window[aid="MainWindow"] >> listitem[name="Rechnung 0"]');
+
+    editor.setThreshold(2, 'name', 0.7); // only meaningful for ~=
+    await settle();
+    expect(editor.getState().text).toBe('window[aid="MainWindow"] >> listitem[name="Rechnung 0"]');
+  });
+
+  it('a fuzzy selector validates through the daemon (S11)', async () => {
+    const { daemon, editor } = await loaded();
+    editor.setOperator(2, 'name', 'fuzzy');
+    editor.setValue(2, 'name', 'Rechnung O');
+    await settle();
+    await editor.validate();
+    expect(daemon.callsOf('selector.validate').at(-1)?.params).toMatchObject({ text: 'window[aid="MainWindow"] >> listitem[name~="Rechnung O"]' });
+    expect(shownValidation(editor.getState())?.result.count).toBeGreaterThanOrEqual(1);
+  });
+
   // Regression (review): Ctrl+Enter right after a panel change validated the text from before the change.
   it('validate waits for a pending build and evaluates its text', async () => {
     const { daemon, editor } = await loaded();
@@ -397,6 +445,23 @@ describe('SelectorEditor: free edits → out of sync → relink (§5.6)', () => 
     editor.setAttributeIncluded(1, 'aid', true); // the panel is live again
     await settle();
     expect(editor.getState().text).toBe('window[aid="MainWindow"] > button[aid="CancelButton", name^="Can" i]');
+  });
+
+  it('relink maps a fuzzy filter with its threshold (S11)', async () => {
+    const { editor } = await loaded();
+    editor.setText('window[aid="MainWindow"] >> button[name~="Cancle" 0.6 i]');
+    await editor.relink();
+    expect(editor.getState().model?.model.segments[1]?.attributes.find((a) => a.key === 'name')).toEqual({
+      key: 'name',
+      op: 'fuzzy',
+      value: 'Cancle',
+      included: true,
+      caseInsensitive: true,
+      threshold: 0.6,
+    });
+    editor.setThreshold(1, 'name', 0.75);
+    await settle();
+    expect(editor.getState().text).toBe('window[aid="MainWindow"] > button[name~="Cancle" 0.75 i]'); // neighbours in the chain
   });
 
   it('relink reports mapping warnings (unmapped segment, target not mapped)', async () => {

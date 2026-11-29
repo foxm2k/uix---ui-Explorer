@@ -1,5 +1,5 @@
 /**
- * Lexical highlighting of the selector language (SPEC §5.1) for the editor. Purely visual and deliberately lenient:
+ * Lexical highlighting of the selector language (SPEC §5.1; v2: `~=` with an optional threshold, SPEC-PHASE2 §4.1) for the editor. Purely visual and deliberately lenient:
  * it never rejects input (half-typed selectors still colour sensibly), and it knows no vocabulary – roles and keys are
  * open strings (CLAUDE.md invariant 2). Syntax and semantics come from the daemon (`selector.parse`).
  */
@@ -12,14 +12,14 @@ export type SelectorTokenType =
   | 'combinator' // `>` or `>>`
   | 'bracket' // `[` `]`
   | 'key' // `aid` (dotted names included: `attr.data-testid`)
-  | 'operator' // `=` `!=` `=~` `*=` `^=` `$=`
+  | 'operator' // `=` `!=` `=~` `*=` `^=` `$=` `~=`
   | 'string' // `"…"` including the quotes (an unterminated string runs to the end)
   | 'escape' // `\"` or `\\` inside a string (sub-range of a string token)
-  | 'flag' // ` i` after a string
+  | 'flag' // ` i` after a string (or after its threshold)
   | 'comma'
   | 'pseudo' // `:nth`
   | 'paren' // `(` `)` of `:nth(…)`
-  | 'number'
+  | 'number' // n of `:nth(n)`, or the threshold after a string (`[name~="x" 0.7]`)
   | 'invalid';
 
 export interface SelectorToken {
@@ -30,7 +30,7 @@ export interface SelectorToken {
   to: number;
 }
 
-const OPERATORS = ['=~', '!=', '*=', '^=', '$=', '='] as const;
+const OPERATORS = ['=~', '~=', '!=', '*=', '^=', '$=', '='] as const;
 
 function isIdentStart(c: string): boolean {
   return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c === '_';
@@ -141,6 +141,22 @@ export function tokenizeSelector(text: string): SelectorToken[] {
         expectKey = true;
         afterString = false;
         i++;
+        continue;
+      }
+      if (afterString && isDigit(c)) {
+        // Threshold after a string: digits with an optional fraction. Lenient: the daemon checks `~=` and the range.
+        let j = i + 1;
+        while (j < n && isDigit(text.charAt(j))) {
+          j++;
+        }
+        if (text.charAt(j) === '.') {
+          j++;
+          while (j < n && isDigit(text.charAt(j))) {
+            j++;
+          }
+        }
+        push('number', i, j);
+        i = j; // `afterString` stays set: ` i` may follow the threshold
         continue;
       }
       const op = OPERATORS.find((o) => text.startsWith(o, i));

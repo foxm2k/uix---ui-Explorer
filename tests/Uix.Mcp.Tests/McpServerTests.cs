@@ -138,6 +138,21 @@ public sealed class McpServerTests : IAsyncDisposable
         Assert.Contains("error SyntaxError at 15-", result.Text);
         Assert.Contains("  window[aid=\"x\" >> button\n" + new string(' ', 17) + "^", result.Text.ReplaceLineEndings("\n"));
         Assert.Contains("Selector syntax (CSS-like)", result.Text);
+        Assert.Contains("~= (fuzzy", result.Text); // S11: agents learn the fuzzy operator and its threshold
+        Assert.Contains("[name~=\"Speichern\" 0.7]", result.Text);
+    }
+
+    [Fact]
+    public async Task Fuzzy_selectors_work_through_the_tool_and_regex_lookalikes_are_flagged()
+    {
+        var client = await StartAsync();
+        var tools = await client.ListToolsAsync(Ct);
+        var validate = tools.Single(t => t.GetProperty("name").GetString() == "uix_selector_validate");
+        Assert.Contains("~= (fuzzy", validate.GetProperty("description").GetString());
+
+        var warned = await client.CallToolAsync("uix_selector_validate", new JsonObject { ["text"] = "window >> button[name~=\"^Element\"]" }, ct: Ct);
+        Assert.False(warned.IsError);
+        Assert.Contains("FuzzyLooksLikeRegex", warned.Text);
     }
 
     [Fact]

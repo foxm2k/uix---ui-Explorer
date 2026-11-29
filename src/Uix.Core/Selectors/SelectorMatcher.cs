@@ -27,6 +27,7 @@ public sealed record MatchResult(
 /// (possibly pre-filtered natively); role, all filters and <c>:nth</c> are applied here, so the semantics live in one place.
 /// <list type="bullet">
 /// <item>Absent attributes compare as the empty string.</item>
+/// <item><c>~=</c> compares by similarity (<see cref="FuzzySimilarity"/>); it is never delegated to the driver.</item>
 /// <item><c>:nth(n)</c> picks the n-th match per context.</item>
 /// <item>A regex that exceeds <see cref="MatchOptions.RegexTimeout"/> counts as "no match" and is disabled for the rest of
 /// the evaluation (one <see cref="DiagnosticCodes.RegexTimeout"/> warning), which bounds its total cost.</item>
@@ -408,6 +409,7 @@ public static class SelectorMatcher
         private readonly StringComparison _comparison;
         private readonly TimeSpan _regexTimeout;
         private readonly Regex? _regex;
+        private readonly int[]? _fuzzyValue;
         private bool _timedOut;
 
         public CompiledFilter(Filter filter, string key, TimeSpan regexTimeout)
@@ -424,6 +426,10 @@ public static class SelectorMatcher
                     throw new ArgumentException($"Invalid regular expression '{filter.Value}': {error}");
                 }
             }
+            else if (filter.Op == FilterOp.Fuzzy)
+            {
+                _fuzzyValue = FuzzySimilarity.Normalize(filter.Value, filter.CaseInsensitive);
+            }
         }
 
         public bool Matches(INode node, List<SelectorDiagnostic> diagnostics)
@@ -437,6 +443,7 @@ public static class SelectorMatcher
                 FilterOp.StartsWith => value.StartsWith(_filter.Value, _comparison),
                 FilterOp.EndsWith => value.EndsWith(_filter.Value, _comparison),
                 FilterOp.Regex => MatchesRegex(value, diagnostics),
+                FilterOp.Fuzzy => FuzzySimilarity.IsMatch(FuzzySimilarity.Normalize(value, _filter.CaseInsensitive), _fuzzyValue!, _filter.EffectiveThreshold),
                 _ => false,
             };
         }

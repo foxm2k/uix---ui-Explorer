@@ -184,7 +184,8 @@
         "regex",
         "contains",
         "prefix",
-        "suffix"
+        "suffix",
+        "fuzzy"
       ]
     },
     "HelloParams": {
@@ -334,6 +335,12 @@
         "volatile": {
           "type": [
             "boolean",
+            "null"
+          ]
+        },
+        "threshold": {
+          "type": [
+            "number",
             "null"
           ]
         }

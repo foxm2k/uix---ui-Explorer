@@ -106,6 +106,29 @@ public sealed class GeneratorRpcTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Fuzzy_filters_relink_with_their_threshold_and_build_back()
+    {
+        await using var client = await ConnectAsync();
+        var result = await client.InvokeAsync<SelectorModelResult>(UixMethods.SelectorModel,
+            new SelectorModelParams { ElementId = "e:103", Text = ">> button[name~=\"elemnt 3\" 0.75 i]" }, Ct);
+        Assert.Empty(result.Diagnostics);
+        var name = result.Model.Segments[1].Attributes.Single(a => a.Key == "name");
+        Assert.Equal((FilterOp.Fuzzy, "elemnt 3", true, true, (double?)0.75), (name.Op, name.Value, name.CaseInsensitive, name.Included, name.Threshold));
+        Assert.Equal(">> button[name~=\"elemnt 3\" 0.75 i]", (await Build(client, result.Model)).Text);
+
+        // Default threshold: absent in the model and in the text.
+        var plain = await client.InvokeAsync<SelectorModelResult>(UixMethods.SelectorModel,
+            new SelectorModelParams { ElementId = "e:103", Text = ">> button[name~=\"Element 3\" 0.8]" }, Ct);
+        Assert.Null(plain.Model.Segments[1].Attributes.Single(a => a.Key == "name").Threshold);
+
+        // A threshold left over after switching to another operator is ignored.
+        var switched = Change(result.Model, 1, a => a.Key == "name" ? a with { Op = FilterOp.Eq, Value = "Element 3" } : a);
+        Assert.Equal(">> button[name=\"Element 3\" i]", (await Build(client, switched)).Text);
+        var other = Change(result.Model, 1, a => a.Key == "name" ? a with { Threshold = 0.5 } : a);
+        Assert.Equal(">> button[name~=\"elemnt 3\" 0.5 i]", (await Build(client, other)).Text);
+    }
+
+    [Fact]
     public async Task Model_with_broken_or_foreign_text_reports_diagnostics()
     {
         await using var client = await ConnectAsync();
@@ -171,6 +194,9 @@ public sealed class GeneratorRpcTests : IAsyncDisposable
     [InlineData("""{"model":{"segments":[{"elementId":"e:2","included":true,"tech":"uia","role":"window","nth":0,"attributes":[]}]}}""")]
     [InlineData("""{"model":{"segments":[{"elementId":"e:2","included":true,"tech":"uia","role":"window","attributes":[{"key":"aid","op":"weird","value":"x","included":true,"caseInsensitive":false}]}]}}""")]
     [InlineData("""{"model":{"segments":[{"included":true,"tech":"uia","role":"window","attributes":[]}]}}""")]
+    [InlineData("""{"model":{"segments":[{"elementId":"e:2","included":true,"tech":"uia","role":"window","attributes":[{"key":"aid","op":"fuzzy","value":"x","included":true,"caseInsensitive":false,"threshold":0}]}]}}""")]
+    [InlineData("""{"model":{"segments":[{"elementId":"e:2","included":true,"tech":"uia","role":"window","attributes":[{"key":"aid","op":"fuzzy","value":"x","included":true,"caseInsensitive":false,"threshold":1.5}]}]}}""")]
+    [InlineData("""{"model":{"segments":[{"elementId":"e:2","included":true,"tech":"uia","role":"window","attributes":[{"key":"aid","op":"fuzzy","value":"x","included":true,"caseInsensitive":false,"threshold":0.1234}]}]}}""")]
     [InlineData("""{"model":{"segments":[null]}}""")]
     [InlineData("""{"model":{}}""")]
     [InlineData("""{}""")]

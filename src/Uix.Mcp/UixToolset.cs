@@ -250,9 +250,11 @@ internal sealed class UixToolset
         "filters [key op \"value\", …] and an optional :nth(n) (1-based, per context). Roles are lower-case UI Automation " +
         "control types (window, pane, button, edit, document, text, list, listitem, tree, treeitem, menu, menuitem, tab, " +
         "tabitem, checkbox, radiobutton, combobox, …). Keys: aid (AutomationId), name, class, fw (framework id), process " +
-        "(image name). Operators: = != =~ (.NET regex) *= (contains) ^= (prefix) $= (suffix); a trailing ' i' makes the " +
-        "comparison case-insensitive. Strings escape only \\\" and \\\\. Example: " +
-        "window[process=\"Uix.TestApp.Wpf.exe\"] >> button[aid=\"SaveButton\"]";
+        "(image name). Operators: = != =~ (.NET regex) *= (contains) ^= (prefix) $= (suffix) ~= (fuzzy: similar text, " +
+        "tolerates typos and umlaut variants; not the same as =~). After a ~= string an optional threshold 0-1 (default " +
+        "0.8, at most 3 decimals) sets how similar the value must be: [name~=\"Speichern\" 0.7]. A trailing ' i' makes the " +
+        "comparison case-insensitive (after the threshold: [name~=\"rechnung\" 0.7 i]). Strings escape only \\\" and \\\\. " +
+        "Example: window[process=\"Uix.TestApp.Wpf.exe\"] >> button[aid=\"SaveButton\"]";
 
     // ----- handlers -------------------------------------------------------------------------------------------------
 

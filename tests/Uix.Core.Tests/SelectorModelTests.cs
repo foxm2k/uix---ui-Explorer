@@ -137,6 +137,57 @@ public class SelectorModelTests
     }
 
     [Fact]
+    public async Task Fuzzy_filters_map_with_their_threshold_and_round_trip()
+    {
+        var target = _desktop.ByName("Rechnung 1002");
+        var (chain, model) = await ChainAsync(target);
+        var ast = SelectorParser.Parse("window[aid=\"MainWindow\"] >> listitem[name~=\"rechnung 1020\" 0.7 i]").Ast!;
+        var (mapped, diagnostics) = SelectorModelMapper.Map(ast, chain, model, _driver);
+
+        Assert.Empty(diagnostics); // strict: the fuzzy filter is checked against the element's value like any other filter
+        var name = mapped.Segments[2].Attribute("name")!;
+        Assert.Equal((FilterOp.Fuzzy, "rechnung 1020", true, true, (double?)0.7), (name.Op, name.Value, name.CaseInsensitive, name.Included, name.Threshold));
+        Assert.Equal("window[aid=\"MainWindow\"] >> listitem[name~=\"rechnung 1020\" 0.7 i]", Build(mapped));
+    }
+
+    [Fact]
+    public async Task Default_threshold_maps_to_no_threshold()
+    {
+        var (chain, model) = await ChainAsync(_desktop.ByName("Rechnung 1002"));
+        var (mapped, _) = SelectorModelMapper.Map(SelectorParser.Parse(">> listitem[name~=\"Rechnung 1002\" 0.800]").Ast!, chain, model, _driver);
+        Assert.Null(mapped.Segments[2].Attribute("name")!.Threshold);
+        Assert.Equal(">> listitem[name~=\"Rechnung 1002\"]", Build(mapped));
+    }
+
+    [Fact]
+    public async Task Fuzzy_filter_that_does_not_fit_the_element_falls_back_to_the_loose_mapping()
+    {
+        var (chain, model) = await ChainAsync(_desktop.ByName("Rechnung 1002"));
+        var (mapped, diagnostics) = SelectorModelMapper.Map(SelectorParser.Parse(">> listitem[name~=\"Gutschrift\"]").Ast!, chain, model, _driver);
+        Assert.Contains(diagnostics, d => d.Code == SelectorModelMapper.LooseMapping);
+        Assert.Equal(FilterOp.Fuzzy, mapped.Segments[2].Attribute("name")!.Op);
+    }
+
+    [Fact]
+    public async Task Builder_writes_thresholds_only_for_the_fuzzy_operator()
+    {
+        var (_, model) = await ChainAsync(_desktop.ByName("Rechnung 1002"));
+        SelectorModel With(FilterOp op, double? threshold) => model.With(2, s => s with
+        {
+            Included = true,
+            Attributes = s.Attributes.Select(a => a.Key == "name" ? a with { Included = true, Op = op, Threshold = threshold } : a).ToArray(),
+        });
+
+        Assert.Equal(">> listitem[name~=\"Rechnung 1002\" 0.65]", Build(With(FilterOp.Fuzzy, 0.65)));
+        Assert.Equal(">> listitem[name~=\"Rechnung 1002\"]", Build(With(FilterOp.Fuzzy, 0.8)));
+        Assert.Equal(">> listitem[name~=\"Rechnung 1002\"]", Build(With(FilterOp.Fuzzy, null)));
+        Assert.Equal(">> listitem[name=\"Rechnung 1002\"]", Build(With(FilterOp.Equals, 0.65))); // left over after switching the operator
+
+        var invalid = SelectorModelBuilder.Build(With(FilterOp.Fuzzy, 0.12345), _drivers);
+        Assert.Equal(DiagnosticCodes.SyntaxError, Assert.Single(invalid.Diagnostics).Code);
+    }
+
+    [Fact]
     public async Task Child_combinator_must_map_to_the_parent_and_descendant_prefers_the_nearest_ancestor()
     {
         var target = _desktop.ByName("Rechnung 1002");

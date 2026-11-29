@@ -75,6 +75,11 @@ export class Workspace {
     return this.connection.capabilities?.().includes('screenshot') ?? false;
   }
 
+  /** The daemon understands the fuzzy operator `~=` (capability `fuzzy`, S11); the attribute panel offers it only then. */
+  get fuzzySupported(): boolean {
+    return this.connection.capabilities?.().includes('fuzzy') ?? false;
+  }
+
   /**
    * "Refresh" of the preview: captures the shown element again (the screen may have changed). Right after a pick the
    * preview already shows the picked element while the tree is still revealing it, so the preview's element wins.

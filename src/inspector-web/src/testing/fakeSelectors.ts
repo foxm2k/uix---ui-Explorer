@@ -20,7 +20,7 @@ import { summary, type FakeElement } from './fakeDaemon.ts';
 
 const KNOWN_KEYS = ['aid', 'name', 'class', 'fw', 'process'];
 
-const OP_TEXT: Record<FilterOp, string> = { eq: '=', ne: '!=', regex: '=~', contains: '*=', prefix: '^=', suffix: '$=' };
+const OP_TEXT: Record<FilterOp, string> = { eq: '=', ne: '!=', regex: '=~', contains: '*=', prefix: '^=', suffix: '$=', fuzzy: '~=' };
 const OP_BY_TEXT = new Map(Object.entries(OP_TEXT).map(([op, text]) => [text, op as FilterOp]));
 
 export interface FakeSelectorTree {
@@ -34,6 +34,7 @@ interface FakeFilter {
   op: FilterOp;
   value: string;
   ci: boolean;
+  threshold?: number;
 }
 
 interface FakeSegment {
@@ -107,6 +108,19 @@ export function fakeParse(text: string): Parsed {
           return { ok: false, diagnostic: error('SyntaxError', 'Expected key, operator and string.', at, bad?.to ?? at) };
         }
         k += 3;
+        const opValue = OP_BY_TEXT.get(text.slice(op.from, op.to)) ?? 'eq';
+        let threshold: number | undefined;
+        const number = tokens[k];
+        if (number?.type === 'number') {
+          threshold = Number(text.slice(number.from, number.to));
+          if (opValue !== 'fuzzy') {
+            return { ok: false, diagnostic: error('SyntaxError', "A threshold is only allowed after '~='.", number.from, number.to) };
+          }
+          if (!(threshold > 0 && threshold <= 1)) {
+            return { ok: false, diagnostic: error('SyntaxError', 'The threshold must be greater than 0 and at most 1.', number.from, number.to) };
+          }
+          k++;
+        }
         let ci = false;
         if (tokens[k]?.type === 'flag') {
           ci = true;
@@ -114,9 +128,10 @@ export function fakeParse(text: string): Parsed {
         }
         segment.filters.push({
           key: text.slice(key.from, key.to).toLowerCase(),
-          op: OP_BY_TEXT.get(text.slice(op.from, op.to)) ?? 'eq',
+          op: opValue,
           value: unescape(text.slice(value.from + 1, value.to - 1)),
           ci,
+          ...(threshold === undefined ? {} : { threshold }),
         });
         const next = tokens[k];
         if (next?.type === 'comma') {
@@ -213,7 +228,28 @@ function filterMatches(element: FakeElement, filter: FakeFilter): boolean {
       return value.endsWith(wanted);
     case 'regex':
       return new RegExp(filter.value, filter.ci ? 'i' : '').test(attributeValue(element, filter.key));
+    case 'fuzzy':
+      return similarity(value.trim(), wanted.trim()) >= (filter.threshold ?? 0.8);
   }
+}
+
+/** Plain Levenshtein similarity over code points (the daemon uses OSA with full normalisation; enough for tests). */
+function similarity(a: string, b: string): number {
+  const x = Array.from(a); // code points
+  const y = Array.from(b);
+  const longer = Math.max(x.length, y.length);
+  if (longer === 0) {
+    return 1;
+  }
+  let previous = Array.from({ length: y.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= x.length; i++) {
+    const current = [i];
+    for (let j = 1; j <= y.length; j++) {
+      current[j] = Math.min((previous[j] ?? 0) + 1, (current[j - 1] ?? 0) + 1, (previous[j - 1] ?? 0) + (x[i - 1] === y[j - 1] ? 0 : 1));
+    }
+    previous = current;
+  }
+  return 1 - (previous[y.length] ?? 0) / longer;
 }
 
 function segmentMatches(element: FakeElement, segment: FakeSegment): boolean {
@@ -335,7 +371,10 @@ export function fakeSelectorBuild(model: SelectorModel): SelectorBuildResult {
     }
     const filters = segment.attributes
       .filter((a) => a.included)
-      .map((a) => `${a.key}${OP_TEXT[a.op]}"${a.value.replace(/(["\\])/g, '\\$1')}"${a.caseInsensitive ? ' i' : ''}`);
+      .map((a) => {
+        const threshold = a.op === 'fuzzy' && a.threshold !== undefined && a.threshold !== 0.8 ? ` ${String(a.threshold)}` : '';
+        return `${a.key}${OP_TEXT[a.op]}"${a.value.replace(/(["\\])/g, '\\$1')}"${threshold}${a.caseInsensitive ? ' i' : ''}`;
+      });
     const part = `${segment.role}${filters.length > 0 ? `[${filters.join(', ')}]` : ''}${segment.nth === undefined ? '' : `:nth(${String(segment.nth)})`}`;
     if (previous === undefined) {
       text = index === 0 ? part : `>> ${part}`;
@@ -398,7 +437,14 @@ export function fakeSelectorModel(tree: FakeSelectorTree, elementId: string, tex
     const target = segments[index] as ModelSegment;
     const attributes = [...target.attributes];
     for (const filter of segment.filters) {
-      const mapped: ModelAttribute = { key: filter.key, op: filter.op, value: filter.value, included: true, caseInsensitive: filter.ci };
+      const mapped: ModelAttribute = {
+        key: filter.key,
+        op: filter.op,
+        value: filter.value,
+        included: true,
+        caseInsensitive: filter.ci,
+        ...(filter.op === 'fuzzy' && filter.threshold !== undefined && filter.threshold !== 0.8 ? { threshold: filter.threshold } : {}),
+      };
       const at = attributes.findIndex((a) => a.key === filter.key);
       if (at >= 0) {
         attributes[at] = { ...mapped, ...(attributes[at]?.volatile === true ? { volatile: true } : {}) };
