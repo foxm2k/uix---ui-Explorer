@@ -55,9 +55,15 @@ public interface IDriver
 
 /// <param name="Candidates">In document order; may be a superset of the matches.</param>
 /// <param name="Skipped">Human-readable names of unreachable parts (reported as a <c>PartialResult</c> warning).</param>
-public sealed record FindResult(IReadOnlyList<INode> Candidates, IReadOnlyList<string> Skipped)
+/// <param name="Containers">
+/// Optional nesting of a <see cref="Combinator.Descendant"/> search: <c>Containers[i]</c> is the index of the nearest
+/// candidate that contains candidate <c>i</c>, or -1 if none does; <c>null</c> = unknown. The matcher uses it to skip
+/// contexts that lie inside another context (their descendants are already covered) and to keep document order.
+/// Children (<see cref="Combinator.Child"/>) are never nested in each other, so it is ignored there.
+/// </param>
+public sealed record FindResult(IReadOnlyList<INode> Candidates, IReadOnlyList<string> Skipped, IReadOnlyList<int>? Containers = null)
 {
-    public static FindResult Empty { get; } = new([], []);
+    public static FindResult Empty { get; } = new([], [], []);
 
     public static FindResult Of(IReadOnlyList<INode> candidates) => new(candidates, []);
 }

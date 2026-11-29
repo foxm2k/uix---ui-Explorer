@@ -36,6 +36,8 @@ internal static class UiaErrors
                     return null; // already translated
                 case ElementNotAvailableException:
                     return Stale(exception);
+                case { } managed when managed.GetType().FullName == "System.Windows.Automation.ElementNotAvailableException":
+                    return Stale(exception); // UIA2 (managed client)
                 case TimeoutException:
                     return ex == exception ? null : new TimeoutException("UI Automation call timed out.", exception);
                 case UnauthorizedAccessException:

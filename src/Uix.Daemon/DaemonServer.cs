@@ -24,8 +24,11 @@ public sealed class DaemonServer : IAsyncDisposable
     private readonly ConcurrentDictionary<int, ClientSession> _sessions = new();
     private readonly CancellationTokenSource _shutdown = new();
     private readonly TaskCompletionSource _listening = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _acceptStopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly Lock _disposeGate = new();
+    private Task? _disposal;
     private int _nextSessionId;
-    private int _disposed;
+    private int _running;
 
     /// <param name="highlight">Overlay for <c>highlight.*</c>; <c>null</c> = invisible (tests that do not care).</param>
     public DaemonServer(
@@ -56,6 +59,12 @@ public sealed class DaemonServer : IAsyncDisposable
 
     public int ConnectedClients => _sessions.Count;
 
+    /// <summary>
+    /// Test hook: runs after a pipe connection was accepted and before its session is registered (to provoke the
+    /// "client connects during shutdown" race deterministically).
+    /// </summary>
+    internal Func<Task>? OnConnectionAccepted { get; set; }
+
     /// <summary>Stops the accept loop. With <paramref name="afterResponse"/> the stop is delayed briefly so a pending RPC response is flushed.</summary>
     public void RequestShutdown(bool afterResponse = false)
     {
@@ -71,60 +80,87 @@ public sealed class DaemonServer : IAsyncDisposable
 
     public async Task RunAsync(CancellationToken cancellationToken)
     {
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
-        var ct = linked.Token;
+        if (Interlocked.Exchange(ref _running, 1) != 0)
+        {
+            throw new InvalidOperationException("The server is already running.");
+        }
+
         try
         {
-            while (!ct.IsCancellationRequested)
-            {
-                NamedPipeServerStream pipe;
-                try
-                {
-                    pipe = new NamedPipeServerStream(
-                        Options.PipeName,
-                        PipeDirection.InOut,
-                        NamedPipeServerStream.MaxAllowedServerInstances,
-                        PipeTransmissionMode.Byte,
-                        PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-                }
-                catch (Exception ex)
-                {
-                    _listening.TrySetException(ex);
-                    throw;
-                }
-
-                _listening.TrySetResult();
-                try
-                {
-                    await pipe.WaitForConnectionAsync(ct).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    await pipe.DisposeAsync().ConfigureAwait(false);
-                    break;
-                }
-
-                var session = new ClientSession(Interlocked.Increment(ref _nextSessionId), pipe, this);
-                _sessions[session.Id] = session;
-                Log.Info($"client #{session.Id} connected");
-                _ = session.Completion.ContinueWith(_ => OnSessionEndedAsync(session), CancellationToken.None,
-                    TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
-                session.Start();
-            }
+            await AcceptLoopAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
         {
+            // Sessions are swept only after the accept loop has stopped, so a client that connected while the
+            // shutdown began is registered before the sweep and closed with all others (S8: shutdown race).
+            _acceptStopped.TrySetResult();
             await DisposeAsync().ConfigureAwait(false);
         }
     }
 
-    public async ValueTask DisposeAsync()
+    private async Task AcceptLoopAsync(CancellationToken cancellationToken)
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
+        var ct = linked.Token;
+        while (!ct.IsCancellationRequested)
         {
-            return;
-        }
+            NamedPipeServerStream pipe;
+            try
+            {
+                pipe = new NamedPipeServerStream(
+                    Options.PipeName,
+                    PipeDirection.InOut,
+                    NamedPipeServerStream.MaxAllowedServerInstances,
+                    PipeTransmissionMode.Byte,
+                    PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            }
+            catch (Exception ex)
+            {
+                _listening.TrySetException(ex);
+                throw;
+            }
 
+            _listening.TrySetResult();
+            try
+            {
+                await pipe.WaitForConnectionAsync(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                await pipe.DisposeAsync().ConfigureAwait(false);
+                break;
+            }
+
+            if (OnConnectionAccepted is { } hook)
+            {
+                await hook().ConfigureAwait(false);
+            }
+
+            var session = new ClientSession(Interlocked.Increment(ref _nextSessionId), pipe, this);
+            _sessions[session.Id] = session;
+            Log.Info($"client #{session.Id} connected");
+            _ = session.Completion.ContinueWith(_ => OnSessionEndedAsync(session), CancellationToken.None,
+                TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
+            session.Start();
+        }
+    }
+
+    /// <summary>
+    /// Stops accepting, cancels the picker (owner gets <c>cancelled: shutdown</c>), clears highlights and closes every
+    /// session. Safe to call concurrently and more than once; all callers await the same shutdown.
+    /// </summary>
+    public ValueTask DisposeAsync()
+    {
+        lock (_disposeGate)
+        {
+            _disposal ??= DisposeCoreAsync();
+            return new ValueTask(_disposal);
+        }
+    }
+
+    private async Task DisposeCoreAsync()
+    {
+        await Task.Yield(); // never run the shutdown inline under the lock
         _listening.TrySetCanceled();
         await _shutdown.CancelAsync().ConfigureAwait(false);
 
@@ -133,6 +169,12 @@ public sealed class DaemonServer : IAsyncDisposable
         await Picker.DisposeAsync().ConfigureAwait(false);
         await Highlights.DisposeAsync().ConfigureAwait(false);
 
+        // Wait for the accept loop (it stops promptly once cancelled) so no session can be added after the sweep.
+        if (Volatile.Read(ref _running) != 0)
+        {
+            await _acceptStopped.Task.ConfigureAwait(false);
+        }
+
         foreach (var session in _sessions.Values)
         {
             Log.Info($"shutdown: closing client #{session.Id}");
@@ -140,7 +182,6 @@ public sealed class DaemonServer : IAsyncDisposable
         }
 
         Log.Info("shutdown: all clients closed");
-
         _sessions.Clear();
     }
 

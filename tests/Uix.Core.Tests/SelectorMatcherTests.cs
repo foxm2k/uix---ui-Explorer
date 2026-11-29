@@ -130,6 +130,135 @@ public class SelectorMatcherTests
         Assert.Equal([1, 2, 1], result.SegmentCandidates);
     }
 
+    /// <summary>S8: a context inside another context is not searched again by <c>&gt;&gt;</c> (its descendants are covered).</summary>
+    [Fact]
+    public async Task Nested_descendant_contexts_are_searched_once()
+    {
+        var result = await MatchAsync("window[process=\"notepad.exe\"] >> pane >> button");
+        Assert.Equal(["Click me"], result.Matches.Select(n => n.GetAttribute("name")));
+        Assert.Equal([1, 2, 1], result.SegmentCandidates);
+        Assert.Equal(["OuterPane"], SearchedContexts("button"));
+    }
+
+    [Fact]
+    public async Task Without_nesting_information_every_context_is_searched()
+    {
+        _driver.ReportNesting = false;
+        var result = await MatchAsync("window[process=\"notepad.exe\"] >> pane >> button");
+        Assert.Equal(["Click me"], result.Matches.Select(n => n.GetAttribute("name")));
+        Assert.Equal(["OuterPane", "InnerPane"], SearchedContexts("button"));
+    }
+
+    [Fact]
+    public async Task Nth_still_searches_nested_contexts_because_the_position_is_per_context()
+    {
+        var root = Nested(out _);
+        var drivers = new DriverRegistry([new FakeDriver(root)], "uia");
+        var analysis = SelectorEngine.Analyze(">> pane >> button:nth(1)", drivers);
+        var result = await SelectorMatcher.MatchAsync(analysis.Ast!, drivers, cancellationToken: Ct);
+
+        // Outer: first button is b0 (inside Inner); Inner: b0 as well (de-duplicated); Deep: b1; Side: b3.
+        Assert.Equal(["b0", "b1", "b3"], result.Matches.Select(n => n.GetAttribute("aid")));
+    }
+
+    /// <summary>S8: matches of <c>&gt;&gt;</c> over nested contexts are in strict document order.</summary>
+    [Fact]
+    public async Task Descendant_matches_over_nested_contexts_are_in_document_order()
+    {
+        var root = Nested(out var all);
+        var driver = new FakeDriver(root);
+        var drivers = new DriverRegistry([driver], "uia");
+        var result = await SelectorMatcher.MatchAsync(SelectorEngine.Analyze(">> pane >> button", drivers).Ast!, drivers, cancellationToken: Ct);
+
+        Assert.Equal(DocumentOrder(all, "button"), result.Matches.Select(n => n.GetAttribute("aid")));
+        Assert.Equal(["Outer", "Side"], driver.FindCalls.Where(c => c.Segment.Role == "button").Select(c => c.Context.GetAttribute("aid")));
+    }
+
+    /// <summary>S8: children (<c>&gt;</c>) of nested contexts land at their document position inside the outer context.</summary>
+    [Fact]
+    public async Task Child_matches_of_nested_contexts_are_in_document_order()
+    {
+        var root = Nested(out var all);
+        var driver = new FakeDriver(root);
+        var drivers = new DriverRegistry([driver], "uia");
+        var result = await SelectorMatcher.MatchAsync(SelectorEngine.Analyze(">> pane > button", drivers).Ast!, drivers, cancellationToken: Ct);
+
+        // Per context these would be Outer [b2], Inner [b0], Deep [b1], Side [b3]; in document order b0, b1, b2, b3.
+        Assert.Equal(["b0", "b1", "b2", "b3"], result.Matches.Select(n => n.GetAttribute("aid")));
+        Assert.Equal(DocumentOrder(all, "button"), result.Matches.Select(n => n.GetAttribute("aid")));
+        Assert.Equal(2, driver.PathCount); // anchors of the two nested contexts only
+    }
+
+    [Fact]
+    public async Task Nesting_is_carried_over_several_segments()
+    {
+        var root = Nested(out var all);
+        var driver = new FakeDriver(root);
+        var drivers = new DriverRegistry([driver], "uia");
+
+        // ">> pane > *" = g, b0, Deep, b1, b2, b3 in document order, where b0 and Deep lie in g and b1 in Deep;
+        // the final ">>" therefore searches only the outermost contexts g, b2 and b3.
+        var result = await SelectorMatcher.MatchAsync(SelectorEngine.Analyze(">> pane > * >> button", drivers).Ast!, drivers, cancellationToken: Ct);
+        Assert.Equal([4, 6, 2], result.SegmentCandidates);
+        Assert.Equal(["b0", "b1"], result.Matches.Select(n => n.GetAttribute("aid")));
+        Assert.Equal(["g", "b2", "b3"], driver.FindCalls.Where(c => c.Segment.Role == "button").Select(c => c.Context.GetAttribute("aid")));
+    }
+
+    /// <summary>Review S8: a nested context whose path cannot be read (vanished, hung) does not fail the selector.</summary>
+    [Fact]
+    public async Task Unreadable_anchor_falls_back_to_after_the_container()
+    {
+        var root = Nested(out _);
+        var driver = new FakeDriver(root) { PathFailure = n => n.GetAttribute("aid") == "Inner" ? new TimeoutException("hung") : null };
+        var drivers = new DriverRegistry([driver], "uia");
+        var result = await SelectorMatcher.MatchAsync(SelectorEngine.Analyze(">> pane > button", drivers).Ast!, drivers, cancellationToken: Ct);
+
+        // Inner's children (b0, and Deep's b1 inside it) come after Outer's own children instead of at their position.
+        Assert.Equal(["b2", "b0", "b1", "b3"], result.Matches.Select(n => n.GetAttribute("aid")));
+        Assert.Empty(result.Diagnostics);
+    }
+
+    [Fact]
+    public async Task Anchors_are_only_resolved_while_more_matches_are_needed()
+    {
+        var root = Nested(out _);
+        var driver = new FakeDriver(root);
+        var drivers = new DriverRegistry([driver], "uia");
+        await SelectorMatcher.MatchAsync(SelectorEngine.Analyze(">> pane > *", drivers).Ast!, drivers,
+            MatchOptions.Default with { StopAfter = 1 }, Ct);
+        Assert.True(driver.PathCount <= 1, $"{driver.PathCount} path lookups");
+    }
+
+    [Fact]
+    public async Task Stop_after_ends_the_search_of_nested_children_early()
+    {
+        var root = Nested(out _);
+        var drivers = new DriverRegistry([new FakeDriver(root)], "uia");
+        var result = await SelectorMatcher.MatchAsync(SelectorEngine.Analyze(">> pane > button", drivers).Ast!, drivers,
+            MatchOptions.Default with { StopAfter = 2 }, Ct);
+        Assert.Equal(["b0", "b1"], result.Matches.Select(n => n.GetAttribute("aid")));
+    }
+
+    /// <summary>
+    /// desktop > window > Outer(pane) > [ group > Inner(pane) > [ b0, Deep(pane) > [ b1 ] ], b2 ], Side(pane) > [ b3 ].
+    /// Inner is nested in Outer below a group (its anchor), Deep directly in Inner.
+    /// </summary>
+    private static FakeNode Nested(out FakeNode[] all)
+    {
+        var deep = new FakeNode("pane", ("aid", "Deep")).Add(new FakeNode("button", ("aid", "b1")));
+        var inner = new FakeNode("pane", ("aid", "Inner")).Add(new FakeNode("button", ("aid", "b0")), deep);
+        var outer = new FakeNode("pane", ("aid", "Outer")).Add(new FakeNode("group", ("aid", "g")).Add(inner), new FakeNode("button", ("aid", "b2")));
+        var side = new FakeNode("pane", ("aid", "Side")).Add(new FakeNode("button", ("aid", "b3")));
+        var root = new FakeNode("pane", ("name", "Desktop")).Add(new FakeNode("window", ("aid", "W")).Add(outer, side));
+        all = [.. root.Descendants()];
+        return root;
+    }
+
+    private static string?[] DocumentOrder(FakeNode[] all, string role) => all.Where(n => n.Role == role).Select(n => n.GetAttribute("aid")).ToArray();
+
+    private string?[] SearchedContexts(string role) =>
+        _driver.FindCalls.Where(c => c.Segment.Role == role).Select(c => c.Context.GetAttribute("aid")).ToArray();
+
     [Fact]
     public async Task Nth_applies_per_context_in_document_order()
     {

@@ -92,18 +92,24 @@ public static partial class UiaVocabulary
 
 /// <summary>
 /// The UIA <see cref="IDriver"/> of the selector engine. Searches run in the Control View, like the tree and the picker:
-/// <c>&gt;</c> uses the cached control-view children, <c>&gt;&gt;</c> one UIA <c>FindAll(Descendants)</c> whose condition carries
+/// <c>&gt;</c> uses the cached control-view children, <c>&gt;&gt;</c> one cached UIA search whose tree filter carries
 /// <c>IsControlElement</c>, the role's ControlType and every case-sensitive <c>=</c> filter on <c>aid/name/class/fw</c>
-/// (SPEC §5.5: exact filters are delegated). Everything else is checked by the engine.
+/// (SPEC §5.5: exact filters are delegated) and reports the nesting of the hits. Everything else is checked by the engine.
 /// <para>
-/// Keeping the UIA worker responsive: a <c>&gt;&gt;</c> search from the desktop is split into one search per top-level window
-/// (the cancellation token is checked between them), so no single UIA call has to cover the whole desktop. A context that
-/// times out (hung application) is skipped and reported in <see cref="FindResult.Skipped"/> instead of failing the selector;
-/// vanished and UIPI-protected contexts simply have no candidates.
+/// The top-level windows of the desktop come from <see cref="UiaDriver.GetTopLevelWindowsAsync"/> (Win32 enumeration, one
+/// UIA call per window on its process lane), and a <c>&gt;&gt;</c> search from the desktop is split into one search per
+/// window. Both run in parallel on the windows' process lanes (at most <see cref="MaxParallelWindows"/> at a time; the result
+/// keeps the window order), so no single UIA call covers the whole desktop and a hung application does not hold up the
+/// others: a window that does not answer a <c>WM_NULL</c> probe, or whose process lane is stuck, is skipped at once. Skipped and timed-out contexts are
+/// reported in <see cref="FindResult.Skipped"/> instead of failing the selector; vanished and UIPI-protected contexts simply
+/// have no candidates.
 /// </para>
 /// </summary>
 public sealed class UiaSelectorDriver(UiaDriver driver, TimeSpan? callTimeout = null) : IDriver
 {
+    /// <summary>Top-level windows searched at the same time by a desktop-wide <c>&gt;&gt;</c>.</summary>
+    public const int MaxParallelWindows = UiaDriver.MaxParallelWindows;
+
     private string? _rootIdentity;
 
     public string Tech => UiaDriver.TechName;
@@ -134,35 +140,85 @@ public sealed class UiaSelectorDriver(UiaDriver driver, TimeSpan? callTimeout = 
         ArgumentNullException.ThrowIfNull(segment);
         var node = context as UiaNode ?? throw new ArgumentException($"Not a UIA node: {context.GetType().Name}.", nameof(context));
         var skipped = new List<string>();
-        var candidates = new List<INode>();
 
+        var isRoot = node.Identity == _rootIdentity;
         if (combinator == Combinator.Child)
         {
-            candidates.AddRange(await SearchAsync(node.Element, () => driver.GetChildrenAsync(
-                node.Element.NativeElement, UiaTreeView.Control, callTimeout, cancellationToken, checkIntegrity: false), skipped).ConfigureAwait(false));
-            return new FindResult(candidates, skipped);
+            var children = isRoot
+                ? await TopLevelWindowsAsync(skipped, cancellationToken).ConfigureAwait(false)
+                : await SearchAsync(node.Element, () => driver.GetChildrenAsync(
+                    node.Element.NativeElement, UiaTreeView.Control, callTimeout, cancellationToken, checkIntegrity: false), skipped).ConfigureAwait(false);
+            return new FindResult(children, skipped);
         }
 
         var criteria = CriteriaFor(segment);
-        if (node.Identity != _rootIdentity)
+        if (!isRoot)
         {
-            candidates.AddRange(await SearchAsync(node.Element, () => driver.FindDescendantsAsync(
-                node.Element.NativeElement, criteria, callTimeout, cancellationToken), skipped).ConfigureAwait(false));
-            return new FindResult(candidates, skipped);
+            var (hits, containers) = await SearchTreeAsync(node.Element, criteria, optional: false, skipped, cancellationToken).ConfigureAwait(false);
+            return new FindResult(hits, skipped, containers);
         }
 
         // Desktop: each top-level window (a candidate itself, the engine filters it) followed by its descendants = document order.
-        var windows = await SearchAsync(node.Element, () => driver.GetChildrenAsync(
-            node.Element.NativeElement, UiaTreeView.Control, callTimeout, cancellationToken, checkIntegrity: false), skipped).ConfigureAwait(false);
-        foreach (var window in windows)
+        var windows = await TopLevelWindowsAsync(skipped, cancellationToken).ConfigureAwait(false);
+        var perWindow = new (IReadOnlyList<UiaNode> Hits, IReadOnlyList<int> Containers, List<string> Skipped)[windows.Count];
+        using (var throttle = new SemaphoreSlim(MaxParallelWindows))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            candidates.Add(window);
-            candidates.AddRange(await SearchAsync(window.Element, () => driver.FindDescendantsAsync(
-                window.Element.NativeElement, criteria, callTimeout, cancellationToken), skipped).ConfigureAwait(false));
+            await Task.WhenAll(windows.Select(async (window, i) =>
+            {
+                await throttle.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    var windowSkipped = new List<string>();
+                    var (hits, containers) = await SearchTreeAsync(window.Element, criteria, optional: true, windowSkipped, cancellationToken).ConfigureAwait(false);
+                    perWindow[i] = (hits, containers, windowSkipped);
+                }
+                finally
+                {
+                    throttle.Release();
+                }
+            })).ConfigureAwait(false);
         }
 
-        return new FindResult(candidates, skipped);
+        var candidates = new List<INode>();
+        var nesting = new List<int>();
+        for (var i = 0; i < windows.Count; i++)
+        {
+            var windowIndex = candidates.Count;
+            candidates.Add(windows[i]);
+            nesting.Add(-1);
+            var (hits, containers, windowSkipped) = perWindow[i];
+            candidates.AddRange(hits);
+            nesting.AddRange(containers.Select(c => c < 0 ? windowIndex : windowIndex + 1 + c));
+            skipped.AddRange(windowSkipped);
+        }
+
+        return new FindResult(candidates, skipped, nesting);
+    }
+
+    private async Task<IReadOnlyList<UiaNode>> TopLevelWindowsAsync(List<string> skipped, CancellationToken cancellationToken)
+    {
+        var windows = await driver.GetTopLevelWindowsAsync(callTimeout, cancellationToken).ConfigureAwait(false);
+        skipped.AddRange(windows.Where(w => w.Skipped is not null).Select(w => w.Skipped!));
+        return windows.Where(w => w.Element is not null).Select(w => new UiaNode(w.Element!)).ToArray();
+    }
+
+    private async Task<(IReadOnlyList<UiaNode> Hits, IReadOnlyList<int> Containers)> SearchTreeAsync(
+        LocatedElement context, UiaSearchCriteria criteria, bool optional, List<string> skipped, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var found = await driver.FindDescendantTreeAsync(context.NativeElement, criteria, callTimeout, cancellationToken, optional).ConfigureAwait(false);
+            return (found.Elements.Select(e => new UiaNode(e)).ToArray(), found.Containers);
+        }
+        catch (Exception ex) when (ex is ElementStaleException or ElementAccessDeniedException)
+        {
+            return ([], []); // vanished or out of reach (UIPI): simply no candidates
+        }
+        catch (TimeoutException)
+        {
+            skipped.Add(Describe(context.Info));
+            return ([], []);
+        }
     }
 
     private static async Task<IReadOnlyList<UiaNode>> SearchAsync(

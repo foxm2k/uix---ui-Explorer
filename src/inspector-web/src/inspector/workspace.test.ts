@@ -122,6 +122,39 @@ describe('PickController', () => {
     expect(onFinished).toHaveBeenCalledTimes(1);
   });
 
+  it('shows an F2 pause until its countdown ends or the next hover arrives (S8)', async () => {
+    vi.useFakeTimers();
+    try {
+      const { daemon, pick } = setup();
+      await pick.start();
+      vi.setSystemTime(10_000);
+      daemon.notify('picker.paused', { durationMs: 3000 });
+      expect(pick.getState()).toMatchObject({ status: 'picking', pausedUntil: 13_000 });
+
+      vi.advanceTimersByTime(2999);
+      expect(pick.getState()).toMatchObject({ pausedUntil: 13_000 });
+      vi.advanceTimersByTime(1);
+      expect(pick.getState()).toMatchObject({ status: 'picking', pausedUntil: undefined });
+
+      // F2 again, then a hover (the daemon resumed): the pause ends at once, the hover shows.
+      daemon.notify('picker.paused', { durationMs: 3000 });
+      expect(pick.getState()).toMatchObject({ pausedUntil: 16_000 });
+      daemon.notify('picker.hover', { node: summary(daemon.element('e:10')) });
+      const state = pick.getState();
+      expect(state.status === 'picking' && [state.pausedUntil, state.hover?.name]).toEqual([undefined, 'OK']);
+
+      // A pause notification outside a pick is ignored; the end of a pick drops the pause timer.
+      daemon.notify('picker.paused', { durationMs: 3000 });
+      daemon.notify('picker.cancelled', { reason: 'user' });
+      vi.advanceTimersByTime(5000);
+      expect(pick.getState()).toEqual({ status: 'idle', message: 'Pick cancelled (Esc).' });
+      daemon.notify('picker.paused', { durationMs: 3000 });
+      expect(pick.getState().status).toBe('idle');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('cancel asks the daemon and ends on picker.cancelled', async () => {
     const { daemon, pick, onPicked, onFinished } = setup();
     await pick.start();

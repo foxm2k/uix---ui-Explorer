@@ -38,6 +38,25 @@ public sealed class WorkerDispatcher<TContext> : IDisposable
     /// <summary>Number of workers that were abandoned and have not returned yet.</summary>
     public int AbandonedWorkers => Volatile.Read(ref _abandoned);
 
+    /// <summary>
+    /// How long the current worker has been running its present call; <c>null</c> while it is idle. A long value means
+    /// the target is slow or hung (the worker pool fails fast for optional calls then).
+    /// </summary>
+    public TimeSpan? CurrentCallDuration
+    {
+        get
+        {
+            Worker current;
+            lock (_gate)
+            {
+                current = _current;
+            }
+
+            var since = Volatile.Read(ref current.RunningSince);
+            return since == 0 ? null : TimeSpan.FromMilliseconds(Math.Max(0, Environment.TickCount64 - since));
+        }
+    }
+
     /// <summary>Raised when a worker is abandoned (for logging).</summary>
     public event Action<string>? WorkerAbandoned;
 
@@ -68,7 +87,14 @@ public sealed class WorkerDispatcher<TContext> : IDisposable
         {
             if (item.TryClaim())
             {
-                // Never started (queued behind something slow): drop it.
+                // Never started (queued behind something slow): drop it. If the call it waited for is itself over the
+                // watchdog budget (e.g. its caller cancelled instead of timing out), that worker is presumed stuck.
+                var since = Volatile.Read(ref worker.RunningSince);
+                if (since != 0 && Environment.TickCount64 - since > (long)_options.DefaultTimeout.TotalMilliseconds)
+                {
+                    Abandon(worker);
+                }
+
                 throw new TimeoutException("UI Automation call timed out while queued.");
             }
 
@@ -97,7 +123,23 @@ public sealed class WorkerDispatcher<TContext> : IDisposable
         }, timeout, cancellationToken);
     }
 
-    public void Dispose()
+    public void Dispose() => Dispose(TimeSpan.FromSeconds(2));
+
+    /// <summary>Waits until the current worker thread has ended (after <see cref="Dispose(TimeSpan)"/>).</summary>
+    /// <returns><c>false</c> if it is still running after <paramref name="timeout"/>.</returns>
+    public bool WaitForExit(TimeSpan timeout)
+    {
+        Worker current;
+        lock (_gate)
+        {
+            current = _current;
+        }
+
+        return current.Thread.Join(timeout < TimeSpan.Zero ? TimeSpan.Zero : timeout);
+    }
+
+    /// <summary>Stops the current worker; waits at most <paramref name="join"/> for its thread (zero = do not wait).</summary>
+    public void Dispose(TimeSpan join)
     {
         Worker current;
         lock (_gate)
@@ -112,7 +154,10 @@ public sealed class WorkerDispatcher<TContext> : IDisposable
         }
 
         current.Queue.Writer.TryComplete();
-        current.Thread.Join(TimeSpan.FromSeconds(2));
+        if (join > TimeSpan.Zero)
+        {
+            current.Thread.Join(join);
+        }
     }
 
     private void Abandon(Worker worker)
@@ -183,10 +228,17 @@ public sealed class WorkerDispatcher<TContext> : IDisposable
                     if (contextError is not null)
                     {
                         item.Fail(contextError);
+                        continue;
                     }
-                    else
+
+                    Volatile.Write(ref worker.RunningSince, Math.Max(1, Environment.TickCount64));
+                    try
                     {
                         item.Run(context!);
+                    }
+                    finally
+                    {
+                        Volatile.Write(ref worker.RunningSince, 0);
                     }
                 }
             }
@@ -249,5 +301,8 @@ public sealed class WorkerDispatcher<TContext> : IDisposable
         public Thread Thread { get; set; } = null!;
 
         public volatile bool Abandoned;
+
+        /// <summary><see cref="Environment.TickCount64"/> when the running call started; 0 = idle.</summary>
+        public long RunningSince;
     }
 }

@@ -29,4 +29,5 @@ public static class UixMethods
     public const string PickerHover = "picker.hover";
     public const string PickerPicked = "picker.picked";
     public const string PickerCancelled = "picker.cancelled";
+    public const string PickerPaused = "picker.paused";
 }

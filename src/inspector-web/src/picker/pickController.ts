@@ -10,7 +10,13 @@ import { isRpcError } from '../rpc/errors.ts';
 export type PickState =
   | { status: 'idle'; message: string | undefined }
   | { status: 'starting' }
-  | { status: 'picking'; hover: NodeSummary | undefined; cancelling: boolean };
+  | {
+      status: 'picking';
+      hover: NodeSummary | undefined;
+      cancelling: boolean;
+      /** F2 pause (S8): `Date.now()` value when picking resumes; clicks reach the application until then. */
+      pausedUntil?: number;
+    };
 
 export type Subscribe = <K extends keyof UixNotificationMap>(
   method: K,
@@ -41,7 +47,7 @@ const cancelMessages: Record<PickerCancelReason, string> = {
 
 /**
  * Live pick (F1) as seen by the GUI: `picker.start`, hover status from `picker.hover`, end by `picker.picked` or
- * `picker.cancelled`. While the picker runs, the daemon's hooks swallow the next click and Esc system-wide, so the
+ * `picker.cancelled`; `picker.paused` (F2) marks a pause until the countdown ends or the next hover arrives. While the picker runs, the daemon's hooks swallow the next click and Esc system-wide, so the
  * Cancel button is reachable by keyboard; a click into the Inspector itself counts as cancel (the daemon reports it as
  * a pick of an element of the Inspector's own processes, which is ignored).
  */
@@ -50,14 +56,19 @@ export class PickController {
   private readonly listeners = new Set<Listener>();
   private readonly unsubscribe: (() => void)[];
   private state: PickState = { status: 'idle', message: undefined };
+  private pauseTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(options: PickControllerOptions) {
     this.options = options;
     this.unsubscribe = [
       options.onNotification('picker.hover', (n) => {
         if (this.state.status === 'picking') {
-          this.setState({ ...this.state, hover: n.node });
+          this.clearPauseTimer();
+          this.setState({ ...this.state, hover: n.node, pausedUntil: undefined });
         }
+      }),
+      options.onNotification('picker.paused', (n) => {
+        this.onPaused(n.durationMs);
       }),
       options.onNotification('picker.picked', (n) => {
         this.onPicked(n);
@@ -125,12 +136,14 @@ export class PickController {
 
   /** The connection dropped: the daemon ends the picker of a vanished client by itself (invariant 4a). */
   reset(message?: string): void {
+    this.clearPauseTimer();
     if (this.state.status !== 'idle') {
       this.setState({ status: 'idle', message: message ?? 'Pick ended: the connection to the daemon was lost.' });
     }
   }
 
   dispose(): void {
+    this.clearPauseTimer();
     for (const off of this.unsubscribe) {
       off();
     }
@@ -149,7 +162,32 @@ export class PickController {
     this.options.onPicked(pick);
   }
 
+  private onPaused(durationMs: number): void {
+    if (this.state.status !== 'picking') {
+      return;
+    }
+    this.clearPauseTimer();
+    const pausedUntil = Date.now() + durationMs;
+    this.setState({ ...this.state, pausedUntil });
+    // The daemon resumes on its own; end the countdown here even if no hover follows (mouse on the same element).
+    this.pauseTimer = setTimeout(() => {
+      this.pauseTimer = undefined;
+      const state = this.getState();
+      if (state.status === 'picking' && state.pausedUntil === pausedUntil) {
+        this.setState({ ...state, pausedUntil: undefined });
+      }
+    }, durationMs);
+  }
+
+  private clearPauseTimer(): void {
+    if (this.pauseTimer !== undefined) {
+      clearTimeout(this.pauseTimer);
+      this.pauseTimer = undefined;
+    }
+  }
+
   private finish(message: string | undefined): void {
+    this.clearPauseTimer();
     this.setState({ status: 'idle', message });
     this.options.onFinished?.();
   }

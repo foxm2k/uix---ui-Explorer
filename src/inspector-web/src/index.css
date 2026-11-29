@@ -547,6 +547,11 @@ table.properties td {
   color: var(--warn-text);
 }
 
+/* F2 pause: same palette as picking, but clearly different (accent border, bold countdown). */
+.statusbar.picking.paused {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
 .statusbar.error {
   background: var(--error-bg);
   color: var(--error-text);

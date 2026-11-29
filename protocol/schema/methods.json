@@ -94,6 +94,10 @@
     {
       "name": "picker.cancelled",
       "params": "PickerCancelledNotification"
+    },
+    {
+      "name": "picker.paused",
+      "params": "PickerPausedNotification"
     }
   ],
   "errorCodes": {

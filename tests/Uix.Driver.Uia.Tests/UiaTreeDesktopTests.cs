@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using FlaUI.Core;
-using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Conditions;
 using FlaUI.Core.Definitions;
 using FlaUI.UIA3;
@@ -57,7 +56,7 @@ public sealed class UiaTreeDesktopTests : IDisposable
         {
             var cached = await _driver.GetChildrenAsync(parent.NativeElement, view, cancellationToken: Ct);
             var expected = new List<string>();
-            var native = (AutomationElement)parent.NativeElement;
+            var native = ((UiaElementHandle)parent.NativeElement).Element;
             for (var child = walker.GetFirstChild(native); child is not null; child = walker.GetNextSibling(child))
             {
                 expected.Add(string.Join('.', child.Properties.RuntimeId.Value));

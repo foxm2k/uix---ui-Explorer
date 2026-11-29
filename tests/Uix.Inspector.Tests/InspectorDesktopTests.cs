@@ -18,6 +18,28 @@ namespace Uix.Inspector.Tests;
 [Collection(DesktopCollection.Name)]
 public sealed class InspectorDesktopTests
 {
+    /// <summary>First point of a coarse grid inside <paramref name="bounds"/> whose top-level window belongs to <paramref name="owns"/>.</summary>
+    private static System.Drawing.Point? VisiblePointOf(System.Drawing.Rectangle bounds, Func<int, bool> owns)
+    {
+        for (var fy = 0.5; fy < 0.95; fy += 0.1)
+        {
+            for (var fx = 0.5; fx < 0.95; fx += 0.1)
+            {
+                foreach (var (x, y) in new[] { (fx, fy), (1 - fx, fy), (fx, 1 - fy), (1 - fx, 1 - fy) })
+                {
+                    var point = new System.Drawing.Point(bounds.X + (int)(bounds.Width * x), bounds.Y + (int)(bounds.Height * y));
+                    var pid = Uix.Platform.Windows.WindowProbe.ProcessIdAt(point.X, point.Y);
+                    if (pid != 0 && owns(pid))
+                    {
+                        return point;
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
     private static string InspectorExe => Path.Combine(RepoPaths.Root, "artifacts", "bin", "Uix.Inspector", RepoPaths.Pivot, "Uix.Inspector.exe");
 
     /// <summary>Default pipe, no daemon running: the Inspector starts the real <c>uix.exe</c> from the build output.</summary>
@@ -39,9 +61,16 @@ public sealed class InspectorDesktopTests
 
             // The page's UIA elements belong to the WebView2 browser process (a direct child of the Inspector), which the
             // shell reports in hostProcessIds: a pick there is treated as "clicked into the Inspector" (cancel).
+            // The window is not necessarily in front (other windows of the user may cover parts of it): probe a point where
+            // Win32 sees the Inspector or its WebView2 child.
             var bounds = window.BoundingRectangle;
-            var center = new System.Drawing.Point(bounds.X + (bounds.Width / 2), bounds.Y + (bounds.Height / 2));
-            var hit = RunUixWithOutput("at", center.X.ToString(CultureInfo.InvariantCulture), center.Y.ToString(CultureInfo.InvariantCulture), "--json");
+            var center = VisiblePointOf(bounds, p => p == process.Id || ParentProcessId(p) == process.Id);
+            if (center is null)
+            {
+                Assert.Skip("The Inspector window is completely covered by other windows.");
+            }
+
+            var hit = RunUixWithOutput("at", center.Value.X.ToString(CultureInfo.InvariantCulture), center.Value.Y.ToString(CultureInfo.InvariantCulture), "--json");
             Assert.Equal(0, hit.Exit);
             var pid = JsonDocument.Parse(hit.Out).RootElement.GetProperty("node").GetProperty("pid").GetInt32();
             using var owner = Process.GetProcessById(pid);
@@ -130,6 +159,11 @@ public sealed class InspectorDesktopTests
             await Wait.UntilAsync(() => daemon.Server.Picker.IsActive, TimeSpan.FromSeconds(10), "picker.start from the Pick button");
             daemon.Platform.Input!.Move(5, 150);
             await WaitForTextAsync(window, "button · Element 1", "hover status from picker.hover");
+
+            // S8: F2 pauses the picker; the status bar shows the countdown, then the hover status returns.
+            daemon.Platform.Input.PressF2();
+            await WaitForTextAsync(window, "Paused (F2)", "pause status from picker.paused", substring: true);
+            await WaitForTextAsync(window, "button · Element 1", "hover status after the pause", TimeSpan.FromSeconds(8));
             daemon.Platform.Input.Click(5, 150);
 
             // picked: path expanded, element selected, properties loaded, selector shown.

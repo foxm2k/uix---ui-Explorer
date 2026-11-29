@@ -92,8 +92,17 @@ public sealed class FakeDriver(FakeNode root, string tech = "uia", DriverVocabul
     /// <summary>Number of <see cref="FindAsync"/> calls (generator efficiency).</summary>
     public int FindCount => FindCalls.Count;
 
+    /// <summary>Thrown by <see cref="GetPathAsync"/> for matching nodes (e.g. a vanished element).</summary>
+    public Func<INode, Exception?>? PathFailure { get; set; }
+
     public ValueTask<IReadOnlyList<INode>> GetPathAsync(INode node, CancellationToken cancellationToken)
     {
+        Interlocked.Increment(ref _pathCount);
+        if (PathFailure?.Invoke(node) is { } failure)
+        {
+            return ValueTask.FromException<IReadOnlyList<INode>>(failure);
+        }
+
         var path = new List<INode>();
         for (var current = (FakeNode?)node; current is not null; current = current.Parent)
         {
@@ -110,6 +119,14 @@ public sealed class FakeDriver(FakeNode root, string tech = "uia", DriverVocabul
 
     /// <summary>Runs before every <see cref="FindAsync"/> (inject delays or failures).</summary>
     public Func<INode, CancellationToken, Task>? BeforeFind { get; set; }
+
+    /// <summary>Report the nesting of <c>&gt;&gt;</c> candidates (<see cref="FindResult.Containers"/>), like the UIA driver.</summary>
+    public bool ReportNesting { get; set; } = true;
+
+    /// <summary>Number of <see cref="GetPathAsync"/> calls.</summary>
+    public int PathCount => Volatile.Read(ref _pathCount);
+
+    private int _pathCount;
 
     /// <summary>Contexts that "do not respond": no candidates, reported as skipped.</summary>
     public Func<INode, bool>? Unresponsive { get; set; }
@@ -132,7 +149,20 @@ public sealed class FakeDriver(FakeNode root, string tech = "uia", DriverVocabul
         }
 
         var node = (FakeNode)context;
-        return FindResult.Of(combinator == Combinator.Child ? [.. node.Children] : [.. node.Descendants()]);
+        if (combinator == Combinator.Child)
+        {
+            return FindResult.Of([.. node.Children]);
+        }
+
+        var descendants = node.Descendants().ToList();
+        if (!ReportNesting)
+        {
+            return FindResult.Of(descendants);
+        }
+
+        var index = descendants.Select((n, i) => (n, i)).ToDictionary(x => x.n, x => x.i);
+        var containers = descendants.Select(n => n.Parent is { } p && p != node && index.TryGetValue(p, out var pi) ? pi : -1).ToArray();
+        return new FindResult(descendants, [], containers);
     }
 }
 

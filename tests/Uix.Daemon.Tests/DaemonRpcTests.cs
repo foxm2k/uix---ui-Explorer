@@ -189,6 +189,45 @@ public sealed class DaemonRpcTests : IAsyncDisposable
         Assert.True(_platform.Input!.Stopped);
     }
 
+    /// <summary>
+    /// S8 regression (shutdown race): a client whose pipe connects just as the shutdown begins must be closed with all
+    /// others instead of escaping the sweep and only seeing EOF when the process ends.
+    /// </summary>
+    [Fact]
+    public async Task Client_that_connects_during_shutdown_is_closed()
+    {
+        var pipe = $"uix.test.{Guid.NewGuid():N}";
+        var server = new DaemonServer(new DaemonServerOptions(pipe, "9.9.9-test", ["uia"], ["picker"]), new FakePickerPlatform(), new FakeElementService());
+        Task? disposal = null;
+        server.OnConnectionAccepted = async () =>
+        {
+            // The shutdown starts between "connection accepted" and "session registered".
+            disposal = server.DisposeAsync().AsTask();
+            await Task.Delay(200, Ct);
+        };
+        var run = server.RunAsync(Ct);
+        await server.Listening.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+
+        await using var raw = new NamedPipeClientStream(".", pipe, PipeDirection.InOut, PipeOptions.Asynchronous);
+        await raw.ConnectAsync(Ct);
+
+        var buffer = new byte[1];
+        var read = await raw.ReadAsync(buffer, Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        Assert.Equal(0, read); // EOF: the daemon closed the connection
+        await run.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        await disposal!.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        await Wait.UntilAsync(() => server.ConnectedClients == 0, because: "the late session must be gone");
+    }
+
+    [Fact]
+    public async Task Concurrent_dispose_calls_share_one_shutdown()
+    {
+        var first = _server.DisposeAsync().AsTask();
+        var second = _server.DisposeAsync().AsTask();
+        await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        await _run.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+    }
+
     public async ValueTask DisposeAsync()
     {
         _server.RequestShutdown();

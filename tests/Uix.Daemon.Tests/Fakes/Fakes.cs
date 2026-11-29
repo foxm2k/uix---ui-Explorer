@@ -75,6 +75,9 @@ internal sealed class FakeInput : IPickerInput
 
     public void Escape() => _events.Writer.TryWrite(new PickerInputEvent(PickerInputKind.Cancel, 0, 0));
 
+    /// <summary>F2 (the real hooks also let clicks through during the pause; the fake does not filter).</summary>
+    public void PressF2() => _events.Writer.TryWrite(new PickerInputEvent(PickerInputKind.Pause, 0, 0));
+
     public Task StopAsync()
     {
         Stopped = true;
@@ -94,6 +97,9 @@ internal sealed class FakeElementService : IElementService
     public const string WindowId = "e:2";
 
     public Func<int, int, Task<LocatedNode?>>? Override { get; set; }
+
+    /// <summary>Like <see cref="Override"/>, with the lookup's cancellation token (e.g. a hung target).</summary>
+    public Func<int, int, CancellationToken, Task<LocatedNode?>>? OverrideWithToken { get; set; }
 
     /// <summary>Thrown by tree/property calls for that elementId (e.g. a stale, elevated or hung element).</summary>
     public ConcurrentDictionary<string, Exception> Failures { get; } = new();
@@ -128,6 +134,11 @@ internal sealed class FakeElementService : IElementService
 
     public Task<LocatedNode?> FromPointAsync(int x, int y, CancellationToken cancellationToken)
     {
+        if (OverrideWithToken is not null)
+        {
+            return OverrideWithToken(x, y, cancellationToken);
+        }
+
         if (Override is not null)
         {
             return Override(x, y);
@@ -161,9 +172,17 @@ internal sealed class FakeElementService : IElementService
         return Task.FromResult(new ChildrenPage(all.Skip(offset).Take(limit).ToArray(), all.Count));
     }
 
-    public Task<IReadOnlyList<NodeSummary>> GetPathAsync(string elementId, TreeView view, CancellationToken cancellationToken)
+    /// <summary>Runs before <see cref="GetPathAsync"/> (e.g. a hung target that only the cancellation token ends).</summary>
+    public Func<string, CancellationToken, Task>? BeforePath { get; set; }
+
+    public async Task<IReadOnlyList<NodeSummary>> GetPathAsync(string elementId, TreeView view, CancellationToken cancellationToken)
     {
         Calls.Enqueue(("path", elementId, view));
+        if (BeforePath is not null)
+        {
+            await BeforePath(elementId, cancellationToken);
+        }
+
         Check(elementId);
         IReadOnlyList<NodeSummary> path = elementId switch
         {
@@ -171,7 +190,7 @@ internal sealed class FakeElementService : IElementService
             WindowId => [Desktop, Window],
             _ => [Desktop, Window, NodeFor(int.Parse(elementId[2..], System.Globalization.CultureInfo.InvariantCulture) - 100)],
         };
-        return Task.FromResult(path);
+        return path;
     }
 
     public Task<ElementPropertiesResult> GetPropertiesAsync(string elementId, CancellationToken cancellationToken)
@@ -296,6 +315,12 @@ internal sealed class FakePickerClient(int id) : IPickerClient
     public Task NotifyCancelledAsync(PickerCancelReason reason)
     {
         Notifications.Writer.TryWrite(new PickerCancelledNotification { Reason = reason });
+        return Task.CompletedTask;
+    }
+
+    public Task NotifyPausedAsync(int durationMs)
+    {
+        Notifications.Writer.TryWrite(new PickerPausedNotification { DurationMs = durationMs });
         return Task.CompletedTask;
     }
 

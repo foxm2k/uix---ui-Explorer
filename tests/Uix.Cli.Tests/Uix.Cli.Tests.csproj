@@ -7,6 +7,8 @@
   <ItemGroup>
     <!-- Shared test helpers use FlaUI and Uix.Platform.Windows (via the driver). -->
     <ProjectReference Include="..\..\src\Uix.Driver.Uia\Uix.Driver.Uia.csproj" />
+    <!-- NFR measurements connect to the real daemon directly (no extra uix.exe process per probe). -->
+    <ProjectReference Include="..\..\src\Uix.Client\Uix.Client.csproj" />
     <!-- Build order only: the tests run artifacts/bin/Uix.Cli/<pivot>/uix.exe and the TestApps. -->
     <ProjectReference Include="..\..\src\Uix.Cli\Uix.Cli.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\TestApps\Uix.TestApp.Wpf\Uix.TestApp.Wpf.csproj" ReferenceOutputAssembly="false" />

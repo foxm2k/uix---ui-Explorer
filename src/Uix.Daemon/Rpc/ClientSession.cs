@@ -39,6 +39,9 @@ internal sealed class ClientSession : IPickerClient, IAsyncDisposable
     public Task NotifyCancelledAsync(PickerCancelReason reason) =>
         _rpc.NotifyWithParameterObjectAsync(UixMethods.PickerCancelled, new PickerCancelledNotification { Reason = reason });
 
+    public Task NotifyPausedAsync(int durationMs) =>
+        _rpc.NotifyWithParameterObjectAsync(UixMethods.PickerPaused, new PickerPausedNotification { DurationMs = durationMs });
+
     /// <summary>Upper bound for letting the client read what was sent last (e.g. <c>picker.cancelled</c> on shutdown).</summary>
     internal static readonly TimeSpan DrainTimeout = TimeSpan.FromMilliseconds(500);
 

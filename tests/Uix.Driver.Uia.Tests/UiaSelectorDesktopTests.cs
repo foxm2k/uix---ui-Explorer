@@ -146,15 +146,13 @@ public sealed class UiaSelectorDesktopTests : IDisposable
         var ok = Assert.IsType<UiaNode>(result.Matches[0]);
         Assert.Equal(_winForms.ProcessId, ok.Element.Info.ProcessId);
 
-        // UIA usually leaves a hung top-level window out of the desktop's children altogether; if it is listed and its
-        // search times out, it must be reported as skipped instead of failing the whole selector.
-        Assert.All(result.Diagnostics, d =>
-        {
-            Assert.Equal(DiagnosticCodes.PartialResult, d.Code);
-            Assert.Contains($"[{hung.ProcessId}]) did not respond", d.Message);
-        });
-        TestContext.Current.TestOutputHelper?.WriteLine($"with a hung app: {sw.Elapsed.TotalMilliseconds:0} ms, {result.Diagnostics.Count} warning(s)");
-        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(11), $"took {sw.Elapsed.TotalSeconds:0.0}s");
+        // S8: the top-level windows come from Win32 with a WM_NULL probe, so the hung window is detected at once and
+        // reported as skipped instead of holding up (or failing) the whole selector.
+        var warning = Assert.Single(result.Diagnostics);
+        Assert.Equal(DiagnosticCodes.PartialResult, warning.Code);
+        Assert.Contains($"[{hung.ProcessId}]) did not respond", warning.Message);
+        TestContext.Current.TestOutputHelper?.WriteLine($"with a hung app: {sw.Elapsed.TotalMilliseconds:0} ms");
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(2), $"took {sw.Elapsed.TotalSeconds:0.0}s");
     }
 
     [Fact]

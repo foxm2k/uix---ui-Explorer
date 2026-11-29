@@ -39,6 +39,7 @@ public static class ProtocolMethods
         new(UixMethods.PickerHover, typeof(PickerHoverNotification)),
         new(UixMethods.PickerPicked, typeof(PickerPickedNotification)),
         new(UixMethods.PickerCancelled, typeof(PickerCancelledNotification)),
+        new(UixMethods.PickerPaused, typeof(PickerPausedNotification)),
     ];
 
     /// <summary>

@@ -24,6 +24,12 @@ InvalidateRect
 GetWindowLong
 IsWindowVisible
 GetWindowThreadProcessId
+WindowFromPoint
+SendMessageTimeout
+WM_NULL
+EnumWindows
+DwmGetWindowAttribute
+DWMWINDOWATTRIBUTE
 WM_PAINT
 WM_ERASEBKGND
 WM_NCHITTEST
@@ -78,6 +84,7 @@ GetWindowRect
 
 // Process integrity (UIPI detection)
 GetCurrentProcess
+TerminateProcess
 OpenProcessToken
 GetTokenInformation
 GetSidSubAuthority

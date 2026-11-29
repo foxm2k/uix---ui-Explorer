@@ -18,7 +18,7 @@ internal static class PickCommand
     public static Command Create()
     {
         var json = new Option<bool>("--json") { Description = "Print every notification as one JSON line (NDJSON) instead of text." };
-        var command = new Command("pick", "Start the live picker: hover to highlight, click to pick, Esc to cancel.");
+        var command = new Command("pick", "Start the live picker: hover to highlight, click to pick, Esc to cancel, F2 to pause 3 s (e.g. to open a menu).");
         command.Options.Add(json);
         command.SetAction((parseResult, cancellationToken) => RunAsync(parseResult.GetValue(json), cancellationToken));
         return command;
@@ -41,6 +41,8 @@ internal static class PickCommand
                                                      JsonSerializer.Serialize(n.Node, s_pretty));
                 done.TrySetResult(ExitPicked);
             };
+            client.PickerPaused += n => Print(output, json, "paused", n,
+                () => $"  paused  {n.DurationMs / 1000.0:0.#} s (F2) – clicks go to the app now, e.g. to open a menu; picking resumes afterwards");
             client.PickerCancelled += n =>
             {
                 Print(output, json, "cancelled", n, () => $"cancelled ({n.Reason.ToString().ToLowerInvariant()})");
@@ -57,7 +59,7 @@ internal static class PickCommand
             await client.PickerStartAsync(cancellationToken);
             if (!json)
             {
-                Console.Error.WriteLine($"uix: picker active (daemon {client.Server.ServerVersion}) – hover to highlight, click to pick, Esc to cancel, Ctrl+C to quit.");
+                Console.Error.WriteLine($"uix: picker active (daemon {client.Server.ServerVersion}) – hover to highlight, click to pick, F2 to pause 3 s, Esc to cancel, Ctrl+C to quit.");
             }
 
             // Ctrl+C: we simply drop the connection; the daemon must then cancel the picker on its own (safety rule).

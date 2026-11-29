@@ -29,6 +29,15 @@ public sealed record PickerPickedNotification
     public SelectorModel? Model { get; init; }
 }
 
+/// <summary>
+/// The user pressed F2: for <see cref="DurationMs"/> the picker does not follow the mouse and clicks reach the application
+/// (e.g. to open a menu); afterwards picking resumes where the mouse is. F2 again restarts the pause.
+/// </summary>
+public sealed record PickerPausedNotification
+{
+    public required int DurationMs { get; init; }
+}
+
 public enum PickerCancelReason
 {
     /// <summary>The user pressed Esc.</summary>

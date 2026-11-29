@@ -45,6 +45,10 @@ public class SerializationContractTests
         Assert.Equal("""{"reason":"user"}""", Json(new PickerCancelledNotification { Reason = PickerCancelReason.User }));
         Assert.Equal(PickerCancelReason.Shutdown, Parse<PickerCancelledNotification>("""{"reason":"shutdown"}""").Reason);
         Assert.Throws<JsonException>(() => Parse<PickerCancelledNotification>("""{"reason":0}"""));
+
+        // S8: picker.paused (F2).
+        Assert.Equal("""{"durationMs":3000}""", Json(new PickerPausedNotification { DurationMs = 3000 }));
+        Assert.Throws<JsonException>(() => Parse<PickerPausedNotification>("""{}"""));
     }
 
     [Fact]

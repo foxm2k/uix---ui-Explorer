@@ -1,0 +1,114 @@
+using System.Runtime.InteropServices;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.Graphics.Dwm;
+using Windows.Win32.UI.WindowsAndMessaging;
+
+namespace Uix.Platform.Windows;
+
+/// <summary>Result of <see cref="WindowProbe.Ping"/>.</summary>
+public enum WindowResponse
+{
+    /// <summary>The window's thread processed the message in time.</summary>
+    Responsive,
+
+    /// <summary>The window's thread did not answer in time (hung or very busy).</summary>
+    NotResponding,
+
+    /// <summary>The window no longer exists.</summary>
+    Gone,
+
+    /// <summary>Could not be determined (e.g. blocked by UIPI); treat as responsive.</summary>
+    Unknown,
+}
+
+/// <param name="Handle">Window handle.</param>
+/// <param name="ProcessId">Owning process, 0 if unknown.</param>
+public readonly record struct TopLevelWindow(nint Handle, int ProcessId);
+
+/// <summary>Cheap Win32 checks that never touch UI Automation (safe on any thread, invariant 3 does not apply).</summary>
+public static class WindowProbe
+{
+    /// <summary>
+    /// Process that owns the window under a physical screen point (disabled windows such as the overlays are skipped by
+    /// <c>WindowFromPoint</c>); 0 if there is none. Only a routing hint: UIA may report an element of another process.
+    /// </summary>
+    public static int ProcessIdAt(int x, int y)
+    {
+        var hwnd = PInvoke.WindowFromPoint(new System.Drawing.Point(x, y));
+        return hwnd.IsNull ? 0 : ProcessIdOf(hwnd);
+    }
+
+    /// <summary>Process that owns the window, 0 if unknown.</summary>
+    public static unsafe int ProcessIdOf(nint windowHandle) => ProcessIdOf(new HWND(windowHandle));
+
+    /// <summary>
+    /// Sends <c>WM_NULL</c> with a timeout (<c>SMTO_ABORTIFHUNG</c>): answers within microseconds for a live UI thread and
+    /// returns after at most <paramref name="timeout"/> for a hung one (immediately if Windows already considers it hung).
+    /// </summary>
+    public static unsafe WindowResponse Ping(nint windowHandle, TimeSpan timeout)
+    {
+        if (windowHandle == 0)
+        {
+            return WindowResponse.Unknown;
+        }
+
+        var ok = PInvoke.SendMessageTimeout(
+            new HWND(windowHandle), PInvoke.WM_NULL, default, default,
+            SEND_MESSAGE_TIMEOUT_FLAGS.SMTO_ABORTIFHUNG | SEND_MESSAGE_TIMEOUT_FLAGS.SMTO_BLOCK,
+            (uint)Math.Clamp(timeout.TotalMilliseconds, 1, int.MaxValue), null);
+        if (ok != 0)
+        {
+            return WindowResponse.Responsive;
+        }
+
+        return (WIN32_ERROR)Marshal.GetLastPInvokeError() switch
+        {
+            WIN32_ERROR.ERROR_INVALID_WINDOW_HANDLE => WindowResponse.Gone,
+            WIN32_ERROR.ERROR_ACCESS_DENIED => WindowResponse.Unknown,
+            _ => WindowResponse.NotResponding, // ERROR_TIMEOUT, or 0 when SMTO_ABORTIFHUNG returned at once
+        };
+    }
+
+    /// <summary>
+    /// The top-level windows UIA lists below the desktop root, in z-order (top first): visible and not cloaked
+    /// (cloaked = on another virtual desktop or a suspended UWP frame). Pure Win32, so a hung application cannot block it.
+    /// </summary>
+    public static unsafe IReadOnlyList<TopLevelWindow> TopLevelWindows()
+    {
+        var windows = new List<TopLevelWindow>();
+        WNDENUMPROC collect = (hwnd, _) =>
+        {
+            try
+            {
+                if (!PInvoke.IsWindowVisible(hwnd))
+                {
+                    return true;
+                }
+
+                int cloaked = 0;
+                if (PInvoke.DwmGetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE.DWMWA_CLOAKED, &cloaked, sizeof(int)).Succeeded && cloaked != 0)
+                {
+                    return true;
+                }
+
+                windows.Add(new TopLevelWindow(hwnd, ProcessIdOf(hwnd)));
+            }
+            catch (Exception)
+            {
+                // Never throw into the OS callback.
+            }
+
+            return true;
+        };
+        PInvoke.EnumWindows(collect, default);
+        GC.KeepAlive(collect);
+        return windows;
+    }
+
+    private static unsafe int ProcessIdOf(HWND hwnd)
+    {
+        uint pid = 0;
+        return PInvoke.GetWindowThreadProcessId(hwnd, &pid) == 0 ? 0 : (int)pid;
+    }
+}

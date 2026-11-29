@@ -11,7 +11,9 @@ namespace Uix.Daemon;
 
 /// <param name="PipeName">Defaults to the per-session pipe (<see cref="ProtocolInfo.CurrentPipeName"/>).</param>
 /// <param name="DiscoveryFilePath">Defaults to <see cref="ProtocolInfo.DefaultDiscoveryFilePath"/>; empty string disables it.</param>
-public sealed record DaemonHostOptions(IDaemonLog Log, string? PipeName = null, string? DiscoveryFilePath = null);
+/// <param name="Automation">UI Automation backend (<c>--automation uia3|uia2</c>).</param>
+public sealed record DaemonHostOptions(
+    IDaemonLog Log, string? PipeName = null, string? DiscoveryFilePath = null, UiaAutomationKind Automation = UiaAutomationKind.Uia3);
 
 /// <summary>Composes the real Windows daemon (UIA driver, hooks, overlay) and runs it until cancelled or shut down.</summary>
 public static class DaemonHost
@@ -22,8 +24,12 @@ public static class DaemonHost
     /// <summary>Named kernel object that marks "a daemon runs in this session" (no thread affinity, unlike a mutex).</summary>
     public const string SingleInstanceName = @"Local\Uix.Daemon.v1";
 
-    /// <summary>Feature flags reported by <c>system.hello</c>.</summary>
-    public static IReadOnlyList<string> Capabilities { get; } = ["picker", "tree", "properties", "selectors", "highlight", "generator"];
+    /// <summary>Feature flags reported by <c>system.hello</c> (S8: <c>pause</c> = F2 pause with <c>picker.paused</c>).</summary>
+    public static IReadOnlyList<string> Capabilities { get; } = ["picker", "tree", "properties", "selectors", "highlight", "generator", "pause"];
+
+    /// <summary>Capabilities of a daemon with the given backend: UIA2 adds <c>uia2</c>.</summary>
+    public static IReadOnlyList<string> CapabilitiesFor(UiaAutomationKind automation) =>
+        automation == UiaAutomationKind.Uia2 ? [.. Capabilities, "uia2"] : Capabilities;
 
     public static string ServerVersion { get; } =
         typeof(DaemonHost).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0]
@@ -53,11 +59,13 @@ public static class DaemonHost
         ui.UnhandledException += ex => log.Error($"UI thread: {ex}");
         await using var overlay = await HighlightOverlay.CreateAsync(ui).ConfigureAwait(false);
         await using var highlightPool = await HighlightOverlayPool.CreateAsync(ui).ConfigureAwait(false);
-        using var driver = new UiaDriver();
+        using var driver = new UiaDriver(UiaDriverOptions.Default with { Automation = options.Automation });
         driver.WorkerAbandoned += name => log.Warn($"UIA worker {name} abandoned after a hung call");
+        driver.LaneClosed += lane => log.Info($"UIA worker lane {lane} closed (idle)");
+        log.Info($"UI Automation backend: {(options.Automation == UiaAutomationKind.Uia2 ? "UIA2 (managed)" : "UIA3 (COM)")}, one worker lane per target process");
 
         var registry = new ElementRegistry();
-        var serverOptions = new DaemonServerOptions(pipeName, ServerVersion, [UiaDriver.TechName], Capabilities);
+        var serverOptions = new DaemonServerOptions(pipeName, ServerVersion, [UiaDriver.TechName], CapabilitiesFor(options.Automation));
         await using var server = new DaemonServer(
             serverOptions, new WindowsPickerPlatform(ui, overlay), new UiaElementService(driver, registry), log,
             new WindowsHighlightPlatform(highlightPool));

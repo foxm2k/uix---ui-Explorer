@@ -6,6 +6,7 @@
   <ItemGroup>
     <PackageReference Include="FlaUI.Core" />
     <PackageReference Include="FlaUI.UIA3" />
+    <PackageReference Include="FlaUI.UIA2" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Uix.Core\Uix.Core.csproj" />

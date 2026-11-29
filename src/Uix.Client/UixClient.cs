@@ -28,6 +28,9 @@ public sealed class UixClient : IAsyncDisposable
 
     public event Action<PickerCancelledNotification>? PickerCancelled;
 
+    /// <summary>F2 paused the picker (S8).</summary>
+    public event Action<PickerPausedNotification>? PickerPaused;
+
     public HelloResult Server { get; private set; } = null!;
 
     /// <summary>True if this client started the daemon.</summary>
@@ -137,5 +140,8 @@ public sealed class UixClient : IAsyncDisposable
 
         [JsonRpcMethod(UixMethods.PickerCancelled, UseSingleObjectParameterDeserialization = true)]
         public void OnPickerCancelled(PickerCancelledNotification notification) => owner.PickerCancelled?.Invoke(notification);
+
+        [JsonRpcMethod(UixMethods.PickerPaused, UseSingleObjectParameterDeserialization = true)]
+        public void OnPickerPaused(PickerPausedNotification notification) => owner.PickerPaused?.Invoke(notification);
     }
 }

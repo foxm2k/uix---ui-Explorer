@@ -14,9 +14,42 @@ public sealed record UiaElementInfo(
     ScreenRect? Bounds,
     bool IsOffscreen);
 
+/// <summary>
+/// The driver's native reference to an element: the FlaUI element plus the worker lane its calls go to (its process,
+/// or the desktop lane for the root) and its window handle (0 if it has none), for the responsiveness probe.
+/// Opaque outside the driver.
+/// </summary>
+public sealed class UiaElementHandle
+{
+    internal UiaElementHandle(FlaUI.Core.AutomationElements.AutomationElement element, WorkerLane lane, nint windowHandle)
+    {
+        Element = element;
+        Lane = lane;
+        WindowHandle = windowHandle;
+    }
+
+    internal FlaUI.Core.AutomationElements.AutomationElement Element { get; }
+
+    public WorkerLane Lane { get; }
+
+    internal nint WindowHandle { get; }
+}
+
+/// <param name="Elements">Hits in document order.</param>
+/// <param name="Containers">Per hit: index of the nearest hit that contains it, -1 = none.</param>
+public sealed record UiaFoundTree(IReadOnlyList<LocatedElement> Elements, IReadOnlyList<int> Containers);
+
+/// <summary>A top-level window for a desktop-wide search: its element, or why it was skipped.</summary>
+/// <param name="Skipped">Human-readable reason (e.g. "window (app.exe[42]) did not respond"); <c>null</c> = <paramref name="Element"/> is set.</param>
+public sealed record UiaTopLevelWindow(LocatedElement? Element, string? Skipped)
+{
+    internal static UiaTopLevelWindow Unresponsive(Uix.Platform.Windows.TopLevelWindow window) =>
+        new(null, $"window ({Uix.Platform.Windows.ProcessImage.TryGetImageName(window.ProcessId) ?? "?"}[{window.ProcessId}]) did not respond");
+}
+
 /// <summary>An element found by the driver.</summary>
 /// <param name="IdentityKey">Stable for the element's lifetime (derived from the UIA RuntimeId).</param>
-/// <param name="NativeElement">The FlaUI element; only touch it via the driver.</param>
+/// <param name="NativeElement">The driver's <see cref="UiaElementHandle"/>; only pass it back to the driver.</param>
 public sealed record LocatedElement(UiaElementInfo Info, string IdentityKey, object NativeElement);
 
 /// <summary>Kind of a property value before it was formatted for display.</summary>

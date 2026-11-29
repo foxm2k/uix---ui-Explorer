@@ -36,6 +36,8 @@ public interface IPickerClient
     Task NotifyPickedAsync(PickerPickedNotification notification);
 
     Task NotifyCancelledAsync(PickerCancelReason reason);
+
+    Task NotifyPausedAsync(int durationMs);
 }
 
 public sealed class PickerBusyException(string message) : Exception(message);

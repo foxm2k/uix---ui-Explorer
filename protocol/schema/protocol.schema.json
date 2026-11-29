@@ -421,6 +421,18 @@
         "node"
       ]
     },
+    "PickerPausedNotification": {
+      "title": "PickerPausedNotification",
+      "type": "object",
+      "properties": {
+        "durationMs": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "durationMs"
+      ]
+    },
     "PickerPickedNotification": {
       "title": "PickerPickedNotification",
       "type": "object",

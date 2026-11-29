@@ -3,6 +3,7 @@ using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Conditions;
 using FlaUI.Core.Definitions;
 using FlaUI.Core.Identifiers;
+using FlaUI.UIA2;
 using FlaUI.UIA3;
 using Uix.Platform.Windows;
 
@@ -20,17 +21,17 @@ internal sealed class UiaContext : IDisposable
 
     public UiaContext(UiaDriverOptions options)
     {
-        Automation = new UIA3Automation
-        {
-            ConnectionTimeout = options.ConnectionTimeout,
-            TransactionTimeout = options.TransactionTimeout,
-        };
+        // UIA2 (managed System.Windows.Automation) has no connection/transaction timeouts; the watchdog bounds its calls.
+        Automation = options.Automation == UiaAutomationKind.Uia2
+            ? new UIA2Automation()
+            : new UIA3Automation { ConnectionTimeout = options.ConnectionTimeout, TransactionTimeout = options.TransactionTimeout };
 
         var props = Automation.PropertyLibrary.Element;
         SummaryProperties =
         [
             props.ControlType, props.Name, props.AutomationId, props.ClassName, props.FrameworkId,
             props.ProcessId, props.BoundingRectangle, props.IsOffscreen, props.RuntimeId, props.IsControlElement,
+            props.NativeWindowHandle,
         ];
         ElementCache = CreateCache(TreeScope.Element, TrueCondition.Default);
         Catalog = PropertyCatalog.Create(Automation);
@@ -46,7 +47,8 @@ internal sealed class UiaContext : IDisposable
         }
     }
 
-    public UIA3Automation Automation { get; }
+    /// <summary>UIA3 (COM) or UIA2 (managed) automation; the driver uses only the common FlaUI abstraction.</summary>
+    public AutomationBase Automation { get; }
 
     /// <summary>The properties a <c>NodeSummary</c> needs.</summary>
     public IReadOnlyList<PropertyId> SummaryProperties { get; }
@@ -102,6 +104,13 @@ internal sealed class UiaContext : IDisposable
 
         return cache;
     }
+
+    /// <summary>
+    /// Cache request of a <c>&gt;&gt;</c> search: the element plus all its descendants, filtered by <see cref="ConditionFor"/>,
+    /// with the summary properties. The cached children of each node are then its nearest matching descendants, which gives
+    /// the hits in document order (pre-order) together with their nesting, in one round trip like <c>FindAll</c>.
+    /// </summary>
+    public CacheRequest SearchCache(UiaSearchCriteria criteria) => CreateCache(TreeScope.Element | TreeScope.Descendants, ConditionFor(criteria));
 
     /// <summary>
     /// UIA condition of a selector search: always <c>IsControlElement</c> (Control View, like the tree), plus the

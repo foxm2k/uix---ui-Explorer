@@ -1,12 +1,13 @@
 using System.Drawing;
 using FlaUI.Core.AutomationElements;
-using FlaUI.Core.Definitions;
 using Uix.Platform.Windows;
 
 namespace Uix.Driver.Uia;
 
 /// <summary>
-/// UIA driver (FlaUI UIA3). Every UIA call runs on the dedicated MTA worker (CLAUDE.md invariant 3).
+/// UIA driver (FlaUI). Every UIA call runs on an isolated MTA worker of the <see cref="WorkerPool{TContext}"/>
+/// (CLAUDE.md invariant 3): calls on an element go to the lane of the element's process, desktop-level calls to the
+/// desktop lane, so a hung application only blocks calls to itself.
 /// Failures surface as <see cref="ElementStaleException"/>, <see cref="ElementAccessDeniedException"/> or
 /// <see cref="TimeoutException"/> (watchdog or UIA timeout), never as raw COM errors.
 /// </summary>
@@ -17,25 +18,49 @@ public sealed class UiaDriver : IDisposable
     /// <summary>Guards against provider bugs that report cyclic parents.</summary>
     private const int MaxDepth = 256;
 
+    /// <summary>Budget of the responsiveness probe (<c>WM_NULL</c>) before a top-level window is searched.</summary>
+    public static readonly TimeSpan WindowProbeTimeout = TimeSpan.FromMilliseconds(250);
+
     private readonly UiaDriverOptions _options;
-    private readonly WorkerDispatcher<UiaContext> _dispatcher;
+    private readonly WorkerPool<UiaContext> _pool;
 
     public UiaDriver(UiaDriverOptions? options = null)
     {
         _options = options ?? UiaDriverOptions.Default;
-        _dispatcher = new WorkerDispatcher<UiaContext>(
+        _pool = new WorkerPool<UiaContext>(
             () => new UiaContext(_options),
             "Uix.UiaWorker",
-            ApartmentState.MTA,
-            new WorkerDispatcherOptions(_options.DispatcherTimeout));
-        _dispatcher.WorkerAbandoned += name => WorkerAbandoned?.Invoke(name);
+            new WorkerPoolOptions(
+                new WorkerDispatcherOptions(_options.DispatcherTimeout, _options.MaxStuckWorkersPerLane),
+                _options.MaxProcessLanes,
+                _options.LaneIdleTimeout,
+                CleanupInterval: _options.LaneIdleTimeout is { } idle && idle > TimeSpan.Zero
+                    ? TimeSpan.FromMilliseconds(Math.Max(1000, idle.TotalMilliseconds / 4))
+                    : TimeSpan.FromSeconds(15)));
+        _pool.WorkerAbandoned += name => WorkerAbandoned?.Invoke(name);
     }
 
     /// <summary>Raised when a UIA worker had to be abandoned because a call hung.</summary>
     public event Action<string>? WorkerAbandoned;
 
-    /// <summary>Workers currently stuck in a hung call (for diagnostics/tests).</summary>
-    public int AbandonedWorkers => _dispatcher.AbandonedWorkers;
+    /// <summary>Workers currently stuck in a hung call, over all lanes (for diagnostics/tests).</summary>
+    public int AbandonedWorkers => _pool.AbandonedWorkers;
+
+    /// <summary>The worker pool (lane count, idle cleanup; for tests).</summary>
+    internal WorkerPool<UiaContext> Workers => _pool;
+
+    /// <summary>Open per-process worker lanes (diagnostics).</summary>
+    public int ProcessLaneCount => _pool.ProcessLaneCount;
+
+    /// <summary>Raised with the lane name when an idle worker lane is closed.</summary>
+    public event Action<string>? LaneClosed
+    {
+        add => _pool.LaneClosed += value;
+        remove => _pool.LaneClosed -= value;
+    }
+
+    /// <summary>The automation backend in use (<c>uia3</c> or <c>uia2</c>).</summary>
+    public UiaAutomationKind Automation => _options.Automation;
 
     /// <summary>
     /// Control-View element under the given physical screen point, or <c>null</c> if there is none or it belongs to an
@@ -43,7 +68,7 @@ public sealed class UiaDriver : IDisposable
     /// template); it is normalised to its nearest Control-View ancestor so the picker matches the default tree view.
     /// </summary>
     public Task<LocatedElement?> ElementFromPointAsync(int x, int y, TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>
-        RunAsync(ctx =>
+        RunAsync(LaneAt(x, y), ctx =>
         {
             using (ctx.ElementCache.Activate())
             {
@@ -61,7 +86,7 @@ public sealed class UiaDriver : IDisposable
 
     /// <summary>The desktop root element (identical in every view).</summary>
     public Task<LocatedElement> GetRootAsync(TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>
-        RunAsync(ctx =>
+        RunAsync(WorkerLane.Desktop, ctx =>
         {
             using (ctx.ElementCache.Activate())
             {
@@ -82,12 +107,12 @@ public sealed class UiaDriver : IDisposable
     public Task<IReadOnlyList<LocatedElement>> GetChildrenAsync(
         object element, UiaTreeView view, TimeSpan? timeout = null, CancellationToken cancellationToken = default, bool checkIntegrity = true)
     {
-        var native = Unwrap(element);
-        return RunAsync<IReadOnlyList<LocatedElement>>(ctx =>
+        var handle = Unwrap(element);
+        return RunAsync<IReadOnlyList<LocatedElement>>(handle.Lane, ctx =>
         {
             using (ctx.ChildrenCache(view).Activate())
             {
-                var updated = UiaContext.Refresh(native);
+                var updated = UiaContext.Refresh(handle.Element);
                 var props = updated.Properties;
                 if (checkIntegrity && ctx.IsHigherIntegrity(props.ProcessId.ValueOrDefault) && !ctx.IsRoot(props.RuntimeId.ValueOrDefault))
                 {
@@ -111,47 +136,168 @@ public sealed class UiaDriver : IDisposable
     }
 
     /// <summary>
+    /// The top-level windows below the desktop root (Control View, z-order like UIA's desktop children) for selector
+    /// searches. Unlike <see cref="GetChildrenAsync"/> on the root, no single UIA call covers all applications: the windows
+    /// come from Win32, each one gets a <c>WM_NULL</c> probe and is then read on the lane of its process (in parallel).
+    /// A window that does not respond, or whose lane is stuck, is returned as skipped instead of holding up the others.
+    /// </summary>
+    public async Task<IReadOnlyList<UiaTopLevelWindow>> GetTopLevelWindowsAsync(TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        var windows = (await Task.Run(WindowProbe.TopLevelWindows, cancellationToken).ConfigureAwait(false))
+            .Where(w => !_options.ExcludedProcessIds.Contains(w.ProcessId))
+            .ToArray();
+        var results = new UiaTopLevelWindow?[windows.Length];
+        using (var throttle = new SemaphoreSlim(MaxParallelWindows))
+        {
+            await Task.WhenAll(windows.Select(async (window, i) =>
+            {
+                await throttle.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    results[i] = await DescribeTopLevelAsync(window, timeout, cancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    throttle.Release();
+                }
+            })).ConfigureAwait(false);
+        }
+
+        return results.OfType<UiaTopLevelWindow>().ToArray();
+    }
+
+    /// <summary>Top-level windows read at the same time (by <see cref="GetTopLevelWindowsAsync"/> and desktop-wide searches).</summary>
+    public const int MaxParallelWindows = 8;
+
+    private async Task<UiaTopLevelWindow?> DescribeTopLevelAsync(TopLevelWindow window, TimeSpan? timeout, CancellationToken cancellationToken)
+    {
+        var response = await Task.Run(() => WindowProbe.Ping(window.Handle, WindowProbeTimeout), cancellationToken).ConfigureAwait(false);
+        if (response == WindowResponse.Gone)
+        {
+            return null;
+        }
+
+        if (response == WindowResponse.NotResponding)
+        {
+            return UiaTopLevelWindow.Unresponsive(window);
+        }
+
+        try
+        {
+            var located = await RunAsync(WorkerLane.ForProcess(window.ProcessId), ctx =>
+            {
+                using (ctx.ElementCache.Activate())
+                {
+                    var element = ctx.Automation.FromHandle(window.Handle);
+                    if (element is null ||
+                        (element.Properties.IsControlElement.TryGetValue(out var isControl) && !isControl))
+                    {
+                        return null;
+                    }
+
+                    return Describe(ctx, element);
+                }
+            }, timeout, cancellationToken, failFastIfBusy: true).ConfigureAwait(false);
+            return located is null || IsExcluded(located) ? null : new UiaTopLevelWindow(located, null);
+        }
+        catch (Exception ex) when (ex is ElementStaleException or ElementAccessDeniedException)
+        {
+            return null; // closed meanwhile, or out of reach (UIPI): not listed, like UIA's own enumeration
+        }
+        catch (TimeoutException)
+        {
+            return UiaTopLevelWindow.Unresponsive(window);
+        }
+    }
+
+    /// <summary>
     /// All Control-View descendants of <paramref name="element"/> that satisfy <paramref name="criteria"/>, in document
     /// order, with one UIA <c>FindAll(Descendants)</c> call that caches the summary properties of every hit.
     /// </summary>
     /// <exception cref="ElementStaleException">The element no longer exists.</exception>
-    public Task<IReadOnlyList<LocatedElement>> FindDescendantsAsync(
-        object element, UiaSearchCriteria criteria, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<LocatedElement>> FindDescendantsAsync(
+        object element, UiaSearchCriteria criteria, TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>
+        (await FindDescendantTreeAsync(element, criteria, timeout, cancellationToken).ConfigureAwait(false)).Elements;
+
+    /// <summary>
+    /// Like <see cref="FindDescendantsAsync"/>, plus the nesting of the hits: <see cref="UiaFoundTree.Containers"/>[i] is the
+    /// index of the nearest hit that contains hit i (-1 = none). One UIA call: a cache request over the descendants with
+    /// the search condition as tree filter yields exactly the hits as a filtered tree (document order = pre-order).
+    /// </summary>
+    /// <param name="optional">
+    /// Part of a larger search (one top-level window of a desktop-wide <c>&gt;&gt;</c>): a window that does not answer a
+    /// <c>WM_NULL</c> probe, or whose process lane is stuck, fails fast with <see cref="TimeoutException"/>.
+    /// </param>
+    /// <exception cref="ElementStaleException">The element no longer exists.</exception>
+    public async Task<UiaFoundTree> FindDescendantTreeAsync(
+        object element, UiaSearchCriteria criteria, TimeSpan? timeout = null, CancellationToken cancellationToken = default, bool optional = false)
     {
         ArgumentNullException.ThrowIfNull(criteria);
-        var native = Unwrap(element);
-        return RunAsync<IReadOnlyList<LocatedElement>>(ctx =>
+        var handle = Unwrap(element);
+        if (optional && handle.WindowHandle != 0)
         {
-            using (ctx.ElementCache.Activate())
+            var response = await Task.Run(() => WindowProbe.Ping(handle.WindowHandle, WindowProbeTimeout), cancellationToken).ConfigureAwait(false);
+            if (response == WindowResponse.NotResponding)
             {
-                var found = native.FindAll(TreeScope.Descendants, ctx.ConditionFor(criteria));
-                var result = new List<LocatedElement>(found.Length);
-                foreach (var hit in found)
+                throw new TimeoutException("The window does not respond to messages (hung application); skipped.");
+            }
+
+            if (response == WindowResponse.Gone)
+            {
+                throw new ElementStaleException("The window was closed.");
+            }
+        }
+
+        return await RunAsync(handle.Lane, ctx =>
+        {
+            using (ctx.SearchCache(criteria).Activate())
+            {
+                var root = UiaContext.Refresh(handle.Element);
+                var elements = new List<LocatedElement>();
+                var containers = new List<int>();
+                var stack = new Stack<(AutomationElement Element, int Container)>();
+                PushChildren(root, -1);
+                while (stack.Count > 0)
                 {
+                    var (hit, container) = stack.Pop();
                     var located = Describe(ctx, hit);
+                    var index = -1;
                     if (!IsExcluded(located))
                     {
-                        result.Add(located);
+                        index = elements.Count;
+                        elements.Add(located);
+                        containers.Add(container);
                     }
+
+                    PushChildren(hit, index >= 0 ? index : container);
                 }
 
-                return result;
+                return new UiaFoundTree(elements, containers);
+
+                void PushChildren(AutomationElement parent, int container)
+                {
+                    var children = parent.CachedChildren ?? [];
+                    for (var i = children.Length - 1; i >= 0; i--)
+                    {
+                        stack.Push((children[i], container));
+                    }
+                }
             }
-        }, timeout, cancellationToken);
+        }, timeout, cancellationToken, failFastIfBusy: optional).ConfigureAwait(false);
     }
 
     /// <summary>Path from the desktop root down to and including <paramref name="element"/> in <paramref name="view"/>.</summary>
     /// <exception cref="ElementStaleException">The element no longer exists.</exception>
     public Task<IReadOnlyList<LocatedElement>> GetPathAsync(object element, UiaTreeView view, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
     {
-        var native = Unwrap(element);
-        return RunAsync<IReadOnlyList<LocatedElement>>(ctx =>
+        var handle = Unwrap(element);
+        return RunAsync<IReadOnlyList<LocatedElement>>(handle.Lane, ctx =>
         {
             using (ctx.ElementCache.Activate())
             {
                 var walker = ctx.Walker(view);
                 var path = new List<LocatedElement>();
-                for (var current = UiaContext.Refresh(native); current is not null; current = walker.GetParent(current))
+                for (var current = UiaContext.Refresh(handle.Element); current is not null; current = walker.GetParent(current))
                 {
                     if (path.Count >= MaxDepth)
                     {
@@ -171,12 +317,12 @@ public sealed class UiaDriver : IDisposable
     /// <exception cref="ElementStaleException">The element no longer exists.</exception>
     public Task<LocatedElement> DescribeAsync(object element, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
     {
-        var native = Unwrap(element);
-        return RunAsync(ctx =>
+        var handle = Unwrap(element);
+        return RunAsync(handle.Lane, ctx =>
         {
             using (ctx.ElementCache.Activate())
             {
-                return Describe(ctx, UiaContext.Refresh(native));
+                return Describe(ctx, UiaContext.Refresh(handle.Element));
             }
         }, timeout, cancellationToken);
     }
@@ -185,12 +331,12 @@ public sealed class UiaDriver : IDisposable
     /// <exception cref="ElementStaleException">The element no longer exists.</exception>
     public Task<UiaElementProperties> GetPropertiesAsync(object element, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
     {
-        var native = Unwrap(element);
-        return RunAsync(ctx =>
+        var handle = Unwrap(element);
+        return RunAsync(handle.Lane, ctx =>
         {
             using (ctx.PropertiesCache.Activate())
             {
-                var updated = UiaContext.Refresh(native);
+                var updated = UiaContext.Refresh(handle.Element);
                 var framework = updated.FrameworkAutomationElement;
                 var properties = new List<UiaProperty>(ctx.Catalog.Properties.Count);
                 foreach (var entry in ctx.Catalog.Properties)
@@ -215,7 +361,7 @@ public sealed class UiaDriver : IDisposable
         }, timeout, cancellationToken);
     }
 
-    public void Dispose() => _dispatcher.Dispose();
+    public void Dispose() => _pool.Dispose();
 
     private static bool TryRead(FlaUI.Core.FrameworkAutomationElementBase element, FlaUI.Core.Identifiers.PropertyId id, out object? value)
     {
@@ -231,8 +377,15 @@ public sealed class UiaDriver : IDisposable
         }
     }
 
-    private static AutomationElement Unwrap(object element) =>
-        element as AutomationElement ?? throw new ArgumentException($"Not a UIA element: {element?.GetType().Name ?? "null"}.", nameof(element));
+    private static UiaElementHandle Unwrap(object element) =>
+        element as UiaElementHandle ?? throw new ArgumentException($"Not a UIA element: {element?.GetType().Name ?? "null"}.", nameof(element));
+
+    /// <summary>Lane of the process whose window is under the point (a routing hint; the daemon's own windows → desktop).</summary>
+    private static WorkerLane LaneAt(int x, int y)
+    {
+        var pid = WindowProbe.ProcessIdAt(x, y);
+        return pid == Environment.ProcessId ? WorkerLane.Desktop : WorkerLane.ForProcess(pid);
+    }
 
     /// <summary>
     /// A text/image without AutomationId inside a clickable control is the control's content (e.g. the TextBlock
@@ -288,14 +441,18 @@ public sealed class UiaDriver : IDisposable
             ? $"{TechName}:{string.Join('.', runtimeId)}"
             : $"{TechName}:noid:{pid}:{info.Role}:{info.AutomationId}:{info.Name}:{bounds}";
 
-        return new LocatedElement(info, identity, element);
+        // Calls on the element go to the lane of its process; the desktop root (owned by csrss) to the desktop lane.
+        var lane = ctx.IsRoot(runtimeId) ? WorkerLane.Desktop : WorkerLane.ForProcess(pid);
+        var hwnd = props.NativeWindowHandle.ValueOrDefault;
+        return new LocatedElement(info, identity, new UiaElementHandle(element, lane, hwnd));
     }
 
     private bool IsExcluded(LocatedElement element) => _options.ExcludedProcessIds.Contains(element.Info.ProcessId);
 
-    /// <summary>Runs on the UIA worker and translates UIA/COM failures (stale, access denied, UIA timeout).</summary>
-    private Task<T> RunAsync<T>(Func<UiaContext, T> work, TimeSpan? timeout, CancellationToken cancellationToken) =>
-        _dispatcher.InvokeAsync(ctx =>
+    /// <summary>Runs on the lane's UIA worker and translates UIA/COM failures (stale, access denied, UIA timeout).</summary>
+    private Task<T> RunAsync<T>(
+        WorkerLane lane, Func<UiaContext, T> work, TimeSpan? timeout, CancellationToken cancellationToken, bool failFastIfBusy = false) =>
+        _pool.InvokeAsync(lane, ctx =>
         {
             try
             {
@@ -305,7 +462,7 @@ public sealed class UiaDriver : IDisposable
             {
                 throw translated;
             }
-        }, timeout, cancellationToken);
+        }, timeout, cancellationToken, failFastIfBusy);
 
     private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
 }
