@@ -1,10 +1,10 @@
 # Architektur – Uix
-Status: v0.6 · 2026-11-29 · ergänzt `SPEC.md` (das *Was*) um das *Wie*
+Status: v0.7 · 2026-11-29 · ergänzt `SPEC.md` (das *Was*) um das *Wie*
 
 ## 1. Überblick
 
 ```
- Inspector (WPF-Shell + WebView2/TS)    uix CLI    uix mcp (Phase 1.5)    Python-Skripte
+ Inspector (WPF-Shell + WebView2/TS)    uix CLI    uix mcp (ab S9)        Python-Skripte
             │ postMessage-Bridge          │              │ stdio ↔ KI-Agent      │
             └──────────── JSON-RPC 2.0 als NDJSON über Named Pipe ────────────────┘
                                           │
@@ -36,7 +36,7 @@ src/
   Uix.Protocol/          net10.0          DTOs, Methodennamen, Fehlercodes, UixJson.Options = Single Source of Truth
   Uix.Daemon/            net10.0-windows  Pipe-Server, Dispatch, Thread-Modell, Handle-Registry, Discovery
   Uix.Client/            net10.0          .NET-Client: Discovery, Autostart, NDJSON-Verbindung (für CLI, Inspector-Shell, MCP)
-  Uix.Mcp/               net10.0          MCP-Server-Logik (Phase 1.5), nutzt nur Uix.Client + Uix.Protocol
+  Uix.Mcp/               net10.0          MCP-Server (S9, §11): McpHost, Tools, DaemonGateway; nur Uix.Client + Uix.Protocol + MCP-SDK
   Uix.Cli/               net10.0-windows  uix.exe: `daemon`, `pick`, `tree`, `validate`, `highlight`, `mcp`
   Uix.Inspector/         net10.0-windows  WPF-Shell mit WebView2, dumme Bridge Pipe ↔ postMessage, optional Dev-WebSocket (§10)
   inspector-web/         Vite + React + TypeScript (ab S6/S7: CodeMirror 6, TanStack Virtual)
@@ -56,7 +56,10 @@ tests/
 `Uix.Core.Tests`, `Uix.Protocol.Tests`, `Uix.Platform.Windows.Tests`, `Uix.Driver.Uia.Tests`, `Uix.Daemon.Tests`, `Uix.Cli.Tests` (echte
 `uix.exe` und `smoke.py` gegen den echten Daemon) und `Uix.Inspector.Tests` (Bridge, Dev-Bridge, TS-Interop, echte `Uix.Inspector.exe`).
 Gemeinsame Helfer liegen in `tests/Shared`; `tests/Shared/Core/FakeTree.cs` ist plattformneutral und wird auch von `Uix.Core.Tests`
-genutzt, `tests/Uix.Daemon.Tests/Fakes/Fakes.cs` auch von `Uix.Inspector.Tests`. `Uix.Mcp` folgt mit S9.
+genutzt, `tests/Uix.Daemon.Tests/Fakes/Fakes.cs` auch von `Uix.Inspector.Tests` und `Uix.Mcp.Tests`.
+**Ab S9:** `Uix.Mcp` (MCP-Server, §11) und `Uix.Mcp.Tests` (in-process und echte `uix.exe mcp` über stdio gegen einen Test-Daemon mit
+Fake-Plattform, keine Desktop-Tests); die Desktop-E2E-Tests von `uix mcp` liegen in `Uix.Cli.Tests` (`McpDesktopTests`). Der
+MCP-Test-Client (`tests/Shared/Mcp`) prüft stdout Byte für Byte.
 
 **Abhängigkeitsrichtung:** `Core` ← `Driver.Uia` ← `Daemon`; `Driver.Uia` → `Platform.Windows` (Prozessnamen, Geometrie) und
 `Daemon` → `Platform.Windows` (Overlay, Hooks); `Protocol` wird von `Daemon` und `Client` genutzt.
@@ -79,7 +82,7 @@ genutzt, `tests/Uix.Daemon.Tests/Fakes/Fakes.cs` auch von `Uix.Inspector.Tests`.
 | Overlay | Eigene Win32-Layered-Windows: Rahmen per Color-Key (Innenfläche transparent), Label mit Alpha; `WS_POPUP \| WS_DISABLED` + `WS_EX_LAYERED \| TRANSPARENT \| NOACTIVATE \| TOPMOST \| TOOLWINDOW`; Pool für Mehrfach-Highlight ab S3 | Kein WPF im Daemon, pixelgenau, klickdurchlässig. `WS_DISABLED` ist nötig, weil UIA-Hit-Testing `WS_EX_TRANSPARENT` bei undurchsichtigen Layered Windows ignoriert |
 | P/Invoke | CsWin32-Generator | Typsicher, kein handgeschriebenes `DllImport` |
 | Protokoll-Typen | C#-DTOs → JSON Schema → TS; flache DTOs | Schema dient zugleich als MCP-`inputSchema` |
-| MCP | Offizielles C#-SDK (`ModelContextProtocol`), Proxy-Prozess zum Daemon | Ein einziger Engine-Besitzer; der Picker funktioniert auch aus dem Agenten heraus |
+| MCP | Offizielles C#-SDK, nur `ModelContextProtocol.Core` (Low-Level-Handler, kein Hosting), Proxy-Prozess zum Daemon | Ein einziger Engine-Besitzer; der Picker funktioniert auch aus dem Agenten heraus; Tool-Schemas direkt aus dem Protokoll-Export |
 
 ## 4. Selector-Engine (`Uix.Core`)
 
@@ -181,7 +184,9 @@ interface INode
   (ohne `| null`), weil der Daemon `null` nie schreibt; das Schema selbst bleibt wire-treu. Läufe sind deterministisch (`--check` prüft
   nur). Contract-Tests (`SchemaExportContractTests`, ohne Node) prüfen: Dateien == Export, TS-Hash == Schema, jede `UixMethods`-Konstante
   registriert, nur „Typ oder null“ als Union. Zusätzlich vergleicht ein Test mit Node `generate-protocol.mjs --check` (erkennt
-  Hand-Edits hinter einem intakten Hash). In S9 erzeugt `ProtocolSchema` zur Laufzeit auch die MCP-`inputSchema`s.
+  Hand-Edits hinter einem intakten Hash). **Ab S9** liefert `ProtocolSchema.BuildInputSchema(type)` zur Laufzeit ein in sich
+geschlossenes Schema eines Params-DTOs (derselbe Exporter, alle `$ref` inline): die Basis der MCP-`inputSchema`s (§11). Ein
+Contract-Test vergleicht es mit den aufgelösten `$defs` der eingecheckten Datei.
 
 ## 6. Thread-Modell im Daemon (kritisch)
 
@@ -299,7 +304,40 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S6 Tree + Properties + Pick in der GUI** | Virtualisierter Baum (lazy, Control/Raw, Filter), Property-Panel, Pick-Button, Pfad wird aufgeklappt | AK1, AK2 |
 | ✅ | **S7 Editor + Attribut-Panel** | CodeMirror-Sprache mit Diagnosen und Segment-Ergebnissen, Validate/Highlight/Kopieren, Attribut-Panel (Panel → Text live, „Neu verknüpfen“) | AK4, AK7 |
 | ✅ | **S8 Härtung (DoD Phase 1)** | Worker pro Prozess, Shutdown-Race, Pick-Budget, verschachtelte `>>`, UIA2-Option, F2-Pause, NFR-Messungen, Doku-Abgleich | DoD Phase 1 (manueller Endtest) |
-| ⬜ | **S9 MCP (Phase 1.5)** | `Uix.Mcp`, `uix mcp`, Tool-Schemas aus dem Export, `.mcp.json` | AK-M1, AK-M2 |
+| ✅ | **S9 MCP (Phase 1.5)** | `Uix.Mcp`, `uix mcp`, Tool-Schemas aus dem Export, `.mcp.json` | AK-M1, AK-M2 |
+
+### Übergabe (Stand nach S9 · 2026-11-29)
+- **Stand:** S1–S9 sind fertig und committet; Phase 1 und Phase 1.5 sind automatisiert abgeschlossen. Automatisierte Tests: Unit/Contract
+  .NET 528 (davon 36 in `Uix.Mcp.Tests`), Web (Vitest) 154, Desktop/CLI 104 (sequenziell); alle grün, auch wiederholte volle Läufe, `dotnet build` und `npm run lint` warnungsfrei. Abschluss-Review
+  per Sub-Agent gegen `CLAUDE.md`/`SPEC.md`: keine Code-Blocker für AK-M1/AK-M2; behoben (je mit Regressionstest): (1) das
+  letzte `picker.cancelled` vor einem Shutdown ging im vollen Testlauf verloren (Wire-Handler mit Hintergrund-Kopie, §11 „Wire“),
+  (2) ein Daemon, der nie antwortet, hielt Aufrufe über ihr Budget und den Prozess nach EOF am Leben (`WaitAsync`, `Abort`,
+  `MuteDaemon`-Tests), (3) negatives `timeoutMs` ergab eine generische SDK-Meldung statt `isError` (Bereichsprüfungen, Catch-all),
+  (4) Pick: doppeltes `picker.cancel` und ein Klick kurz vor dem Timeout ging verloren; dazu Tests für Host-Abbruch, `PickerBusy`
+  und `picker.cancel` anderer Clients, Kürzen ohne zerschnittene Surrogate. **Als Nächstes:** der manuelle Endtest des Users
+  (`docs/manual-tests.md`, Schnelldurchlauf plus S9-01…07 mit echtem Claude Code), danach Phase 2.
+- **Entscheidungen S9:** (a) **SDK:** `ModelContextProtocol.Core` 2.4.0 (Apache-2.0, permissiv; nicht MIT wie zunächst angenommen),
+  nur Low-Level-Handler (`ListToolsHandler`/`CallToolHandler`), kein Hosting/DI und keine Attribut-Tools – so kommen die Schemas
+  unverändert aus dem Export. Transitiv nur `Microsoft.Extensions.AI.Abstractions` und `Logging.Abstractions` (MIT).
+  (b) **Schemas inline** statt `$ref`/`$defs` (wie Claude Code `$ref` behandelt, ist nicht dokumentiert); MCP-Dokumentation
+  (`description`/`default`/`minimum`/`maximum`) nur als Overlay, Contract-Test „Schema minus Overlay == Export“. Kein `outputSchema`.
+  (c) **Text vollständig, `structuredContent` = Protokoll-Result:** ob ein Host `structuredContent` an das Modell gibt, ist nicht
+  garantiert. (d) **Kleinere Standardwerte** nur in der MCP-Schicht (Kinder 50/500, Treffer 20/200, Pick 60 s); Argumentfehler sind
+  `isError`-Ergebnisse, damit das Modell sich korrigiert. (e) **EOF bricht alles ab** (eigener EOF-Stream, siehe §11), zusätzlich
+  bricht der Daemon Requests getrennter Clients ab. (f) **Daemon-Verlust einmal melden**, dann neu verbinden – wegen der ab `e:1`
+  neu vergebenen Ids. (g) **Lazy Connect:** `initialize`/`tools/list` starten keinen Daemon. (h) **`artifacts/mcp`-Spiegel** statt
+  `artifacts/bin` in `.mcp.json` (gesperrte Dateien würden sonst jeden Build brechen), Kopie nur ganz oder gar nicht.
+  (i) `uix mcp` beendet den geteilten Daemon nicht (wie CLI und Inspector). (j) **Wire-Handler** schreibt direkt in den Stream
+  (`PipeWriter.Create`), damit der Drain vor dem Schließen greift (gilt für alle Endpunkte). (k) **Budgets per `WaitAsync`**, weil
+  StreamJsonRpc nach `$/cancelRequest` weiter auf die Antwort wartet.
+- **Offen nach S9:** (1) Nur manuell prüfbar: echter Pick aus Claude Code (S9-03/04), Registrierung über `.mcp.json` inkl.
+  `${CLAUDE_PROJECT_DIR:-.}` (S9-01). (2) Ob Claude Code `structuredContent` an das Modell reicht, ist unbekannt; `uix_selector_build`
+  braucht das Modell aus `uix_selector_generate` – ohne `structuredContent` bleibt dem Agenten „Text ändern + validieren“. (3) Ein
+  während der Sitzung neu gebauter Spiegel greift erst nach Neustart des MCP-Servers und `uix stop`; solange der vom Spiegel
+  gestartete Daemon läuft, sprechen auch `artifacts/bin`-Clients mit ihm (ältere Version). Prüfung „frei“ und Kopie sind nicht atomar,
+  aus dem Build entfernte Dateien bleiben im Spiegel. (4) Jeder Pipe-Abbruch gilt als Daemon-Verlust, auch ein Protokollfehler bei
+  lebendem Daemon (dann verbindet der nächste Aufruf neu; die alten Ids werden als ungültig gemeldet, obwohl sie es nicht sind).
+  Offene Punkte aus S8 (unten) bleiben.
 
 ### Übergabe (Stand nach S8 · 2026-11-29)
 - **Stand:** S1–S8 sind fertig und committet; Phase 1 ist automatisiert abgeschlossen. Automatisierte Tests: Unit/Contract .NET 490,
@@ -453,3 +491,49 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   danach ausgeführt (kein verschachteltes Dispatch); der Dedupe-Schlüssel enthält den Text, damit gleiche Diagnosen für neu getippten
   Text die gemappten Marker ersetzen. `Mod-Enter` (Prec.highest) validiert. Die View
   hängt in einem Shadow Root (CSP, siehe Übergabe S7); `#selector-editor` ist die AutomationId für Desktop-Tests.
+
+## 11. MCP-Server (`Uix.Mcp`, ab S9)
+```
+ MCP-Host (Claude Code) ── stdio, NDJSON ──► uix mcp: McpHost ─ McpServer (SDK, Low-Level-Handler) ─ UixToolset ─ DaemonGateway
+                                                                                                         └ UixClient ─ Pipe ─► Daemon
+```
+- **`McpHost.RunAsync(input, output, options, ct)`** baut `StreamServerTransport` auf den übergebenen Streams (CLI: rohe
+  `Console.OpenStandardInput/Output`, vorher `Console.SetOut(stderr)` als Schutz gegen versehentliche Ausgaben). Der Input steckt in
+  `EofSignalingStream`: Der erste Read mit 0 Bytes bricht `stop` ab, `RunAsync(stop.Token)` kehrt zurück, und die `await using`-Kette
+  entsorgt Server und Transport; eine vorher registrierte Callback-Funktion ruft danach `DaemonGateway.Abort()` (Pipe sofort zu,
+  ohne auf das Gate zu warten). Grund: Das SDK bricht laufende Handler bei EOF **nicht** ab und wartet auf sie (gemessen: Prozess
+  nach 10 s noch am Leben); mit Token und `Abort` endet er in ~15 ms, auch gegenüber einem Daemon, der nie antwortet
+  (`McpRobustnessTests` mit `MuteDaemon`).
+- **`McpLog`** schreibt Zeilen `uix mcp: <Zeit> <level> …` auf stderr und ist zugleich die `ILoggerFactory` des SDK (Warnungen und
+  Fehler, mit `--verbose` alles). Auch die Autostart-Meldung von `Uix.Client` (`UixClientOptions.Status`) geht dorthin.
+- **`UixToolset`**: `Define<TParams>(name, …, ToolArgument[], annotations, budget, handler, prepare)` pro Tool. Das Schema ist
+  `ProtocolSchema.BuildInputSchema(typeof(TParams))` plus `additionalProperties: false` plus die `ToolArgument`-Dokumentation; der
+  Start scheitert, wenn eine Dokumentation eine fehlende Property nennt oder eine Property undokumentiert ist. Ein Aufruf:
+  Argumente streng deserialisieren (`UixJson` + `UnmappedMemberHandling.Disallow`) → `prepare` (MCP-Standardwerte, Bereiche) →
+  `DaemonGateway.AcquireAsync` → Handler mit verkettetem Budget-Token, abgewartet per `WaitAsync(budget)` (StreamJsonRpc schickt
+  bei Abbruch `$/cancelRequest`, wartet aber weiter auf die Antwort; ohne `WaitAsync` begrenzte das Budget nichts) →
+  `ToolResult(Text, Structured, IsError)` → `CallToolResult`
+  (`structuredContent` mit `UixJson.Options`). Fehlerabbildung: `UixRpcException` → Code-Name + Hinweis, `DaemonLostException` bzw.
+  `ConnectionLostException`/`IOException` während des Aufrufs → Verlustmeldung, Budget abgelaufen → „did not answer within N s“,
+  kein Daemon → „not reachable“, alles Übrige → „Internal error in uix mcp (Typ): …“; Abbruch durch den Host (EOF,
+  `notifications/cancelled`) wird durchgereicht.
+- **`DaemonGateway`**: eine Verbindung, lazy beim ersten Aufruf (mit Autostart), Zugriff serialisiert; `ConnectAsync` samt
+  `system.hello` per `WaitAsync` am Token (ein spät fertiger Client wird entsorgt). `DaemonSession.TryReportLoss` markiert den
+  Verlust: Gemeldet wird er den laufenden Aufrufen bzw. dem nächsten (SPEC §7.3), danach verbindet der nächste neu. `Abort()` schließt
+  die Pipe ohne Gate und bricht ein laufendes Connect über ein eigenes Lifetime-Token ab.
+- **`uix_pick`**: Notifications werden vor `picker.start` abonniert, dann `WhenAny(Ergebnis, Verbindungsende, Timeout)`; bei Timeout
+  oder Abbruch genau ein `picker.cancel` (1 s per `WaitAsync`, best effort – sonst beendet spätestens das Schließen der Pipe den
+  Picker). Nach einem Timeout wartet der Server bis zu 4 s auf die abschließende Notification, damit ein Klick kurz vor dem Timeout
+  (Pfad und Selektor brauchen bis zu 3 s) nicht als Timeout gemeldet wird. Ein Semaphor erlaubt einen Pick gleichzeitig.
+- **`ToolText`**: Zeilenformat für Knoten, Pfade, Diagnosen und Caret; Werte gekürzt (Namen 80, Property-Werte 200 Zeichen).
+- **Daemon (S9):** `ClientSession` setzt `CancelLocallyInvokedMethodsWhenConnectionIsClosed`, damit die Requests einer getrennten
+  Verbindung sofort abbrechen (`DaemonRpcTests.Requests_of_a_client_that_disconnects_are_cancelled`).
+- **Wire (S9):** `UixWire.CreateHandler` gibt dem `NewLineDelimitedMessageHandler` `PipeWriter.Create(stream)`/`PipeReader.Create(stream)`
+  statt der Stream-Überladung. Diese kopiert über eine interne Pipe im Hintergrund: Ein abgeschlossener Send hieß nur „in der internen
+  Pipe“, der Drain vor dem Schließen (`ClientSession.DrainAsync`) sah eine leere OS-Pipe, und das letzte `picker.cancelled` vor einem
+  Shutdown ging verloren – sichtbar wurde das erst durch das geänderte Dispose-Timing mit dem Abbruch-Schalter
+  (`DaemonRpcTests.Shutdown_stops_the_server_and_notifies_an_active_picker_owner` schlug im vollen Testlauf zuverlässig fehl).
+- **Spiegel für MCP-Hosts:** Das Target `MirrorForMcp` in `Uix.Cli.csproj` kopiert die Debug-Ausgabe nach `artifacts/mcp/`
+  (`.mcp.json`). Die Inline-Task `UixMirrorInUse` prüft vorher jede Datei auf exklusiven Zugriff: Ist eine gesperrt (`uix mcp` oder
+  der davon gestartete Daemon läuft), bleibt der Spiegel als Ganzes unverändert (Meldung, kein Fehler), damit nie alte und neue
+  Assemblies gemischt werden. `-p:SkipMcpMirror=true` überspringt ihn.

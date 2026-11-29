@@ -1,5 +1,5 @@
 # SPEC – Uix Phase 1 (MVP) & Phase 1.5 (MCP)
-Status: v0.6 · 2026-11-29 · Basis für die Umsetzung (Phase 1 umgesetzt bis S8)
+Status: v0.7 · 2026-11-29 · Basis für die Umsetzung (Phase 1 umgesetzt bis S8, Phase 1.5 in S9)
 
 ## 1. Vision & Abgrenzung
 Uix ist ein moderner UI-Explorer und Selector-Daemon. Er macht UI-Elemente beliebiger Desktop-Technologien
@@ -172,7 +172,8 @@ uia::window[class="CabinetWClass"] >> treeitem[name="Dieser PC" i]
 - JSON-RPC 2.0 als **NDJSON** (eine Nachricht pro Zeile, UTF-8, keine eingebetteten Zeilenumbrüche) über `\\.\pipe\uix.v1.<sessionId>`, ACL nur für den aktuellen Benutzer.
 - Serverseitig StreamJsonRpc mit `NewLineDelimitedMessageHandler` + `SystemTextJsonFormatter`.
 - Discovery über `%LOCALAPPDATA%\Uix\daemon.json` (`pipe`, `pid`, `protocolVersion`, `serverVersion`, `startedAt`). Clients starten den Daemon bei Bedarf selbst (`uix daemon --background`, immer UIA3; `--automation uia2` nur beim manuellen Start). Pro Sitzung läuft genau eine Instanz (benanntes Kernel-Objekt `Local\Uix.Daemon.v1`; ein zweiter Start endet mit Exit-Code 3).
-- Lange Requests lassen sich mit `$/cancelRequest` abbrechen.
+- Lange Requests lassen sich mit `$/cancelRequest` abbrechen. Endet die Verbindung eines Clients, bricht der Daemon dessen laufende
+  Requests ab (ab S9; vorher liefen sie bis zu ihrem eigenen Timeout weiter).
 
 ### 6.2 DTO-Regeln
 - Flache Objekte. Keine Unions/`oneOf`, keine Polymorphie, kein freies `object`, keine Tupel-Arrays.
@@ -251,25 +252,68 @@ Parameterlose Methoden akzeptieren `{}` oder fehlende `params`. `picker.cancel` 
 `system.hello` meldet ab S2 die Capabilities `picker`, `tree` und `properties`, ab S3 zusätzlich `selectors` und `highlight`, ab S4 `generator`,
 ab S8 `pause` (`picker.paused`) und mit `--automation uia2` außerdem `uia2`.
 
-## 7. Phase 1.5 – MCP-Server
+## 7. Phase 1.5 – MCP-Server (umgesetzt in S9)
 ### 7.1 Umfang
-- `uix mcp` ist ein MCP-Server über stdio, gebaut mit dem offiziellen C#-MCP-SDK (NuGet `ModelContextProtocol`).
-- Er ist ein **Proxy** zum Daemon über die Pipe und startet ihn bei Bedarf. Engine, Overlay und Picker bleiben im Daemon; `elementId`s sind dieselben wie im Protokoll.
-- Registrierung im Repo über `.mcp.json`, damit Claude Code den Server bei der Weiterentwicklung nutzt.
+- `uix mcp` ist ein MCP-Server über stdio, gebaut mit dem offiziellen C#-MCP-SDK (NuGet `ModelContextProtocol.Core` 2.4.0, Apache-2.0;
+  nur die Low-Level-Server-API ohne Hosting, damit die Tool-Schemas direkt aus dem Protokoll-Export kommen).
+- Er ist ein **Proxy** zum Daemon über die Pipe (`Uix.Client`) und startet ihn bei Bedarf. Engine, Overlay und Picker bleiben im Daemon;
+  `elementId`s sind dieselben wie im Protokoll. Verbunden wird erst beim ersten Tool-Aufruf; `initialize` und `tools/list` brauchen
+  keinen Daemon.
+- Registrierung im Repo über `.mcp.json` (`artifacts/mcp/uix.exe mcp`), damit Claude Code den Server bei der Weiterentwicklung nutzt.
+  `artifacts/mcp/` ist ein Spiegel der Debug-Ausgabe von `Uix.Cli`, den der Build aktualisiert, solange ihn kein Prozess benutzt: Der
+  MCP-Host hält `uix mcp` (und den davon gestarteten Daemon) die ganze Sitzung offen, und aus `artifacts/bin` gestartet würde das jeden
+  Build an gesperrten Dateien scheitern lassen.
+- Optionen: `--verbose` (Debug-Log), `--no-autostart`, `--pipe NAME` (Tests; schließt den Autostart aus).
 
 ### 7.2 Tools (read-only plus Highlight und interaktiver Pick)
-| Tool | entspricht |
-|---|---|
-| `uix_tree_roots`, `uix_tree_children`, `uix_tree_ancestors` | `tree.*` |
-| `uix_element_properties`, `uix_element_from_point` | `element.*` |
-| `uix_selector_validate`, `uix_selector_generate`, `uix_selector_build` | `selector.*` |
-| `uix_highlight`, `uix_highlight_clear` | `highlight.*` |
-| `uix_pick` | `picker.start` + wartet auf `picked`/`cancelled` (Timeout Default 60 s) |
+| Tool | entspricht | MCP-Standard (Protokoll) |
+|---|---|---|
+| `uix_tree_roots`, `uix_tree_children`, `uix_tree_ancestors` | `tree.*` | `limit` 50, höchstens 500 (1000 / 5000) |
+| `uix_element_properties`, `uix_element_from_point` | `element.*` | |
+| `uix_selector_validate`, `uix_selector_generate`, `uix_selector_build` | `selector.*` | `maxResults` 20, höchstens 200 (100 / 1000) |
+| `uix_highlight`, `uix_highlight_clear` | `highlight.*` | |
+| `uix_pick` | `picker.start` + wartet auf `picked`/`cancelled` | `timeoutMs` 60000 (1000–300000), danach `picker.cancel` |
 
-- `inputSchema` kommt aus demselben JSON-Schema-Export wie das Protokoll (deshalb die flachen DTOs).
-- Ergebnisse werden als `structuredContent` (JSON) plus kurze Textzusammenfassung geliefert.
+- **Schemas:** `inputSchema` ist `ProtocolSchema.BuildInputSchema` des Params-DTOs der Methode (derselbe Exporter wie
+  `protocol/schema`, verschachtelte DTOs inline statt `$ref`), ergänzt um `additionalProperties: false` und um `description`, `default`,
+  `minimum`, `maximum` der MCP-Schicht. Die Form selbst wird nicht verändert; ein Contract-Test prüft genau das. Einziges MCP-eigenes
+  DTO ist `PickToolParams { timeoutMs? }`. Kein `outputSchema` (die Ergebnisform ist das dokumentierte Protokoll-Result).
+- **Argumente** werden mit den Regeln von `UixJson` in das Params-DTO deserialisiert (unbekannte Argumente werden abgelehnt) und
+  unverändert an den Daemon geschickt, bis auf die kleineren Standardwerte oben. Werte außerhalb der MCP-Grenzen und ungültige Argumente
+  ergeben ein Tool-Ergebnis mit `isError: true`, damit das Modell sich korrigieren kann (geprüft werden u. a. `limit`, `offset`,
+  `maxResults`, `timeoutMs` und `durationMs`); ein unbekanntes Tool ergibt -32602. Unerwartete Ausnahmen werden ebenfalls zu
+  `isError: true` mit Typ und Meldung.
+- **Ergebnisse:** ein Text-Content für das Modell plus `structuredContent` = das Protokoll-Result (bei `uix_pick` die
+  `picker.picked`-Notification). Der Text ist für sich vollständig (MCP-Hosts reichen nicht zwingend `structuredContent` weiter):
+  eine Zeile pro Element (`e:42 button "OK" aid="OkButton" class="Button" rect=x,y,w,h notepad.exe pid=1234`, dazu `offscreen` bzw.
+  `children`, wenn zutreffend; Namen auf 80 und Property-Werte auf 200 Zeichen gekürzt), dazu Zähler und Hinweise (`70 more: call uix_tree_children again with offset=50.`,
+  `First 20 of 312 matches`, Kandidaten pro Segment, „No match: the first segment with 0 candidates …“).
+- **Fehler:** Protokollfehler werden zu `isError: true` mit Code-Name und nächstem Schritt (`ElementStale: … look it up again`,
+  `Timeout: … retry later`, `PickerBusy`, `AccessDenied` mit Hinweis). `SelectorSyntax` liefert die Diagnosen von `selector.parse` mit
+  Position, einer Caret-Zeile unter dem Selektor und der Kurzreferenz der Syntax. Semantische Fehler (`UnknownKey`, `InvalidRegex`, …)
+  ergeben das normale Validate-Ergebnis mit `isError: true`.
+- **Annotations:** `readOnlyHint: true` für alle Tools außer `uix_pick` (Highlights verändern keine App); `destructiveHint: false`,
+  `openWorldHint: false`. Die `instructions` von `initialize` erklären Ablauf, `elementId`s und Grenzen (< 4096 Zeichen).
+- **`uix_pick`:** höchstens ein Pick gleichzeitig. Abbruch durch den User (`Esc`), Timeout und `picker.cancel` anderer Clients ergeben
+  `isError: true` mit Klartext; bei Timeout oder Abbruch des Tool-Aufrufs schickt der Server `picker.cancel`.
 
-### 7.3 Akzeptanzkriterien Phase 1.5
+### 7.3 Lebenszyklus und stdout
+- **stdout** trägt ausschließlich MCP-Nachrichten (NDJSON, UTF-8 ohne BOM, LF). Alle Logs gehen mit Präfix `uix mcp:` auf stderr,
+  auch die Autostart-Meldung (`starting daemon (…)`); `Console.Out` wird zusätzlich auf stderr umgelenkt.
+- **stdin-EOF** bricht alle laufenden Tool-Aufrufe ab (das SDK allein würde auf sie warten), schließt die Daemon-Pipe und beendet den
+  Prozess mit Exit 0; gemessen 13–35 ms, auch während eines Picks, eines Aufrufs an eine hängende App und gegenüber einem Daemon, der
+  gar nicht antwortet (die Pipe wird sofort geschlossen, ohne auf Antworten zu warten). Der Daemon beendet daraufhin
+  den Picker (Invariante 4a) und bricht die Requests der Verbindung ab (§6.1). Claude Code beendet den Prozessbaum 300 ms nach dem
+  Schließen von stdin. Der Daemon selbst ist geteilt und läuft weiter (wie nach jedem CLI-Aufruf).
+- **Daemon-Verlust:** Bricht die Verbindung ab (Daemon gestoppt oder abgestürzt), bekommen die gerade laufenden Aufrufe – oder, wenn
+  keiner lief, der nächste Aufruf – `isError: true` mit „The Uix daemon has stopped (connection lost) …“: Ein neuer Daemon vergibt
+  wieder `e:1`, alte Ids könnten also still ein anderes Element meinen. Der Aufruf danach verbindet neu (mit Autostart).
+- **Budget:** Jeder Aufruf hat ein clientseitiges Budget inklusive Verbinden und Autostart: 30 s, bei `uix_selector_validate`,
+  `uix_selector_generate` und `uix_pick` mindestens die erwartete Dauer (`timeoutMs` bzw. 5 s) + 20 s. Danach kommt
+  „The Uix daemon did not answer within N s“ – auch wenn der Daemon gar nicht antwortet (der Client wartet nicht auf die Antwort
+  auf `$/cancelRequest`).
+
+### 7.4 Akzeptanzkriterien Phase 1.5
 - **AK-M1:** Claude Code findet über MCP einen Button der TestApp per Selektor, highlightet ihn und erzeugt für ein vom User gepicktes Element einen eindeutigen Selektor.
 - **AK-M2:** Läuft kein Daemon, startet `uix mcp` ihn transparent. Beendet sich der Daemon, meldet das Tool einen klaren Fehler statt zu hängen.
 

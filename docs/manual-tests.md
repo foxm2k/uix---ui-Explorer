@@ -195,4 +195,25 @@ Testmatrix und das Gefühl.
 - [ ] S8-07 Pause-Label bei 150 % DPI und am oberen Bildschirmrand lesbar, nicht abgeschnitten
 
 ## S9 – MCP
-_(noch keine Einträge)_
+Automatisch abgesichert: alle Tools über stdio (`McpServerTests` in-process, `McpStdioTests` mit echter `uix.exe mcp` gegen den
+Test-Daemon, inkl. `uix_pick` über die Fake-Plattform), stdout-Hygiene Byte für Byte (kein BOM, nur LF, jede Zeile JSON-RPC 2.0),
+Ende bei stdin-EOF (gemessen 13–35 ms, auch mit laufendem Pick bzw. hängendem Aufruf; der Daemon beendet Picker und Requests),
+Autostart und Daemon-Verlust (`McpDesktopTests`, AK-M2), Selektor/Highlight/Generator gegen die WPF-TestApp (`McpDesktopTests`,
+AK-M1 ohne echten Pick), Tool-Schemas = Protokoll-Export (`McpToolSchemaTests`, `SchemaExportContractTests`).
+Hier bleibt der echte Host (Claude Code) mit echten Hooks.
+Vorbereitung: `dotnet build Uix.slnx`, `uix stop`, WPF-TestApp starten, Claude Code im Repo-Wurzelverzeichnis starten
+(`.mcp.json` → `artifacts\mcp\uix.exe mcp`, Freigabe des Projekt-Servers bestätigen).
+
+- [ ] S9-01 `/mcp` in Claude Code → Server `uix` „connected“ mit 11 Tools; `claude mcp get uix` zeigt `artifacts/mcp/uix.exe mcp`
+- [ ] S9-02 **AK-M1:** Prompt „Finde in der Uix-TestApp den Button ‚Click me‘ per Selektor und markiere ihn“ → Claude ruft
+  `uix_selector_validate` (1 Treffer) und `uix_highlight` auf; blauer Rahmen um „Click me“ für ~3 s; `uix status` zeigt den
+  (transparent gestarteten) Daemon
+- [ ] S9-03 **AK-M1 Pick:** Prompt „Ich picke ein Element, erzeuge einen eindeutigen Selektor dafür“ → Claude ruft `uix_pick` auf, der
+  rote Rahmen folgt der Maus; Klick auf die Checkbox „Newsletter“ → Klick wird geschluckt (Checkbox bleibt aus), Claude zeigt einen
+  Selektor „unique, validated“ mit `aid="NewsletterCheckBox"`
+- [ ] S9-04 `uix_pick` starten lassen und `Esc` drücken → Claude meldet „The user cancelled the pick (Esc)“; keine Hooks, kein Overlay übrig
+- [ ] S9-05 **AK-M2:** Während der Sitzung `uix stop` in einem Terminal → der nächste Uix-Aufruf von Claude meldet „The Uix daemon has
+  stopped (connection lost) …“ (kein Hänger); der übernächste startet den Daemon neu und funktioniert
+- [ ] S9-06 Claude Code beenden (`/exit`) → im Task-Manager kein `uix.exe mcp` mehr; der Daemon (`uix.exe daemon`) läuft weiter bis `uix stop`
+- [ ] S9-07 Während Claude Code läuft: `dotnet build Uix.slnx` → Build grün mit der Meldung „uix: artifacts/mcp is in use … left
+  unchanged“; nach Neustart des Servers (`/mcp`) und `uix stop` aktualisiert der nächste Build den Spiegel
