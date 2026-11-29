@@ -8,7 +8,7 @@ Phase 1.5: MCP-Server (`uix mcp`).
 - **Wie** es gebaut ist: `docs/ARCHITECTURE.md`
 - **Manuelle Prüfungen** (Overlay, Picker, GUI, DPI): `docs/manual-tests.md`
 
-> Stand: Slices S1–S4 umgesetzt (Daemon, Picker, Overlay, Baum/Properties, Handle-Registry, Watchdog, Selektor-Engine in `Uix.Core`, `selector.parse/validate`, Multi-Highlight, Generator und `SelectorModel` mit `selector.generate/model/build`, Selektor im Pick; `uix daemon|pick|status|stop|tree|path|props|at|validate|highlight|generate`, `tools/smoke.py`) sowie S5 (Schema-Export, generierte TS-Typen, WebView2-Shell `Uix.Inspector` mit Bridge und `--dev-ws`, React-Gerüst mit TS-JSON-RPC-Client und Verbindungsstatus), S6 (GUI: virtualisierter Baum mit Views, Filter und Tastatur, Property-Panel, Highlight, Live-Pick mit Pfad-Reveal) und S7 (CodeMirror-6-Selektor-Editor mit eigenem Highlighting, Live-Diagnosen per `selector.parse`, Validate/Highlight mit Treffern pro Segment, Attribut-Panel mit `selector.build`, Out-of-Sync und „Relink“). Befehle mit (später) kommen erst mit dem genannten Slice.
+> Stand: Slices S1–S4 umgesetzt (Daemon, Picker, Overlay, Baum/Properties, Handle-Registry, Watchdog, Selektor-Engine in `Uix.Core`, `selector.parse/validate`, Multi-Highlight, Generator und `SelectorModel` mit `selector.generate/model/build`, Selektor im Pick; `uix daemon|pick|status|stop|tree|path|props|at|validate|highlight|generate`, `tools/smoke.py`) sowie S5 (Schema-Export, generierte TS-Typen, WebView2-Shell `Uix.Inspector` mit Bridge und `--dev-ws`, React-Gerüst mit TS-JSON-RPC-Client und Verbindungsstatus), S6 (GUI: virtualisierter Baum mit Views, Filter und Tastatur, Property-Panel, Highlight, Live-Pick mit Pfad-Reveal) und S7 (CodeMirror-6-Selektor-Editor mit eigenem Highlighting, Live-Diagnosen per `selector.parse`, Validate/Highlight mit Treffern pro Segment, Attribut-Panel mit `selector.build`, Out-of-Sync und „Relink“) sowie S8 (UIA-Worker pro Zielprozess mit Desktop-Lane, Obergrenze und Idle-Cleanup; Shutdown-Race; Pfad im Pick-Budget; verschachtelte `>>`-Kontexte ohne Doppelsuche und in Dokumentreihenfolge; `F2`-Pause mit `picker.paused`; `uix daemon --automation uia2`; NFR-Tests). Phase 1 ist damit automatisiert fertig, offen ist nur der manuelle Endtest (`docs/manual-tests.md`). Befehle mit (später) kommen erst mit dem genannten Slice.
 
 ## Befehle
 - Build: `dotnet build Uix.slnx` – Ausgaben landen in `artifacts/bin/<Projekt>/debug/` (z. B. `artifacts/bin/Uix.Cli/debug/uix.exe`)
@@ -17,8 +17,8 @@ Phase 1.5: MCP-Server (`uix mcp`).
   - Desktop-Integrationstests (öffnen kurz die TestApps, brauchen interaktive Sitzung, Projekte nacheinander): `dotnet test --solution Uix.slnx --filter-trait "Category=Desktop" --max-parallel-test-modules 1 --ignore-exit-code 8` (Exit 8 = Projekt ohne Desktop-Tests)
   - Alles: `dotnet test --solution Uix.slnx --max-parallel-test-modules 1`
   - Ein Projekt: `dotnet test --project tests/Uix.Daemon.Tests …`
-- Daemon im Vordergrund (Log auf stderr): `artifacts/bin/Uix.Cli/debug/uix.exe daemon`
-- CLI: `uix pick [--json]`, `uix status`, `uix stop`; Clients starten den Daemon bei Bedarf selbst (Log dann in `%LOCALAPPDATA%\Uix\logs\daemon.log`)
+- Daemon im Vordergrund (Log auf stderr): `artifacts/bin/Uix.Cli/debug/uix.exe daemon [--automation uia3|uia2]` (UIA2 nur manuell; der Autostart nutzt immer UIA3)
+- CLI: `uix pick [--json]` (`F2` pausiert 3 s), `uix status`, `uix stop`; Clients starten den Daemon bei Bedarf selbst (Log dann in `%LOCALAPPDATA%\Uix\logs\daemon.log`)
 - **Achtung:** `uix pick` installiert globale Maus-/Tastatur-Hooks und schluckt den nächsten Linksklick bzw. `Esc` des Users. Nur kurz und mit Ankündigung starten (z. B. `timeout -s KILL 2 uix pick`).
 - Lesend, ohne Hooks: `uix tree [--depth 2] [--process notepad.exe] [--root e:N] [--view control|raw|content] [--limit 50] [--json]`, `uix path e:N`, `uix props e:N`, `uix at <x> <y>` (physische Pixel). elementIds gelten, solange Daemon und Element leben.
 - TestApps: `artifacts/bin/Uix.TestApp.Wpf/debug/Uix.TestApp.Wpf.exe` (Button „UI 10 s einfrieren“ für Timeout-Tests), `artifacts/bin/Uix.TestApp.WinForms/debug/Uix.TestApp.WinForms.exe`; beide mit `--topmost --position x,y`
@@ -35,7 +35,7 @@ Phase 1.5: MCP-Server (`uix mcp`).
 ## Architektur-Invarianten – nicht verletzen
 1. `Uix.Core` hat keine Abhängigkeit zu Windows, FlaUI oder COM. Treiber implementieren `IDriver`/`INode`.
 2. Im Selektor-AST sind `role`, Attribut-Keys und `tech` **offene Strings** – keine UIA-Enums in `Uix.Core`. Die Bedeutung (bekannte Rollen/Keys, Mapping auf ControlType) liegt ausschließlich im Treiber.
-3. Alle FlaUI-/UIA-Aufrufe laufen über den UIA-Worker (`UiaDispatcher`) – nie im RPC-Handler direkt, nie auf dem Win32-UI-Thread, nie in Hook-Callbacks.
+3. Alle FlaUI-/UIA-Aufrufe laufen über den `WorkerPool` des UIA-Treibers: isolierte MTA-Worker pro Zielprozess plus ein Desktop-Worker (höchstens 16 Prozess-Lanes + Overflow-Lane, ≤ 2 hängende Worker pro Lane, Idle-Cleanup nach 60 s). Aufrufe auf einem Element gehen an die Lane seines Prozesses (`UiaElementHandle.Lane`), Desktop-Aufrufe an die Desktop-Lane – nie im RPC-Handler direkt, nie auf dem Win32-UI-Thread, nie in Hook-Callbacks. Eine hängende App darf weder Anfragen an andere Apps noch desktopweite `>>`-Suchen blockieren (abgesichert durch `UiaWorkerLaneDesktopTests`).
 4. Low-Level-Hook-Callbacks führen nur `PickerInputFilter` aus, schreiben in Channels und kehren sofort zurück.
 4a. Bricht die Verbindung des Clients ab, der `picker.start` aufgerufen hat, beendet der Daemon den Picker sofort: Hooks aushängen, Overlay schließen (abgesichert durch `DaemonRpcTests`).
 5. Inspector (Shell + Web) kennt nur das Protokoll. Keine Projekt-Referenz von `Uix.Inspector` oder `Uix.Mcp` auf Core/Driver/Daemon.
@@ -74,7 +74,11 @@ Phase 1.5: MCP-Server (`uix mcp`).
 ## Bekannte Fallstricke
 - UWP: Das Top-Level-Fenster gehört `ApplicationFrameHost.exe`, nicht der App.
 - Elevated Ziele sind durch UIPI blockiert → Fehler `AccessDenied` mit Hinweis.
-- Hängende Ziel-Apps blockieren UIA-Aufrufe → Timeouts und Watchdog im `UiaDispatcher`, nicht umgehen.
+- Hängende Ziel-Apps blockieren UIA-Aufrufe an sich selbst → Timeouts und Watchdog im `WorkerDispatcher` ihrer Lane, nicht umgehen. Selektoren ab dem Desktop holen die Top-Level-Fenster per `EnumWindows` (sichtbar, nicht cloaked = UIA-Desktop-Kinder) mit `WM_NULL`-Probe und lesen jedes auf seiner Lane; `tree.children` des Desktops bleibt der exakte UIA-Aufruf und kann bei einer frisch hängenden App bis zum UIA-Timeout dauern.
+- `LocatedElement.NativeElement` ist ein `UiaElementHandle` (FlaUI-Element + Lane + HWND), kein `AutomationElement`; Tests casten auf `UiaElementHandle` (`.Element` ist intern).
+- UIA2 (`UiaAutomationKind.Uia2`) hat keine Connection-/Transaction-Timeouts; nur der Watchdog begrenzt Aufrufe. Der Treiber nutzt ausschließlich FlaUIs `AutomationBase`, nie `UIA3Automation`-spezifische APIs.
+- `uix daemon` endet nach dem Aufräumen per `TerminateProcess` (`ProcessExit.TerminateCurrent`): Ein normaler Exit konnte in der DLL-Detach-Phase dauerhaft CPU verbrennen (Lock eines beendeten UIA-Workers). Hängengebliebene Prozesse haben schon einen Exit-Code; `Get-Process -Id`/`taskkill /PID` finden sie nicht, `Get-Process | Where-Object Path …` bzw. `Process.GetProcesses()` schon.
+- `FindResult.Containers` (Verschachtelung der `>>`-Treffer) muss zur Kandidatenliste passen (gleiche Länge, Index des nächsten enthaltenden Kandidaten oder -1); sonst behandelt der Matcher sie als unbekannt.
 - RuntimeIds sind nur für die Lebensdauer eines Elements stabil – nie persistieren.
 - NDJSON: Nachrichten dürfen keine rohen Zeilenumbrüche enthalten → niemals `WriteIndented = true` auf dem Wire.
 - Overlay-Fenster brauchen `WS_DISABLED`: UIA `ElementFromPoint` ignoriert `WS_EX_TRANSPARENT` bei undurchsichtigen Layered Windows und würde sonst das Label treffen (abgesichert durch `OverlayHitTestDesktopTests`).

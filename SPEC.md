@@ -1,5 +1,5 @@
 # SPEC – Uix Phase 1 (MVP) & Phase 1.5 (MCP)
-Status: v0.5 · 2026-11-28 · Basis für die Umsetzung
+Status: v0.6 · 2026-11-29 · Basis für die Umsetzung (Phase 1 umgesetzt bis S8)
 
 ## 1. Vision & Abgrenzung
 Uix ist ein moderner UI-Explorer und Selector-Daemon. Er macht UI-Elemente beliebiger Desktop-Technologien
@@ -26,9 +26,13 @@ Skripte (JSON-RPC) und KI-Agenten (MCP).
 | F7 | Daemon mit JSON-RPC über Named Pipe, `uix`-CLI (`daemon`, `pick`, `tree`, `validate`, `highlight`) |
 | F8 | **Attribut-Panel:** zeigt die komplette Vorfahren-Kette des Ziel-Elements als Segmente. Pro Segment: Checkbox „Segment verwenden“, pro verfügbarem Attribut Checkbox, Operator-Auswahl und editierbarer Wert. Jede Änderung schreibt den Selektor-Text live um und stößt eine (entprellte) Validierung an (§5.6). |
 
-### Should
-- UIA2 als Alternative zu UIA3 (Daemon-Option `--automation uia2`)
-- `F2`-Freeze im Picker (3 s) für Hover-Menüs
+### Should (beide in S8 umgesetzt)
+- UIA2 als Alternative zu UIA3 (Daemon-Option `uix daemon --automation uia2`; derselbe Treiber über FlaUI.UIA2, `system.hello`
+  meldet dann zusätzlich die Capability `uia2`)
+- `F2`-Pause im Picker (3 s) für Hover-, Kontext- und Klickmenüs: Der Picker folgt der Maus 3 s lang nicht, das Overlay bleibt mit
+  Countdown auf dem letzten Element, und Klicks erreichen die Ziel-App (z. B. um ein Menü zu öffnen). Danach geht das Picken an der
+  aktuellen Mausposition weiter. `F2` und sein Key-Up werden geschluckt; erneutes `F2` startet die 3 s neu, `Esc` bricht auch während
+  der Pause ab. Der startende Client bekommt `picker.paused`.
 
 ### Out of Scope Phase 1
 Python-Paket, Aktionen (click/type/invoke), Treiber außer UIA, Remote-Zugriff,
@@ -104,11 +108,15 @@ uia::window[class="CabinetWClass"] >> treeitem[name="Dieser PC" i]
 - Vergleiche sind ordinal; ` i` macht sie (auch Regex) case-insensitiv. Regex: .NET, `CultureInvariant`, **Match-Timeout 200 ms**.
   Überschreitet ein Regex den Timeout, gilt er für den Rest der Auswertung als „kein Treffer“ (eine Warnung `RegexTimeout`), damit
   ein teures Muster den Daemon nicht blockiert. Ein ungültiges Muster ist ein Fehler `InvalidRegex`; es wird dann nichts ausgewertet.
-- `:nth(n)` wählt den n-ten Treffer **pro Kontext** (Treffer des vorigen Segments), in Dokumentreihenfolge. Die Treffer eines Segments
-  stehen pro Kontext in Dokumentreihenfolge, Kontexte nacheinander. Sind Kontexte ineinander verschachtelt, ist die Gesamtfolge daher
-  nicht streng dokumentgeordnet.
+- `:nth(n)` wählt den n-ten Treffer **pro Kontext** (Treffer des vorigen Segments), in Dokumentreihenfolge.
+- **Verschachtelte Kontexte (ab S8):** Liegen Kontexte ineinander (z. B. `>> pane >> button` mit Panes in Panes), durchsucht `>>` ohne
+  `:nth` nur die äußeren; die Nachfahren der inneren sind darin schon enthalten (keine doppelte Suche). Die Kinder (`>`) innerer Kontexte
+  werden an ihrer Dokumentposition im äußeren einsortiert. Die Treffer eines Segments sind damit streng dokumentgeordnet. Mit `:nth`
+  gilt die Position weiter pro Kontext, auch für innere Kontexte. Ohne Verschachtelungsangabe des Treibers stehen die Treffer pro Kontext
+  nacheinander.
 - Verschwindet ein Kontext-Element während der Auswertung, liefert es keine Kandidaten (kein Fehler). Antwortet ein Teil des Baums nicht
-  (hängende App, UIA-Timeout), wird er übersprungen. Das ergibt eine Warnung `PartialResult`, aber keinen `Timeout` für den ganzen Selektor.
+  (hängende App: Fenster beantwortet `WM_NULL` nicht innerhalb von 250 ms, Worker des Prozesses hängt, UIA-Timeout), wird er übersprungen.
+  Das ergibt eine Warnung `PartialResult`, aber keinen `Timeout` für den ganzen Selektor.
 - Kanonische Form: Der Daemon formatiert Selektoren normalisiert (Reihenfolge der Keys `aid, name, class, fw, process`, danach weitere alphabetisch). `Uix.Core` ist der **einzige** Formatter – auch die GUI lässt Text nur über `selector.build` erzeugen.
 
 **Generierung**
@@ -163,7 +171,7 @@ uia::window[class="CabinetWClass"] >> treeitem[name="Dieser PC" i]
 ### 6.1 Transport
 - JSON-RPC 2.0 als **NDJSON** (eine Nachricht pro Zeile, UTF-8, keine eingebetteten Zeilenumbrüche) über `\\.\pipe\uix.v1.<sessionId>`, ACL nur für den aktuellen Benutzer.
 - Serverseitig StreamJsonRpc mit `NewLineDelimitedMessageHandler` + `SystemTextJsonFormatter`.
-- Discovery über `%LOCALAPPDATA%\Uix\daemon.json` (`pipe`, `pid`, `protocolVersion`, `serverVersion`, `startedAt`). Clients starten den Daemon bei Bedarf selbst (`uix daemon --background`). Pro Sitzung läuft genau eine Instanz (benanntes Kernel-Objekt `Local\Uix.Daemon.v1`; ein zweiter Start endet mit Exit-Code 3).
+- Discovery über `%LOCALAPPDATA%\Uix\daemon.json` (`pipe`, `pid`, `protocolVersion`, `serverVersion`, `startedAt`). Clients starten den Daemon bei Bedarf selbst (`uix daemon --background`, immer UIA3; `--automation uia2` nur beim manuellen Start). Pro Sitzung läuft genau eine Instanz (benanntes Kernel-Objekt `Local\Uix.Daemon.v1`; ein zweiter Start endet mit Exit-Code 3).
 - Lange Requests lassen sich mit `$/cancelRequest` abbrechen.
 
 ### 6.2 DTO-Regeln
@@ -212,7 +220,7 @@ TreeView        = "control" | "raw" | "content"                                 
 | `selector.model` | `{ elementId, text? }` | `{ model: SelectorModel, diagnostics: Diagnostic[] }` (ohne `text`: die generierte Auswahl) |
 | `selector.build` | `{ model: SelectorModel }` (≤ 256 Segmente, `nth` ≥ 1) | `{ text, diagnostics: Diagnostic[] }` (`elementId` der Segmente wird hier nicht geprüft) |
 
-**Notifications (Server → Client, nur an den Client, der `picker.start` aufgerufen hat):** `picker.hover { node }`, `picker.picked { node, ancestors: NodeSummary[], selector?, unique?, model? }` (`ancestors` = Control-View-Pfad wie `tree.ancestors`, leer, wenn er nicht ermittelbar war; `selector`/`unique`/`model` wie `selector.generate`, fehlen, wenn die Generierung scheitert oder länger als 3 s braucht – der Pick gilt trotzdem), `picker.cancelled { reason: "user" | "request" | "shutdown" }`
+**Notifications (Server → Client, nur an den Client, der `picker.start` aufgerufen hat):** `picker.hover { node }`, `picker.picked { node, ancestors: NodeSummary[], selector?, unique?, model? }` (`ancestors` = Control-View-Pfad wie `tree.ancestors`, leer, wenn er nicht ermittelbar war; `selector`/`unique`/`model` wie `selector.generate`, fehlen, wenn die Generierung scheitert; Pfad und Selektor teilen sich ein Budget von 3 s, danach kommt der Pick ohne sie – er gilt trotzdem), `picker.cancelled { reason: "user" | "request" | "shutdown" }`, `picker.paused { durationMs: int }` (ab S8: `F2`, §3; danach folgt wieder `picker.hover`, sobald ein Element unter der Maus liegt)
 
 Parameterlose Methoden akzeptieren `{}` oder fehlende `params`. `picker.cancel` darf jeder Client aufrufen.
 
@@ -236,10 +244,12 @@ Parameterlose Methoden akzeptieren `{}` oder fehlende `params`. `picker.cancel` 
 **Fehlersemantik:**
 - `InvalidParams`: fehlende Pflichtfelder, `null` für Pflichtfelder, unbekannte Enum-Werte, Zahlen als String, `elementId` nicht im Format `e:<n>`, `offset`/`limit` außerhalb des Bereichs.
 - `ElementStale`: Das Element existiert nicht mehr, oder die `elementId` ist unbekannt bzw. abgelaufen (Ids werden nie wiederverwendet; die Registry hält höchstens 4096 Elemente und verdrängt die am längsten unbenutzten). Ein veraltetes Element wird sofort aus der Registry entfernt.
-- `Timeout`: Die Ziel-App antwortet nicht (UIA-Transaktions-Timeout 5 s oder Watchdog). Andere Apps bleiben abfragbar.
+- `Timeout`: Die Ziel-App antwortet nicht (UIA-Transaktions-Timeout 5 s oder Watchdog). Andere Apps bleiben abfragbar, auch gleichzeitig:
+  Jeder Zielprozess hat einen eigenen UIA-Worker (ab S8).
 - `AccessDenied`: `tree.children` auf ein Element eines Prozesses mit höherer Integritätsstufe (UIPI, z. B. „als Administrator“ gestartet); die Meldung enthält den Hinweis, den Daemon erhöht zu starten.
 
-`system.hello` meldet ab S2 die Capabilities `picker`, `tree` und `properties`, ab S3 zusätzlich `selectors` und `highlight`, ab S4 `generator`.
+`system.hello` meldet ab S2 die Capabilities `picker`, `tree` und `properties`, ab S3 zusätzlich `selectors` und `highlight`, ab S4 `generator`,
+ab S8 `pause` (`picker.paused`) und mit `--automation uia2` außerdem `uia2`.
 
 ## 7. Phase 1.5 – MCP-Server
 ### 7.1 Umfang
@@ -264,11 +274,14 @@ Parameterlose Methoden akzeptieren `{}` oder fehlende `params`. `picker.cancel` 
 - **AK-M2:** Läuft kein Daemon, startet `uix mcp` ihn transparent. Beendet sich der Daemon, meldet das Tool einen klaren Fehler statt zu hängen.
 
 ## 8. Nicht-funktionale Anforderungen
+Abgesichert durch Desktop-Tests (`NfrDesktopTests`, `CliNfrDesktopTests`, `UiaTreeDesktopTests`, `UiaWorkerLaneDesktopTests`); gemessen am
+2026-11-29: Overlay-Update p95 35 ms, Daemon-Start ~310 ms, Leerlauf 69 MB Working Set.
 - Overlay-Update ≤ 50 ms (p95) nachdem die Maus stillsteht (TestApps)
 - `tree.children` ≤ 200 ms bei ≤ 500 Kindern – Richtwert, der von der Ziel-App abhängt: Uix holt alle Kinder in einem gecachten UIA-Aufruf,
   die Dauer bestimmt dann der Provider (gemessen: WPF-ListBox mit 500 Einträgen ~220 ms, davon Uix < 5 %). Abgesichert wird, dass Uix höchstens
   25 % + 15 ms über dem nackten UIA-Aufruf liegt.
-- Daemon-Start ≤ 1 s; RAM des Daemons < 150 MB im Leerlauf
+- Daemon-Start ≤ 1 s (Prozessstart, bis `system.hello` antwortet); RAM des Daemons < 150 MB im Leerlauf (Working Set)
+- Eine hängende Ziel-App blockiert weder Anfragen an andere Apps noch desktopweite `>>`-Suchen (ab S8)
 - Kein Absturz durch Ziel-Apps; alle UIA-Fehler werden auf Protokollfehler abgebildet
 - Plattform: Windows 11 23H2+ (x64; ARM64 als Best Effort), .NET 10 LTS
 

@@ -1,5 +1,5 @@
 # Architektur – Uix
-Status: v0.5 · 2026-11-28 · ergänzt `SPEC.md` (das *Was*) um das *Wie*
+Status: v0.6 · 2026-11-29 · ergänzt `SPEC.md` (das *Was*) um das *Wie*
 
 ## 1. Überblick
 
@@ -13,7 +13,7 @@ Status: v0.5 · 2026-11-28 · ergänzt `SPEC.md` (das *Was*) um das *Wie*
                   │  RPC-Host (StreamJsonRpc, NDJSON)              │
                   │  Handle-Registry (elementId → Knoten)          │
                   │  Selector-Engine: Parser · Matcher · Generator │ ← Uix.Core (treiberneutral)
-                  │  Driver-Registry: "uia" → FlaUI UIA3/UIA2      │ ← UIA-Worker-Thread
+                  │  Driver-Registry: "uia" → FlaUI UIA3/UIA2      │ ← UIA-Worker-Pool (pro Prozess)
                   │  Platform: Overlay · LL-Hooks · DPI            │ ← Win32-UI-Thread
                   └────────────────────────────────────────────────┘
 ```
@@ -31,7 +31,7 @@ Directory.Packages.props     zentrale Paketversionen
 src/
   Uix.Core/              net10.0          Selector-AST, Parser, Formatter, Matcher, Generator, SelectorModel, INode/IDriver
                                           – KEIN Windows/FlaUI/COM
-  Uix.Driver.Uia/        net10.0-windows  FlaUI-Adapter (UIA3; UIA2 über denselben Adapter), UIA-Vokabular, UiaDispatcher
+  Uix.Driver.Uia/        net10.0-windows  FlaUI-Adapter (UIA3; UIA2 über denselben Adapter), UIA-Vokabular, WorkerPool
   Uix.Platform.Windows/  net10.0-windows  Overlay-Fenster, Low-Level-Hooks, DPI, P/Invoke via CsWin32
   Uix.Protocol/          net10.0          DTOs, Methodennamen, Fehlercodes, UixJson.Options = Single Source of Truth
   Uix.Daemon/            net10.0-windows  Pipe-Server, Dispatch, Thread-Modell, Handle-Registry, Discovery
@@ -51,7 +51,7 @@ tests/
   TestApps/              Uix.TestApp.Wpf, Uix.TestApp.WinForms (bekannte AutomationIds, dynamische Fälle)
 ```
 
-**Stand S5:** Angelegt sind `Core`, `Protocol`, `Platform.Windows`, `Driver.Uia`, `Daemon`, `Client`, `Cli`, `Inspector`,
+**Stand S8:** Angelegt sind `Core`, `Protocol`, `Platform.Windows`, `Driver.Uia`, `Daemon`, `Client`, `Cli`, `Inspector`,
 `inspector-web`, `tools/SchemaExport`, `tools/smoke.py`, die TestApps `Uix.TestApp.Wpf` und `Uix.TestApp.WinForms` und die Testprojekte
 `Uix.Core.Tests`, `Uix.Protocol.Tests`, `Uix.Platform.Windows.Tests`, `Uix.Driver.Uia.Tests`, `Uix.Daemon.Tests`, `Uix.Cli.Tests` (echte
 `uix.exe` und `smoke.py` gegen den echten Daemon) und `Uix.Inspector.Tests` (Bridge, Dev-Bridge, TS-Interop, echte `Uix.Inspector.exe`).
@@ -124,15 +124,26 @@ interface INode
 - **Regex:** `Regex` mit `CultureInvariant` und Match-Timeout (`MatchOptions.RegexTimeout`, 200 ms). Nach dem ersten Timeout gilt der
   Filter für den Rest der Auswertung als „kein Treffer“, so sind die Kosten pro Regex-Filter begrenzt.
 - **UIA-Treiber (`UiaSelectorDriver`, `UiaNode`):** `>` nutzt die gecachten Control-View-Kinder (wie `tree.children`, ohne
-  Integritätsprüfung). `>>` macht einen `FindAll(Descendants)` mit `IsControlElement` + ControlType der Rolle + case-sensitiven
-  `=`-Filtern auf `aid/name/class/fw` und cacht die Summary-Properties aller Treffer (ein Roundtrip). Ein Desktop-Test sichert ab,
-  dass das exakt der Walker-Reihenfolge der Control View entspricht. `process` wird nie delegiert (Name aus der ProcessId).
-  Veraltete oder UIPI-geschützte Kontexte liefern keine Kandidaten.
-- **Worker frei halten:** `>>` ab dem Desktop wird in eine Suche pro Top-Level-Fenster zerlegt; das Token wird dazwischen geprüft.
-  So deckt kein einzelner UIA-Aufruf den ganzen Desktop ab, und ein abgelaufenes Budget blockiert den Worker höchstens für ein Fenster.
-  Ein Kontext mit `TimeoutException` (hängende App) wird übersprungen und in `FindResult.Skipped` gemeldet. Der Matcher macht daraus
-  eine Warnung `PartialResult` statt eines `Timeout` für den ganzen Selektor. Gemessen: UIA lässt ein hängendes WPF-Fenster meist
-  stillschweigend leer (~5 s Wartezeit, keine Warnung möglich).
+  Integritätsprüfung). `>>` ist ein CacheRequest über `Element | Descendants` mit der Suchbedingung als `TreeFilter`
+  (`IsControlElement` + ControlType der Rolle + case-sensitive `=`-Filter auf `aid/name/class/fw`) und den Summary-Properties: ein
+  Roundtrip wie `FindAll`, aber als gefilterter Baum, dessen Pre-Order die Dokumentreihenfolge ist und der die Verschachtelung der
+  Treffer liefert (`FindResult.Containers`, ab S8). Ein Desktop-Test sichert ab, dass das exakt der Walker-Reihenfolge der Control View
+  entspricht. `process` wird nie delegiert (Name aus der ProcessId). Veraltete oder UIPI-geschützte Kontexte liefern keine Kandidaten.
+- **Verschachtelte Kontexte (ab S8, SPEC §5.5):** Der Matcher führt zu den Treffern jedes Segments mit, welcher Treffer welchen enthält
+  (aus `FindResult.Containers`, solange bekannt). `>>` ohne `:nth` durchsucht nur äußere Kontexte. Bei `>` holt er für innere Kontexte
+  einmal den Pfad (`GetPathAsync`, erst wenn ihr äußerer Kontext an der Reihe ist, also nicht nach einem frühen Abbruch), findet das Kind
+  des äußeren Kontexts, das sie enthält („Anker“), und sortiert ihre Kinder direkt nach diesem Anker ein. Ist der Pfad nicht lesbar
+  (Element weg, App hängt), stehen ihre Kinder nach denen des äußeren Kontexts. Fehlt die Angabe (Treiber ohne `Containers`, Treffer über zwei Kontexte erreicht), gilt das bisherige
+  „pro Kontext nacheinander“. Getestet gegen `FakeTree` (`FakeDriver.ReportNesting`).
+- **Desktop ohne Blockade (ab S8):** Die Top-Level-Fenster für Selektoren ab dem Desktop (`window…` und `>> …`) kommen nicht aus einem
+  UIA-Aufruf auf den Desktop (der jede App abfragt und an einer hängenden bis zum Transaktions-Timeout hängt), sondern aus
+  `EnumWindows` (sichtbar, nicht „cloaked“ – gemessen identisch mit den UIA-Desktop-Kindern, auch in der Z-Reihenfolge). Jedes Fenster
+  bekommt eine `WM_NULL`-Probe (`SendMessageTimeout`, `SMTO_ABORTIFHUNG`, 250 ms) und wird dann auf der Lane seines Prozesses per
+  `ElementFromHandle` gelesen bzw. durchsucht – parallel, höchstens 8 gleichzeitig, Ergebnis in Fensterreihenfolge. Ein Fenster, das
+  nicht antwortet, oder dessen Lane einen hängenden Worker hat bzw. seit > 3 s rechnet, wird sofort übersprungen und in
+  `FindResult.Skipped` gemeldet; der Matcher macht daraus eine Warnung `PartialResult` statt eines `Timeout` für den ganzen Selektor.
+  `tree.children` des Desktops bleibt der exakte UIA-Aufruf (alle Views); er kann bei einer frisch hängenden App bis zum
+  UIA-Timeout (5 s) dauern.
 - **Phase-3-Haken:** Wechselt `tech` zwischen zwei Segmenten, fragt der Matcher den neuen Treiber nach einem Host-Adapter (`IDriver.TryAttach(INode host)`).
   In v1 meldet der Checker einen Tech-Wechsel als `UnsupportedTech`, und der Matcher lehnt ihn ab. Die Schnittstelle ist so geschnitten,
   dass das ohne AST-Änderung nachrüstbar ist.
@@ -175,9 +186,29 @@ interface INode
 ## 6. Thread-Modell im Daemon (kritisch)
 
 1. **RPC-I/O** läuft asynchron auf dem Threadpool, eine `JsonRpc`-Instanz pro Pipe-Verbindung, und rührt UIA nie direkt an.
-2. **UIA-Worker (`UiaDispatcher`)** ist ein dedizierter MTA-Thread mit `Channel<Work>`. *Alle* FlaUI-Aufrufe laufen hier, serialisiert.
-   - `ConnectionTimeout` und `TransactionTimeout` der Automation sind gesetzt (Start: 2 s und 5 s).
-   - Ein Watchdog (`WorkerDispatcher`) greift ein, wenn ein Aufruf hängt (z. B. weil die Ziel-App eingefroren ist): Der Worker wird aufgegeben, ein neuer gestartet, und noch wartende Aufträge ziehen dorthin um. Sind 3 Worker gleichzeitig blockiert, schlagen neue Aufrufe sofort mit `Timeout` fehl. Der Request liefert `Timeout`, der Daemon lebt weiter. UIA-Elemente sind MTA-Objekte und bleiben auch nach einem Worker-Wechsel gültig.
+2. **UIA-Worker-Pool (`WorkerPool`, ab S8)**: isolierte MTA-Worker statt eines globalen. *Alle* FlaUI-Aufrufe laufen auf einem davon.
+   - **Lanes:** eine Desktop-Lane (Wurzel, `tree.children` des Desktops, Hit-Tests ohne bekannten Prozess) und eine Lane pro
+     Zielprozess. Jede Lane ist ein `WorkerDispatcher` mit eigenem Thread, eigenem `UiaContext` (eigene Automation-Instanz) und eigenem
+     Watchdog; innerhalb einer Lane wird serialisiert, zwischen Lanes parallel. Ein Element trägt seine Lane im `UiaElementHandle`
+     (`LocatedElement.NativeElement`): Aufrufe auf einem Element gehen an den Prozess des Elements, die Desktop-Wurzel an die
+     Desktop-Lane. Hit-Tests (`ElementFromPoint`, Picker) gehen an den Prozess des Fensters unter dem Punkt (`WindowFromPoint`, nur ein
+     Routing-Hinweis). Eine hängende App blockiert damit nur Aufrufe an sich selbst (`UiaWorkerLaneDesktopTests`).
+   - **Obergrenze:** höchstens 16 Prozess-Lanes. Darüber ersetzt eine neue Lane die am längsten unbenutzte leerlaufende; sind alle
+     beschäftigt, teilen sich weitere Prozesse eine Overflow-Lane. Pro Lane höchstens 2 hängende Worker, danach schlägt nur dieser
+     Prozess sofort mit `Timeout` fehl. Damit sind es höchstens (16 + Desktop + Overflow) × 3 Threads, auch wenn viele Apps hängen.
+   - **Idle-Cleanup:** Prozess-Lanes ohne Aufruf seit 60 s werden geschlossen (Thread und Automation-Instanz frei), Lanes mit laufender
+     Arbeit oder hängendem Worker nie. Elemente bleiben gültig: UIA-Elemente sind MTA-Objekte und funktionieren mit jeder
+     Automation-Instanz des Prozesses (Desktop-Test „Elements_stay_usable_after_their_idle_lane_was_closed“).
+   - **Optionale Arbeit** (`failFastIfBusy`, für die Fenster einer desktopweiten Suche): Hat die Lane einen hängenden Worker oder rechnet
+     ihr aktueller Aufruf seit > 3 s, kommt sofort `TimeoutException` (→ übersprungen) statt hinter dem Hänger zu warten.
+   - `ConnectionTimeout` und `TransactionTimeout` der Automation sind gesetzt (Start: 2 s und 5 s; nur UIA3, UIA2 kennt sie nicht).
+   - Ein Watchdog (`WorkerDispatcher`) greift ein, wenn ein Aufruf hängt (z. B. weil die Ziel-App eingefroren ist): Der Worker der Lane wird aufgegeben, ein neuer gestartet, und noch wartende Aufträge ziehen dorthin um. Das passiert, wenn der laufende Aufruf sein Budget überschreitet, und auch, wenn ein dahinter wartender Aufruf abläuft, während der laufende schon länger als das Watchdog-Budget rechnet (sein Aufrufer hatte z. B. abgebrochen statt abzuwarten). Eine Lane mit laufendem Aufruf gilt nie als leerlaufend. Der Request liefert `Timeout`, der Daemon lebt weiter. UIA-Elemente bleiben auch nach einem Worker-Wechsel gültig.
+   - **Ende des Prozesses (ab S8):** `WorkerPool.Dispose` stoppt alle Lanes und wartet mit einer gemeinsamen Frist von 2 s auf ihre
+     Threads; danach beendet sich `uix daemon` per `TerminateProcess`. Ein normaler Exit hing sonst gelegentlich dauerhaft mit
+     CPU-Last in der DLL-Detach-Phase (Lock eines beim Exit beendeten Workers); `CliNfrDesktopTests` prüft, dass der Prozess verschwindet.
+   - **UIA2 (`--automation uia2`, ab S8):** `UiaContext` arbeitet nur mit FlaUIs `AutomationBase`; UIA3 (`UIA3Automation`, COM) oder UIA2
+     (`UIA2Automation`, managed `System.Windows.Automation`, bringt die WPF-Desktop-Runtime mit) ist eine Konstruktor-Entscheidung.
+     Fehler des managed Clients (`System.Windows.Automation.ElementNotAvailableException`) werden wie bei UIA3 zu `ElementStale`.
    - Hit-Tests (`ElementFromPoint`) werden auf die Control View normalisiert; text/image ohne AutomationId in klickbaren Controls werden zum Control hochgezogen.
      „IsControlElement nicht unterstützt“ gilt als `true` (UIA-Default).
    - **Kinder** (`tree.children`): ein einziger UIA-Aufruf pro Liste – `GetUpdatedCache` mit `TreeScope.Element | Children`, `TreeFilter` = Bedingung
@@ -205,6 +236,10 @@ interface INode
 - `IElementService` (Daemon) ist die Schicht zwischen RPC bzw. Picker und Treiber. Die Windows-Implementierung `UiaElementService` registriert
   jedes zurückgegebene Element und entfernt ein Element, sobald der Treiber `ElementStale` meldet. Tests ersetzen den Service durch einen
   Fake-Baum.
+- **Shutdown (ab S8):** `DaemonServer.DisposeAsync` ist idempotent und von allen Aufrufern gemeinsam awaitbar. Es bricht die
+  Accept-Schleife ab, beendet Picker (`cancelled: shutdown`) und Highlights und schließt die Sitzungen erst, **nachdem** die
+  Accept-Schleife beendet ist. Ein Client, der genau während des Shutdowns verbindet, ist dann schon registriert und wird mit
+  geschlossen (`DaemonRpcTests.Client_that_connects_during_shutdown_is_closed`, Test-Hook `OnConnectionAccepted`).
 - `DaemonRpcTarget` prüft die Parameter (`InvalidParams`) und bildet Treiberfehler auf Protokollcodes ab. `UixServerRpc` macht aus
   `JsonException`s bei der (späten) Parameter-Deserialisierung ebenfalls `InvalidParams`.
 - `UixClient` normalisiert alle Fehlerantworten zu `UixRpcException.Code`, weil der StreamJsonRpc-Client einige Codes des Server-Bereichs
@@ -224,11 +259,16 @@ interface INode
 ## 7. Picker-Ablauf
 
 1. Der Client ruft `picker.start` auf. Läuft schon ein Picker (anderer Client), antwortet der Daemon mit `PickerBusy`. Sonst installiert er die Hooks.
-2. Bei Mausbewegungen werden die Koordinaten zusammengefasst und der Worker ruft gedrosselt auf ca. 60 Hz `ElementFromPoint` auf. Bei einem neuen Element (RuntimeId verglichen) wird das Overlay mit dem Label „role · name“ verschoben, und es geht `picker.hover` an den startenden Client.
-3. Bei einem Linksklick wird das Down-*und*-Up-Ereignis geschluckt. Erst nach dem Abbau von Hooks und Overlay wird der Pfad (`ancestors`, Control View)
-   ermittelt; danach folgt die Notification `picker.picked` mit Element und Pfad (ab S4 auch Selektor und Modell). Schlägt die Pfadermittlung
-   fehl, ist `ancestors` leer – der Pick selbst gilt trotzdem.
-4. `Esc` löst `picker.cancelled` aus. Mit `F2` friert der Picker 3 s ein (Should, S8).
+2. Bei Mausbewegungen werden die Koordinaten zusammengefasst und die Lane des Prozesses unter dem Cursor ruft gedrosselt auf ca. 60 Hz `ElementFromPoint` auf. Ein Hit-Test, der länger als 150 ms dauert (hängende App), wird verworfen, sobald eine neuere Mausposition vorliegt; deren Hit-Test läuft auf der Lane der anderen App sofort, das Overlay folgt also weiter. Bei einem neuen Element (RuntimeId verglichen) wird das Overlay mit dem Label „role · name“ verschoben, und es geht `picker.hover` an den startenden Client. Gemessen: p95 35 ms von der Bewegung bis zum verschobenen Overlay (`NfrDesktopTests`).
+3. Bei einem Linksklick wird das Down-*und*-Up-Ereignis geschluckt. Erst nach dem Abbau von Hooks und Overlay werden der Pfad (`ancestors`, Control View)
+   und der Selektor ermittelt, parallel und mit **einem** gemeinsamen Budget von 3 s (ab S8; der Pfad hing vorher nur am Watchdog);
+   danach folgt die Notification `picker.picked`. Schlägt die Pfadermittlung fehl oder läuft das Budget ab, ist `ancestors` leer bzw. fehlt
+   der Selektor – der Pick selbst gilt trotzdem.
+4. `Esc` löst `picker.cancelled` aus. **`F2` (ab S8)** pausiert den Picker 3 s: `PickerInputFilter` schluckt `F2` samt Key-Up und lässt
+   während der Pause Linksklicks durch (die Ziel-App bekommt sie, z. B. um ein Menü zu öffnen); `Esc` bricht weiter ab, erneutes `F2`
+   startet die Pause neu. `PickerService` ignoriert Bewegungen, zeigt auf dem zuletzt gehoverten Element den Countdown
+   („Paused · 3 s · clicks go to the app“), schickt `picker.paused { durationMs }` und meldet danach das Element unter der Maus ohne
+   weitere Bewegung neu. Die Inspector-Statusleiste zeigt den Countdown (`PickController.pausedUntil`), `uix pick` eine Zeile `paused`.
 5. **Sicherheitsregel:** Endet die Pipe-Verbindung des startenden Clients (Strg+C, Crash, Kill) oder schlägt eine Notification an ihn fehl, beendet der Daemon den Picker sofort: erst Hooks aushängen und Overlay verstecken, dann ggf. benachrichtigen. Gleiches gilt für den Daemon-Shutdown (`reason: "shutdown"`).
 6. Der Picker darf sich nicht selbst treffen: Overlays sind für Hit-Tests unsichtbar (`WS_DISABLED`, Color-Key). Zusätzlich verwirft der Treiber Treffer aus dem eigenen Prozess (`UiaDriverOptions.ExcludedProcessIds`).
 
@@ -240,7 +280,7 @@ interface INode
 | UWP-Apps: Das Top-Level-Fenster gehört `ApplicationFrameHost.exe` | `process` wird pro Element aus der eigenen ProcessId aufgelöst. Der Generator verankert am Content-Fenster der App |
 | Elevated Ziel-Apps (UIPI) | Integritätsstufe des Element-Prozesses prüfen (`ProcessIntegrity`) und bei `tree.children` den Fehler `AccessDenied` mit Hinweis zurückgeben, statt leere Bäume zu zeigen |
 | Langsame `>>`-Suchen in großen Bäumen | Exakte Filter werden als UIA-Bedingungen delegiert. Dazu Timeout, Abbruch und `maxResults` |
-| Hängende Ziel-App blockiert den Worker | Timeouts und Watchdog (§6). Gemessen: Eine hängende WPF-App liefert nach ~5 s `Timeout`. Danach ist der Desktop-Baum sofort abfragbar (UIA überspringt hängende Top-Level-Fenster). Weil der Worker serialisiert, warten **gleichzeitige** Requests an andere Apps bis zu diesem Timeout |
+| Hängende Ziel-App blockiert den Worker | Ein Worker pro Zielprozess (§6, ab S8): Anfragen an andere Apps laufen parallel weiter, desktopweite Selektoren überspringen das hängende Fenster nach der `WM_NULL`-Probe (≤ 250 ms, `PartialResult`). Für die App selbst Timeouts und Watchdog: Gemessen liefert eine hängende WPF-App nach ~5 s `Timeout`. Rest-Risiko: `tree.children` des Desktops (exakter UIA-Aufruf) kann bei einer frisch hängenden App bis zu diesem Timeout dauern |
 | Große Container (`tree.children`) | Ein gecachter UIA-Aufruf pro Liste (§6). Die Dauer bestimmt dann fast nur der Provider (WPF-ListBox mit 500 Einträgen: ~220 ms, Uix-Anteil < 5 %) |
 | Low-Level-Hook wird von Windows entfernt | Callbacks minimal halten; Health-Check, der einen verlorenen Hook erkennt und den Picker sauber beendet |
 | Schema-Drift zwischen C# und TS | Generierte Dateien eingecheckt plus Contract-Test „Export ist aktuell“ |
@@ -258,19 +298,41 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S5 Inspector-Gerüst** | `tools/SchemaExport`, generierte TS-Typen, WPF-Shell mit WebView2-Bridge, React-App mit TS-Client und Verbindungsstatus, `--dev-ws` | Inspector startet, verbindet sich, zeigt `hello` |
 | ✅ | **S6 Tree + Properties + Pick in der GUI** | Virtualisierter Baum (lazy, Control/Raw, Filter), Property-Panel, Pick-Button, Pfad wird aufgeklappt | AK1, AK2 |
 | ✅ | **S7 Editor + Attribut-Panel** | CodeMirror-Sprache mit Diagnosen und Segment-Ergebnissen, Validate/Highlight/Kopieren, Attribut-Panel (Panel → Text live, „Neu verknüpfen“) | AK4, AK7 |
-| ⬜ | **S8 Härtung (DoD Phase 1)** | Testmatrix komplett, UIA2-Option, F2-Freeze, NFR-Messungen, Doku-Abgleich | DoD Phase 1 |
+| ✅ | **S8 Härtung (DoD Phase 1)** | Worker pro Prozess, Shutdown-Race, Pick-Budget, verschachtelte `>>`, UIA2-Option, F2-Pause, NFR-Messungen, Doku-Abgleich | DoD Phase 1 (manueller Endtest) |
 | ⬜ | **S9 MCP (Phase 1.5)** | `Uix.Mcp`, `uix mcp`, Tool-Schemas aus dem Export, `.mcp.json` | AK-M1, AK-M2 |
 
-### Übergabe (Stand nach S7 · 2026-11-28)
-- **Stand:** S1–S7 sind fertig und committet. Automatisierte Tests: Unit/Contract .NET 462, Web (Vitest) 153, dazu Desktop/CLI 90
-  inkl. vier Desktop-Tests mit der echten `Uix.Inspector.exe` (neu: Pick → Editor + Attribut-Panel → Build/Validate/Relink/Generate);
-  alle grün, `dotnet build` und `npm run lint` warnungsfrei. Zusätzlich einmal im Browser (Dev-Bridge) gegen den echten Daemon und die
-  WPF-TestApp geprüft. Abschluss-Review per Sub-Agent: keine Blocker; behoben (je mit Regressionstest): ein laufender Validate-Lauf
-  zeigte das vorige Ergebnis nicht als veraltet, ein Pick ohne Selektor ließ Editor/Panel des vorigen Elements stehen, `Strg+Enter`
-  direkt nach einer Panel-Änderung validierte den alten Text, dazu schärfere Desktop-Assertions und kleinere Punkte. AK4/AK7 sind automatisiert bis auf Optik und Timing-Gefühl (manual-tests S7). Als Nächstes kommt
-  **S8 Härtung (DoD Phase 1)**: Testmatrix komplett (Notepad, Rechner, Explorer, Edge, zwei Monitore/DPI), UIA2-Option, F2-Freeze im
-  Picker, NFR-Messungen, Doku-Abgleich SPEC/ARCHITECTURE ↔ Code und die offenen Punkte unten; danach der manuelle Durchlauf von
-  `docs/manual-tests.md` durch den User.
+### Übergabe (Stand nach S8 · 2026-11-29)
+- **Stand:** S1–S8 sind fertig und committet; Phase 1 ist automatisiert abgeschlossen. Automatisierte Tests: Unit/Contract .NET 490,
+  Web (Vitest) 154, Desktop/CLI 100 (sequenziell); alle grün nach einem Clean-Build (`artifacts/` und `dist/` gelöscht),
+  `dotnet build` und `npm run lint` warnungsfrei. NFRs gemessen: Overlay-Update p95 35 ms, Daemon-Start ~310 ms, Leerlauf 69 MB.
+  Abschluss-Review per Sub-Agent gegen `CLAUDE.md`/`SPEC.md`: keine Blocker; behoben (je mit Regressionstest): ein abgebrochener statt
+  abgelaufener hängender Aufruf ließ eine Lane ohne Watchdog stecken (jetzt gibt der nächste in der Queue abgelaufene Aufruf den Worker auf;
+  eine Lane mit laufendem Aufruf gilt nie als leerlaufend), die `>`-Anker-Pfade wurden vorab und ohne Fehlerbehandlung geholt (jetzt
+  lazy, ein unlesbarer Pfad heißt „kein Anker“), Overlay-Updates nach dem Sitzungsende werden wieder versteckt. **Als Nächstes:** der manuelle Endtest des Users
+  (`docs/manual-tests.md`, Schnelldurchlauf oben), danach **S9 MCP (Phase 1.5)**.
+- **Entscheidungen S8:** (a) **Worker pro Prozess** (§6, Invariante 3 geändert): `WorkerPool` mit Desktop-Lane, Prozess-Lanes (max. 16,
+  LRU-Ersatz, sonst Overflow-Lane), ≤ 2 hängende Worker pro Lane, Idle-Cleanup 60 s; Elemente tragen ihre Lane im `UiaElementHandle`.
+  (b) **Desktop ohne Blockade** (§4.2): Top-Level-Fenster für Selektoren aus `EnumWindows` (sichtbar, nicht cloaked) mit
+  `WM_NULL`-Probe, parallel auf den Prozess-Lanes; der Picker verwirft Hit-Tests > 150 ms, sobald die Maus weiter ist.
+  (c) **`>>`-Suche** als gefilterter Cache-Baum statt `FindAll`: gleiche Kosten und Reihenfolge, dazu `FindResult.Containers`; der
+  Matcher überspringt verschachtelte Kontexte und sortiert `>`-Kinder innerer Kontexte über den Anker ein. (d) **F2 = Pause** (nicht
+  „Einfrieren des Overlays“): 3 s, Klicks gehen an die App, Countdown im Overlay, `picker.paused` (additive Notification, kein
+  Versionssprung; Capability `pause`). (e) **UIA2** ohne Umbau: `UiaContext` nur gegen `AutomationBase`, `FlaUI.UIA2` (MIT, zieht die
+  WPF-Desktop-Runtime nach), `uix daemon --automation uia2`, Capability `uia2`; Autostart bleibt UIA3. (f) **Shutdown-Race:** Sweep erst
+  nach dem Ende der Accept-Schleife. (g) **Pick-Budget:** Pfad und Selektor parallel in gemeinsamen 3 s. (h) `manual-tests.md`
+  entschlackt: vollständig automatisierte Punkte stehen in der Tabelle „Automatisiert abgedeckt“. (i) **Exit:** Ein gestoppter Daemon
+  blieb gelegentlich mit gesetztem Exit-Code in der Prozessliste, ein Thread drehte dauerhaft in der DLL-Detach-Phase (vermutlich ein Lock,
+  den ein beim Exit beendeter UIA-Worker hielt). Jetzt: `WorkerPool.Dispose` wartet mit gemeinsamer Frist (2 s) auf alle Lane-Threads,
+  und `uix daemon` endet nach vollständigem Aufräumen per `TerminateProcess` (`ProcessExit.TerminateCurrent`).
+- **Offen nach S8:** (1) `tree.children` des Desktops ist weiter ein UIA-Aufruf über alle Fenster und kann bei einer *frisch* hängenden
+  App bis zum UIA-Timeout (5 s) dauern (Selektoren und Picker sind davon frei). (2) Ursache des in S8 gefundenen Exit-Spins (siehe (i)) nicht bis ins Letzte
+  geklärt; abgefangen durch den harten Exit, abgesichert durch `CliNfrDesktopTests` (Prozess muss aus der Prozessliste verschwinden).
+  (3) Bewusst nicht in S8:
+  Editor-Autocomplete (bräuchte Vokabular vom Daemon), Inline-Bruchmarkierung im Editor (`SegmentResult` ohne Textpositionen),
+  elementloses Relink (Relink nur auf das Modell-Element); nach einem Pick validiert der Editor einmal zusätzlich zum Generator.
+  (4) Nur manuell prüfbar: Testmatrix Notepad/Rechner/Explorer/Edge inkl. AK3 ≥ 90 % (S4-06), UWP (S2-14/15, S4-05), zwei Monitore
+  100 %/150 % (S1-15/16, S3-06), echte Hooks inkl. F2 (S8-01…03). (5) Aus S5: Node-`net`-Pipe-Client ohne unaufgeforderte
+  Notifications in Tests (kein Produktpfad), kein WebView2-Bootstrapper, Vite-Port fest 5173.
 - **Entscheidungen S7:** Editor-Logik im React-freien `SelectorEditor` (`src/selector`, §10.1); CodeMirror 6 nur als View
   (`@codemirror/state`, `view`, `commands`, `lint`; MIT; transitiv über `commands` auch `@codemirror/language`,
   `@codemirror/streamparser`, `@lezer/*`, `style-mod`, `crelt`, `w3c-keyname`, alle MIT und im Bundle). Highlighting über einen eigenen, nachsichtigen Tokenizer
@@ -299,16 +361,6 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   **nicht** (ein gestoppter Daemon bleibt aus), erster Connect und „Reconnect“ schon. Dev-Bridge mit eigenem minimalem
   WebSocket-Handshake auf `TcpListener(127.0.0.1)` (kein http.sys, keine URL-ACL), danach `WebSocket.CreateFromStream`. Das Interop
   Web-Client ↔ echtes StreamJsonRpc läuft über die Dev-Bridge (`TsClientInteropTests` → `scripts/interop-check.ts`, Node führt TS direkt aus).
-- **Offen:** (0) Aus S7: `SegmentResult` hat keine Textpositionen, deshalb zeigt nur die Tabelle (nicht der Editor), wo ein Selektor
-  bricht; „Relink“ geht nur auf das Element des Modells (Pick/Generate), nicht auf einen einzelnen Validate-Treffer; Autocomplete für
-  Rollen/Keys fehlt (bräuchte Vokabular vom Daemon, Protokollerweiterung); nach einem Pick validiert der Editor einmal zusätzlich zum
-  Generator. (1) Aus S3/S4: Worker pro Prozess (S8), verschachtelte `>>`-Kontexte; das 3-s-Pick-Budget
-  deckt `TryGetPathAsync` nicht ab (hängende App bis ~5 s); AK3 für die übrige Testmatrix nur manuell (S4-06); UWP live prüfen
-  (S2-14/15, S4-05); `ElementStale` im Generator-Pfad entfernt die Id erst beim nächsten Zugriff. (2) `DaemonServer`: Ein Client, dessen
-  Pipe sich unmittelbar vor `DisposeAsync` verbindet, entgeht dem Sweep und sieht erst beim Prozessende EOF (nur beim Shutdown
-  relevant; Tests warten deshalb auf `ConnectedClients`) – geparkt für **S8**. (3) Ein Node-`net`-Pipe-Client bekam in Tests keine unaufgeforderten
-  Notifications (C#-Clients und die Bridge schon; Ursache offen, kein Produktpfad). (4) Fehlt die WebView2-Runtime, zeigt das Fenster
-  nur einen Hinweis (kein Bootstrapper). (5) Vite-Port fest 5173 (`strictPort`), passend zum Default von `--dev-url`.
 
 ## 10. Inspector-Shell und Web-Frontend (ab S5)
 ```
@@ -381,7 +433,8 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 - **`PropertyLoader`:** jede neue Auswahl bricht den laufenden Request ab (`AbortSignal` → `$/cancelRequest`); nur das Ergebnis der
   aktuellen Auswahl wird angezeigt, auch wenn eine ältere Antwort später kommt.
 - **`PickController`:** `picker.start` → `picking` (Hover aus `picker.hover`) → `picked`/`cancelled`. `PickerBusy` wird erklärt. Ein
-  Pick in `hostProcessIds` (Klick ins Inspector-Fenster) gilt als Abbruch. Am Ende ruft der Workspace `activateHost`.
+  Pick in `hostProcessIds` (Klick ins Inspector-Fenster) gilt als Abbruch. Am Ende ruft der Workspace `activateHost`. Ab S8 setzt
+  `picker.paused` `pausedUntil` (Statusleiste mit Countdown); es endet nach `durationMs` oder mit dem nächsten `picker.hover`.
 - **`Workspace.applyPick`:** Selektor und Modell aus `picker.picked` in den Editor laden (`SelectorEditor.load`, Panel exakt wie
   generiert, AK7), Properties laden, Pfad aufklappen. Ohne Selektor (Generator > 3 s) werden Editor und Panel geleert und
   `selector.generate` (5-s-Budget) läuft einmal automatisch; „Generate selector“ (`generateForSelection`) macht dasselbe für die

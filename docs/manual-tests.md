@@ -1,20 +1,53 @@
 # Manuelle Tests
 
-Prüfungen, die nur auf einem echten Desktop möglich sind (Overlay, Picker, GUI, DPI, Multi-Monitor).
-Jeder Slice ergänzt hier seine Einträge. Vor dem Abschluss einer Phase wird die Liste vollständig durchlaufen.
+Prüfungen, die nur auf einem echten Desktop möglich sind (Overlay, Picker mit echten Hooks, GUI-Optik, DPI, Multi-Monitor,
+Apps der Testmatrix). Alles, was sich automatisieren ließ, ist in Unit-, Contract-, Desktop- und CLI-Tests abgesichert (siehe
+„Automatisiert abgedeckt“). Vor dem Abschluss einer Phase wird die Liste vollständig durchlaufen.
 
 **Format:** `- [ ] <ID> <Was tun> → <Erwartung>` · optional mit Datum, Build und Ergebnis hinter dem Eintrag.
+`uix` steht für `artifacts\bin\Uix.Cli\debug\uix.exe`, `Inspector` für `artifacts\bin\Uix.Inspector\debug\Uix.Inspector.exe`,
+`TestApp` für `artifacts\bin\Uix.TestApp.Wpf\debug\Uix.TestApp.Wpf.exe` (WinForms: `…\Uix.TestApp.WinForms\debug\Uix.TestApp.WinForms.exe`).
 
 ## Testumgebung
 - Windows-Version:
 - Monitore / DPI:
 - Build / Commit:
 
-## S1 – Skelett + Picker
-Vorbereitung: `dotnet build Uix.slnx`; Terminal A: `artifacts\bin\Uix.Cli\debug\uix.exe daemon` (Log sichtbar);
-TestApp: `artifacts\bin\Uix.TestApp.Wpf\debug\Uix.TestApp.Wpf.exe`; Terminal B für `uix pick`.
+## Schnelldurchlauf Phase 1 (≈ 10 min)
+Für einen ersten Gesamteindruck; die Einträge unten sind die vollständige Checkliste.
+Vorbereitung: `dotnet build Uix.slnx`, `uix stop`, beide TestApps starten, dann `Inspector` (startet den Daemon selbst).
 
-- [ ] S1-01 `uix status` ohne laufenden Daemon → „not running“, Exit 1
+1. Inspector zeigt „Connected“, Treiber `uia`, Capabilities inkl. `pause` (S5-01).
+2. Baum: „Desktop 1“ → TestApp-Fenster aufklappen, ↑/↓/←/→, Filter „Click“ (S6-01, S6-02, S6-05).
+3. „Pick“ → über die WPF-TestApp hovern (Rahmen + Statusleiste), auf „Click me“ klicken → Pfad aufgeklappt, Properties, Selektor
+   „unique“, Attribut-Panel „in sync“, automatische Validierung „1 match“; Zähler der TestApp bleibt 0 (S6-06, S7-08).
+4. Attribut-Panel: `name` anhaken, Segment `window` abwählen → Text folgt sofort, `>` wird `>>` (S7-09).
+5. Editor: einen Tippfehler einbauen → rote Markierung; korrigieren, `Strg+Enter` → Treffer pro Segment, blaue Rahmen (S7-02, S7-04).
+6. `F2`: Pick starten, im Datei-Explorer über das Menü „Ansicht“/„Sortieren“ hovern, `F2` → Countdown im Overlay und in der Statusleiste,
+   Klick öffnet das Menü; nach 3 s einen Menüeintrag picken (S8-01, S8-02).
+7. Hängende App: in der WPF-TestApp „UI 10 s einfrieren“, sofort im Inspector `>> button[aid="OkButton"]` validieren → Treffer in
+   ~1 s mit Warnung `PartialResult`; WinForms-Fenster im Baum aufklappen → sofort (S8-04).
+8. `Esc` während eines Picks, dann `uix stop` → „Disconnected“, „Reconnect“ verbindet wieder (S6-08, S5-03, S5-04).
+
+## Automatisiert abgedeckt (in S8 aus der Liste entfernt)
+| Eintrag | abgesichert durch |
+|---|---|
+| S1-01 `uix status` ohne Daemon, S1-14 Autostart | `CliDesktopTests.Status_reflects_the_auto_started_daemon` |
+| S1-13 zweiter Daemon → Exit 3 | `CliAutomationDesktopTests.Second_daemon_in_the_session_exits_with_3` |
+| S1-18 Hover über erhöhte App | durch S2-16 ersetzt (dort inkl. `uix pick`) |
+| S1-19 `daemon.json` entfernt | `DiscoveryFileTests`, `CliDesktopTests` (stop/status) |
+| S2-01, S2-02, S2-18 `uix tree` (Text, `--process`, `--json`) | `CliDesktopTests.Tree_*`, `UiaTreeDesktopTests` |
+| S2-03 500 Kinder | `UiaTreeDesktopTests.Children_of_a_500_item_list_cost_little_more_than_the_bare_UIA_call` |
+| S2-04 Raw-Ansicht | `UiaTreeDesktopTests.Cached_children_match_the_tree_walker_of_the_same_view`, `Raw_path_…` |
+| S2-06, S2-07, S2-08 `path`/`props`/`at`, Toggle als Enum | `CliDesktopTests.At_path_and_props_…`, `Toggle_state_is_reported_as_enum_name` |
+| S2-09 Stale | `CliDesktopTests.Closed_app_yields_ElementStale_and_bad_ids_InvalidParams`, `UiaElementServiceDesktopTests` |
+| S2-10, S2-11 Timeout/Watchdog | `CliDesktopTests.Hung_app_yields_Timeout_…`, `UiaHangDesktopTests`, `UiaWorkerLaneDesktopTests` |
+| S2-12 WinForms-Baum | `UiaOtherFrameworksDesktopTests`, `CliGeneratorDesktopTests` |
+| S3-10 `smoke.py` | `SmokeScriptDesktopTests` (inkl. Umlaute) |
+
+## S1 – Skelett + Picker
+Vorbereitung: `dotnet build Uix.slnx`; Terminal A: `uix daemon` (Log sichtbar); WPF-TestApp offen; Terminal B für `uix pick`.
+
 - [ ] S1-02 `uix pick`, Maus über TestApp bewegen → roter Rahmen folgt, Label „role · name“ über dem Element, Terminal B listet `hover`-Zeilen
 - [ ] S1-03 Über „Click me“ hovern → Rahmen um den **Button** (nicht nur um den Text), Label `button · Click me`
 - [ ] S1-04 Über einen ListBox-Eintrag hovern → `listitem · Rechnung 100x`
@@ -26,40 +59,23 @@ TestApp: `artifacts\bin\Uix.TestApp.Wpf\debug\Uix.TestApp.Wpf.exe`; Terminal B f
 - [ ] S1-10 `uix pick`, Terminal B-Fenster schließen bzw. Prozess im Task-Manager beenden → wie S1-09
 - [ ] S1-11 Zweites `uix pick` in Terminal C, während B pickt → `already in use by another client`, Exit 1; B pickt weiter
 - [ ] S1-12 Während `uix pick` Terminal A mit Strg+C beenden → B meldet `cancelled (shutdown)`, Hooks/Rahmen weg
-- [ ] S1-13 Zweiter `uix daemon` → „already running“, Exit 3
-- [ ] S1-14 Daemon stoppen (`uix stop`), dann `uix pick` → `uix: starting daemon …`, Picker funktioniert (Autostart), Log in `%LOCALAPPDATA%\Uix\logs\daemon.log`
 - [ ] S1-15 DPI: TestApp auf Monitor mit 100 % und auf Monitor mit 150 % → Rahmen sitzt jeweils pixelgenau, Label skaliert mit
 - [ ] S1-16 Monitorübergreifend hovern (Element auf Monitor 2, Daemon auf Monitor 1 gestartet) → Rahmen korrekt
 - [ ] S1-17 Notepad, Rechner (UWP), Datei-Explorer, Edge: Hover zeigt plausible Elemente; Klick wird geschluckt
-- [ ] S1-18 Hover über ein Fenster eines **als Administrator** gestarteten Programms → kein Absturz/Hänger (Ergebnis notieren; saubere `AccessDenied`-Meldung kommt erst mit S2)
-- [ ] S1-19 Nach allen Tests: `uix stop`; `%LOCALAPPDATA%\Uix\daemon.json` ist entfernt
 
 ## S2 – Baum & Properties
-Vorbereitung wie S1 (Daemon in Terminal A, WPF-TestApp offen). Alle Befehle sind lesend und installieren keine Hooks.
-`uix` steht für `artifacts\bin\Uix.Cli\debug\uix.exe`.
+Vorbereitung wie S1. Alle Befehle außer `uix pick` sind lesend und installieren keine Hooks.
 
-- [ ] S2-01 `uix tree` → Desktop plus Top-Level-Fenster plus je eine Ebene darunter; Ausgabe in < 2 s, keine Fehlermeldungen
-- [ ] S2-02 `uix tree --process Uix.TestApp.Wpf.exe --depth 4` → Fenster `aid=MainWindow`, darin `button "Click me" aid=ClickTargetButton`, `list aid=BigList` mit „… more“-Hinweis
-- [ ] S2-03 `uix tree --root <id von BigList> --depth 1 --limit 600` → 500 Zeilen „Zeile 001“ … „Zeile 500“, gefühlt sofort (< 0,5 s)
-- [ ] S2-04 `uix tree --process Uix.TestApp.Wpf.exe --view raw --depth 3` → zusätzliche Elemente gegenüber der Control View (z. B. Text in Buttons, Rahmen)
 - [ ] S2-05 `uix pick`, auf „Click me“ klicken → Ausgabe enthält `path:    window "Uix TestApp (WPF)" > button "Click me"`
-- [ ] S2-06 `uix path <id aus S2-05>` → Kette Desktop → Fenster → Button, eingerückt; `uix props <id>` → `AutomationId ClickTargetButton`, `patterns: Invoke, …`
-- [ ] S2-07 `uix props <id der Checkbox>` → `Toggle.ToggleState  Off`; Checkbox anklicken, erneut → `On`
-- [ ] S2-08 `uix at <x> <y>` mit den Koordinaten eines Buttons (aus `tree`) → derselbe Button mit derselben elementId
-- [ ] S2-09 **Stale:** `uix props <id>` merken, TestApp schließen, erneut `uix props <id>` → `ElementStale: The element is no longer available …`, Exit 1; noch einmal → `ElementStale: Unknown or expired elementId …`; Daemon läuft weiter (`uix status`)
-- [ ] S2-10 **Timeout/Watchdog:** TestApp neu starten, `uix at` auf „Click me“ → id; Button „UI 10 s einfrieren“ klicken, sofort `uix props <id>` → nach ~5 s `Timeout: … may be hung`, Exit 1. Währenddessen in Terminal C `uix tree --depth 1` → antwortet sofort. Nach 10 s `uix props <id>` → wieder normal
-- [ ] S2-11 Daemon-Log (Terminal A) nach S2-10 → `WRN element.properties (client #n) timed out`, kein Absturz
-- [ ] S2-12 WinForms-TestApp starten, `uix tree --process Uix.TestApp.WinForms.exe --depth 3` → `aid=OkButton`, `aid=NameTextBox`, ListBox mit 5 `listitem`, TreeView mit „Dokumente“ → „Rechnungen“, „Gutschriften“
 - [ ] S2-13 `uix pick` über WinForms-„OK“ → Rahmen um den **Button** (nicht um das Fenster), Pick liefert `aid=OkButton`
 - [ ] S2-14 **UWP:** Rechner öffnen und einmal anklicken (Vordergrund), dann `uix pick` auf die Taste „7“ → `path:` beginnt mit `window "Rechner"` (Prozess `ApplicationFrameHost.exe`), danach `window "Rechner"` mit Prozess `CalculatorApp.exe`; `uix path <id>` zeigt beide Prozesse
 - [ ] S2-15 Mit offenem Rechner: `dotnet test --project tests/Uix.Driver.Uia.Tests --filter-class "Uix.Driver.Uia.Tests.UiaUwpDesktopTests"` → bestanden (nicht übersprungen)
-- [ ] S2-16 **Elevated:** Notepad als Administrator starten, `uix tree --process notepad.exe --depth 2` → Fenster erscheint, darunter `! AccessDenied: The target process runs with higher privileges …`; `uix pick` darüber → kein Absturz
+- [ ] S2-16 **Elevated:** Notepad als Administrator starten, `uix tree --process notepad.exe --depth 2` → Fenster erscheint, darunter `! AccessDenied: The target process runs with higher privileges …`; `uix pick` darüber → kein Absturz/Hänger
 - [ ] S2-17 Großer Container: Datei-Explorer mit einem Ordner mit vielen Dateien (≥ 300) in der Detailansicht, `uix tree --process explorer.exe --depth 6 --limit 1000 > tree.txt` → läuft durch, Zeit notieren
-- [ ] S2-18 `uix tree --json --depth 1` → jede Zeile ist ein eigenes JSON-Objekt (`{"depth":…,"node":{…}}`)
 
 ## S3 – Selektoren
-Vorbereitung wie S2 (Daemon in Terminal A, WPF- und WinForms-TestApp offen). Automatisch abgesichert sind Anzahl, Lage, Ablauf und
-Ersetzen der Highlight-Rahmen (`CliSelectorDesktopTests`, `HighlightOverlayPoolDesktopTests`). Hier bleibt nur das **Visuelle**.
+Vorbereitung wie S2 (WPF- und WinForms-TestApp offen). Automatisch abgesichert sind Anzahl, Lage, Ablauf und Ersetzen der
+Highlight-Rahmen (`CliSelectorDesktopTests`, `HighlightOverlayPoolDesktopTests`). Hier bleibt nur das **Visuelle**.
 
 - [ ] S3-01 `uix highlight 'window[process="Uix.TestApp.Wpf.exe"] >> listitem[name=~"^Rechnung \d+$"]' --duration 10000` → drei **blaue**
   Rahmen exakt um die drei Rechnungs-Einträge, darüber je ein Label `listitem · Rechnung 100x`; nach 10 s weg
@@ -71,8 +87,7 @@ Ersetzen der Highlight-Rahmen (`CliSelectorDesktopTests`, `HighlightOverlayPoolD
 - [ ] S3-06 `uix highlight --rect 100,100,300,150 --duration 5000` auf Monitor 1 (100 %) und `--rect` mit Koordinaten auf Monitor 2 (150 %) → Rahmenstärke und Label skalieren pro Monitor, Rahmen sitzt pixelgenau
 - [ ] S3-07 TestApp mit Highlight verschieben → Rahmen bleibt an alter Stelle (kein Tracking, erwartet), `uix highlight --clear` entfernt ihn sofort
 - [ ] S3-08 Element nahe der oberen Bildschirmkante highlighten (TestApp mit `--position 140,0`) → Label wandert in den Rahmen statt aus dem Bild
-- [ ] S3-09 `uix validate '>> button[name="OK"]'` mit vielen offenen Apps (Explorer, Edge, VS Code) → Dauer notieren; mit `--timeout 500` → `Timeout`-Meldung statt Hänger, danach `uix status` sofort ok
-- [ ] S3-10 `python tools/smoke.py 'window[process="notepad.exe"] >> document'` mit offenem Notepad → `count: 1`, Ausgabe lesbar (Umlaute korrekt)
+- [ ] S3-09 `uix validate '>> button[name="OK"]'` mit vielen offenen Apps (Explorer, Edge, VS Code) → Dauer notieren (ab S8 parallel pro Prozess); mit `--timeout 500` → `Timeout`-Meldung statt Hänger, danach `uix status` sofort ok
 
 ## S4 – Generator & Modell
 Automatisch abgesichert: AK3 auf beiden TestApps (`SelectorGeneratorDesktopTests`, `CliGeneratorDesktopTests`), UWP-Anker gegen
@@ -85,16 +100,15 @@ Automatisch abgesichert: AK3 auf beiden TestApps (`SelectorGeneratorDesktopTests
 - [ ] S4-05 **UWP:** Rechner im Vordergrund, `uix pick` auf „7“ → `selector: window[class="ApplicationFrameWindow"] > window[class="Windows.UI.Core.CoreWindow", process="CalculatorApp.exe"] >> button[aid="num7Button"]`; `uix validate` darauf → `1 match`
 - [ ] S4-06 **AK3 Testmatrix:** Notepad, Datei-Explorer, Edge – je 20 sichtbare interaktive Elemente: `uix validate '<window-anker> >> button' --json` (bzw. `menuitem`, `tabitem`, `listitem`, `edit`) für Ids, dann `uix generate <id>` und `uix validate "<text>"` → Quote „1 match für genau dieses Element“ notieren (Ziel ≥ 90 %). Vorab gemessen (2026-11-28, Notepad mit 6 Tabs): 20/20.
 - [ ] S4-07 `uix generate <id> --model` für ein Explorer-Element → Modellzeilen plausibel (`[x]` = verwendet), flüchtige Werte (z. B. numerische aids) mit „(volatile)“ markiert
-- [ ] S4-08 Pick auf ein Element einer hängenden App (TestApp „UI 10 s einfrieren“, sofort danach picken) → Pick kommt nach spätestens ~3 s ohne Selektor („could not be generated in time“), kein Hänger des Pickers
+- [ ] S4-08 Pick auf ein Element einer hängenden App (TestApp „UI 10 s einfrieren“, sofort danach picken) → Pick kommt nach spätestens ~3 s ohne Selektor („could not be generated in time“), kein Hänger des Pickers (ab S8 gilt das Budget auch für `path:`)
 
 ## S5 – Inspector-Gerüst
 Automatisch abgesichert: Start, Verbindung, `system.hello`-Anzeige, Abbruch und automatischer Reconnect der echten
 `Uix.Inspector.exe` (`InspectorDesktopTests`, liest die Seite per UIA), Daemon-Autostart, Bridge-Regeln (Session-Wechsel, Navigation
 → Pipe zu → Picker endet), Dev-Bridge-Zugriffsregeln (Token, Origin, Host, 127.0.0.1) und das TS-Client-Interop mit dem echten
 Daemon-RPC-Host. Hier bleibt die Optik und der Dev-Workflow im Browser.
-`Inspector` steht für `artifacts\bin\Uix.Inspector\debug\Uix.Inspector.exe`.
 
-- [ ] S5-01 `uix stop`, dann `Inspector` starten → Fenster „Uix Inspector“, kurz „Connecting…“, dann grünes „Connected“, Server-Version, Protokoll `v1`, Bridge „WebView2 bridge · daemon started by the Inspector“, Treiber `uia`, Capabilities als Chips; kein weißes Aufblitzen, kein Konsolenfenster
+- [ ] S5-01 `uix stop`, dann `Inspector` starten → Fenster „Uix Inspector“, kurz „Connecting…“, dann grünes „Connected“, Server-Version, Protokoll `v1`, Bridge „WebView2 bridge · daemon started by the Inspector“, Treiber `uia`, Capabilities als Chips (inkl. `pause`); kein weißes Aufblitzen, kein Konsolenfenster
 - [ ] S5-02 Optik hell/dunkel: Windows-Farbmodus umschalten → Seite folgt (Kontrast der Status-Pills und Chips gut lesbar); bei 150 % DPI scharf, Layout nicht abgeschnitten
 - [ ] S5-03 Bei offenem Inspector `uix stop` → rotes „Disconnected“ mit Grund, „Retrying in N s (without starting the daemon)“ zählt herunter; der Daemon wird **nicht** neu gestartet (`uix status` → not running)
 - [ ] S5-04 Danach „Reconnect“ klicken → Daemon startet, „Connected“; alternativ `uix daemon` in einem Terminal starten → der nächste automatische Versuch verbindet ohne Klick
@@ -108,7 +122,7 @@ Daemon-RPC-Host. Hier bleibt die Optik und der Dev-Workflow im Browser.
 
 ## S6 – Tree + Properties + Pick in der GUI
 Automatisch abgesichert: Baum-Zustand, Filter, Tastaturnavigation, Abbruch veralteter Property-Requests und Pick-Ablauf (Vitest);
-die echte `Uix.Inspector.exe` mit Pick über die Fake-Plattform (Pfad aufgeklappt, Properties, Selektor, Highlight, Abbruch;
+die echte `Uix.Inspector.exe` mit Pick über die Fake-Plattform (Pfad aufgeklappt, Properties, Selektor, Highlight, Abbruch, F2-Pause;
 `InspectorDesktopTests`); Hit-Test im Inspector-Fenster liefert einen Host-Prozess. Hier bleiben echte globale Hooks, Optik und Gefühl.
 Vorbereitung: WPF-TestApp offen, `Inspector` gestartet (Daemon startet automatisch).
 
@@ -117,7 +131,7 @@ Vorbereitung: WPF-TestApp offen, `Inspector` gestartet (Daemon startet automatis
 - [ ] S6-03 Schnell mit ↓ durch 20 Elemente blättern → das Property-Panel zeigt am Ende genau das ausgewählte Element (Name/AutomationId passen), kein Flackern alter Werte; Daemon-Log ohne Fehler
 - [ ] S6-04 Umschalter Control → Raw → Content → aufgeklappte Pfade bleiben offen, wo die Elemente in der neuen Ansicht vorkommen; Raw zeigt zusätzliche Panes
 - [ ] S6-05 Filter „Click“ → nur geladene Treffer samt Pfad, fett markiert, Zähler „n found“; nicht aufgeklappte Teile werden nicht durchsucht (Hinweis bei 0 Treffern); Filter leeren → normaler Baum
-- [ ] S6-06 „Pick“ → Statusleiste gelb „Move the mouse…“, beim Hovern über die TestApp `button · Click me #ClickTargetButton · Uix.TestApp.Wpf.exe`; Klick → Inspector kommt nach vorn, Pfad aufgeklappt, „Click me“ markiert und sichtbar, Properties geladen, Selektor im Editor (ab S7) `window[aid="MainWindow", process="Uix.TestApp.Wpf.exe"] > button[aid="ClickTargetButton"]` mit „unique“; Zähler der TestApp bleibt 0
+- [ ] S6-06 „Pick“ → Statusleiste gelb „Move the mouse…“, beim Hovern über die TestApp `button · Click me #ClickTargetButton · Uix.TestApp.Wpf.exe`; Klick → Inspector kommt nach vorn, Pfad aufgeklappt, „Click me“ markiert und sichtbar, Properties geladen, Selektor im Editor `window[aid="MainWindow", process="Uix.TestApp.Wpf.exe"] > button[aid="ClickTargetButton"]` mit „unique“; Zähler der TestApp bleibt 0
 - [ ] S6-07 „Copy“ im Selektor-Panel → „Copied“, Zwischenablage enthält genau den Selektor
 - [ ] S6-08 „Pick“, dann `Esc` → „Pick cancelled (Esc).“, kein Overlay, Hooks weg (normal klicken geht); „Pick“, dann in das Inspector-Fenster klicken → „Pick cancelled (clicked into the Inspector).“, nichts wird ausgewählt
 - [ ] S6-09 „Pick“, dann per Tab auf „Cancel pick“ und Leertaste → „Pick cancelled.“ (Mausklick auf den Button würde vom Picker geschluckt)
@@ -134,8 +148,7 @@ Automatisch abgesichert: Tokenizer/Highlighting-Klassen, Parse-Debounce und -Abb
 `>` → `>>`, Operator/Wert/` i`/`:nth`, EmptyModel), Out-of-Sync → Relink (Warnungen, Fehler, Abbruch durch Tippen), Generate (Vitest);
 die echte `Uix.Inspector.exe`: Pick → Editor + Panel exakt wie generiert, automatische Validierung mit Treffern pro Segment,
 Panel-Checkboxen schreiben den Text um, Validate, „Highlight all“, Treffer im Baum zeigen, Edit → „out of sync“ → Relink,
-„Generate selector“ (`InspectorDesktopTests`). Einmal im Browser gegen den echten Daemon und die WPF-TestApp geprüft (Rendering
-im Shadow Root, Relink mit `*=`, ` i`, `:nth`). Hier bleiben Optik, Tastatur-Gefühl, Timing und das CSP-Verhalten im WebView2.
+„Generate selector“ (`InspectorDesktopTests`). Hier bleiben Optik, Tastatur-Gefühl, Timing und das CSP-Verhalten im WebView2.
 Vorbereitung: WPF-TestApp offen, `Inspector` gestartet (Build, nicht `--dev-ws`, damit die CSP gilt).
 
 - [ ] S7-01 Editor ist farbig hervorgehoben (Rollen, `>`/`>>`, Keys, Operatoren, Strings, ` i`, `:nth(…)`, `uia::`), Rahmen/Cursor/Auswahl sichtbar, hell und dunkel; DevTools-Konsole (Debug-Build) ohne CSP-Fehler (CodeMirror-Styles kommen als adoptierte Stylesheets im Shadow Root)
@@ -155,7 +168,31 @@ Vorbereitung: WPF-TestApp offen, `Inspector` gestartet (Build, nicht `--dev-ws`,
 - [ ] S7-15 Lange Selektoren (mehrere Zeilen umgebrochen) bleiben lesbar, der Editor scrollt ab ~6 Zeilen; Panel und Properties sind bei kleinem Fenster per Scrollen erreichbar; 150 % DPI ohne abgeschnittene Bedienelemente
 
 ## S8 – Härtung
-_(noch keine Einträge)_
+Automatisch abgesichert: Worker pro Prozess (hängende WPF-App blockiert weder einen parallelen Aufruf an WinForms noch `>> …`;
+`UiaWorkerLaneDesktopTests`, `WorkerPoolTests`), Shutdown-Race (`DaemonRpcTests`), Pick-Budget für Pfad und Selektor
+(`PickerServiceTests`), verschachtelte `>>`-Kontexte (`SelectorMatcherTests` gegen `FakeTree`), F2-Logik (`PickerInputFilterTests`,
+`PickerServiceTests`, Vitest, `InspectorDesktopTests`), UIA2 (`UiaAutomation2DesktopTests`, `CliAutomationDesktopTests`), NFRs
+(`NfrDesktopTests`: Overlay p95 35 ms; `CliNfrDesktopTests`: Start ~310 ms, Leerlauf 69 MB). Hier bleiben echte Hooks, Menüs der
+Testmatrix und das Gefühl.
+
+- [ ] S8-01 **F2 mit echtem Menü:** Datei-Explorer öffnen, `uix pick`, über das Menüband/die Schaltfläche „Sortieren“ (bzw. Notepad „Datei“)
+  hovern, `F2` → Terminal `paused 3 s (F2)…`, Label des Rahmens zählt „Paused · 3 s … 2 s … 1 s · clicks go to the app“ herunter; währenddessen
+  auf „Sortieren“ klicken → das Menü **öffnet sich** (Klick erreicht die App); nach 3 s über einen Menüeintrag hovern → Rahmen um den
+  Eintrag, Klick → `picked: menuitem …` mit Selektor, der Klick wird geschluckt
+- [ ] S8-02 **F2 im Inspector:** „Pick“, über die TestApp hovern, `F2` → Statusleiste „Paused (F2) · picking resumes in 3/2/1 s“ mit
+  blauem Balken links und dem Hinweis „Clicks go to the app now…“; danach wieder die Hover-Anzeige, ohne die Maus zu bewegen
+- [ ] S8-03 `F2` im Explorer, während ein Pick läuft → Explorer startet **kein** Umbenennen (F2 wird geschluckt); zweimal `F2` im Abstand
+  von 2 s → Countdown beginnt neu bei 3; `Esc` während der Pause → „Pick cancelled (Esc).“, Rahmen weg
+- [ ] S8-04 **Hängende App:** WPF- und WinForms-TestApp offen, in der WPF-TestApp „UI 10 s einfrieren“, sofort danach im Inspector
+  `>> button[aid="OkButton"]` validieren → nach ~1 s „1 match“ mit Warnung `PartialResult … Uix.TestApp.Wpf.exe … did not respond`;
+  das WinForms-Fenster im Baum aufklappen und Properties wählen → sofort; „Pick“ über die WinForms-App → Rahmen folgt flüssig,
+  über der WPF-App erscheint kein neuer Rahmen (kein Hänger des Pickers)
+- [ ] S8-05 **UIA2:** `uix stop`, `uix daemon --automation uia2` in Terminal A → Log `UI Automation backend: UIA2 (managed)`; `uix status`
+  zeigt `uia2`; Inspector verbinden → Pick auf „Click me“ liefert denselben Selektor wie mit UIA3; Rechner/Explorer kurz hovern (Ergebnis
+  notieren, UIA2 kennt manche moderne Provider schlechter); danach `uix stop`
+- [ ] S8-06 Daemon-Log nach ≥ 60 s ohne Zugriff auf eine App → `UIA worker lane pNNN closed (idle)`; danach dieselbe App im Baum
+  aufklappen → funktioniert ohne Fehler
+- [ ] S8-07 Pause-Label bei 150 % DPI und am oberen Bildschirmrand lesbar, nicht abgeschnitten
 
 ## S9 – MCP
 _(noch keine Einträge)_
