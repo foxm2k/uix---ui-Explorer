@@ -61,6 +61,7 @@ filters    := '[' filter (',' filter)* ']'
 filter     := key op string [' i']     ; ' i' = case-insensitive
 key        := ident ('.' ident)*       ; Punkt-Namensräume reserviert (z. B. später "attr.data-testid")
 op         := '=' | '!=' | '=~' (Regex, .NET) | '*=' (enthält) | '^=' (beginnt) | '$=' (endet)
+                                       ; ab S11 zusätzlich '~=' (unscharf) mit optionalem Schwellwert: docs/SPEC-PHASE2.md §4.1/§4.2
 nth        := ':nth(' int ')'          ; 1-basiert, in Dokumentreihenfolge innerhalb des Kontexts
 ident      := [A-Za-z_][A-Za-z0-9_-]*
 string     := '"' … '"'                ; Escapes: \" \\ (jeder andere Backslash bleibt wörtlich, z. B. "\d+")
@@ -193,9 +194,10 @@ HighlightTarget { elementId?: string, rect?: Rect }                             
 SegmentResult   { index: int, text: string, candidates: int }
 Diagnostic      { severity: "error" | "warning", code: string, message: string, start: int, end: int }   // UTF-16-Offsets, end exklusiv
                 // code: SyntaxError | UnknownRole (warning) | UnknownKey | UnsupportedTech | InvalidRegex
-                //       | RegexTimeout (warning) | PartialResult (warning)
-FilterOp        = "eq" | "ne" | "regex" | "contains" | "prefix" | "suffix"
-ModelAttribute  { key, op: FilterOp, value, included: bool, caseInsensitive: bool, volatile?: bool }   // volatile: Generator meidet den Wert
+                //       | RegexTimeout (warning) | PartialResult (warning) | FuzzyLooksLikeRegex (warning, ab S11)
+FilterOp        = "eq" | "ne" | "regex" | "contains" | "prefix" | "suffix" | "fuzzy" (ab S11, `~=`)
+ModelAttribute  { key, op: FilterOp, value, included: bool, caseInsensitive: bool, volatile?: bool,    // volatile: Generator meidet den Wert
+                  threshold?: double }                                          // ab S11, nur bei "fuzzy": 0 < t ≤ 1, fehlt = 0.8
 ModelSegment    { elementId, included: bool, tech, role, nth?: int, attributes: ModelAttribute[] }
 SelectorModel   { segments: ModelSegment[] }                                    // Top-Level → Ziel
 TreeView        = "control" | "raw" | "content"                                 // Default "control"
@@ -220,7 +222,7 @@ TreeView        = "control" | "raw" | "content"                                 
 | `selector.validate` | `{ text, timeoutMs? = 5000 (1–60000), maxResults? = 100 (1–1000), highlight? = false }` | `{ count, truncated, durationMs, segments: SegmentResult[], matches: NodeSummary[], diagnostics: Diagnostic[], highlightId? }` |
 | `selector.generate` | `{ elementId }` | `{ text, unique: bool, alternatives: string[] (≤ 3), model: SelectorModel }` (Desktop-Wurzel → `InvalidParams`, > 5 s → `Timeout`) |
 | `selector.model` | `{ elementId, text? }` | `{ model: SelectorModel, diagnostics: Diagnostic[] }` (ohne `text`: die generierte Auswahl) |
-| `selector.build` | `{ model: SelectorModel }` (≤ 256 Segmente, `nth` ≥ 1) | `{ text, diagnostics: Diagnostic[] }` (`elementId` der Segmente wird hier nicht geprüft) |
+| `selector.build` | `{ model: SelectorModel }` (≤ 256 Segmente, `nth` ≥ 1, bei `fuzzy` `threshold` 0 < t ≤ 1 mit ≤ 3 Nachkommastellen, sonst ignoriert) | `{ text, diagnostics: Diagnostic[] }` (`elementId` der Segmente wird hier nicht geprüft) |
 
 **Notifications (Server → Client, nur an den Client, der `picker.start` aufgerufen hat):** `picker.hover { node }`, `picker.picked { node, ancestors: NodeSummary[], selector?, unique?, model? }` (`ancestors` = Control-View-Pfad wie `tree.ancestors`, leer, wenn er nicht ermittelbar war; `selector`/`unique`/`model` wie `selector.generate`, fehlen, wenn die Generierung scheitert; Pfad und Selektor teilen sich ein Budget von 3 s, danach kommt der Pick ohne sie – er gilt trotzdem), `picker.cancelled { reason: "user" | "request" | "shutdown" }`, `picker.paused { durationMs: int }` (ab S8: `F2`, §3; danach folgt wieder `picker.hover`, sobald ein Element unter der Maus liegt)
 
@@ -251,7 +253,8 @@ Parameterlose Methoden akzeptieren `{}` oder fehlende `params`. `picker.cancel` 
 - `AccessDenied`: `tree.children` auf ein Element eines Prozesses mit höherer Integritätsstufe (UIPI, z. B. „als Administrator“ gestartet); die Meldung enthält den Hinweis, den Daemon erhöht zu starten.
 
 `system.hello` meldet ab S2 die Capabilities `picker`, `tree` und `properties`, ab S3 zusätzlich `selectors` und `highlight`, ab S4 `generator`,
-ab S8 `pause` (`picker.paused`), ab S10 `screenshot` (`element.screenshot`) und mit `--automation uia2` außerdem `uia2`.
+ab S8 `pause` (`picker.paused`), ab S10 `screenshot` (`element.screenshot`), ab S11 `fuzzy` (Operator `~=`, `FilterOp.fuzzy`) und mit
+`--automation uia2` außerdem `uia2`.
 
 ## 7. Phase 1.5 – MCP-Server (umgesetzt in S9)
 ### 7.1 Umfang
@@ -292,7 +295,7 @@ ab S8 `pause` (`picker.paused`), ab S10 `screenshot` (`element.screenshot`) und 
   `First 20 of 312 matches`, Kandidaten pro Segment, „No match: the first segment with 0 candidates …“).
 - **Fehler:** Protokollfehler werden zu `isError: true` mit Code-Name und nächstem Schritt (`ElementStale: … look it up again`,
   `Timeout: … retry later`, `PickerBusy`, `AccessDenied` mit Hinweis). `SelectorSyntax` liefert die Diagnosen von `selector.parse` mit
-  Position, einer Caret-Zeile unter dem Selektor und der Kurzreferenz der Syntax. Semantische Fehler (`UnknownKey`, `InvalidRegex`, …)
+  Position, einer Caret-Zeile unter dem Selektor und der Kurzreferenz der Syntax (ab S11 mit `~=` und Schwellwert). Semantische Fehler (`UnknownKey`, `InvalidRegex`, …)
   ergeben das normale Validate-Ergebnis mit `isError: true`.
 - **Annotations:** `readOnlyHint: true` für alle Tools außer `uix_pick` (auch `uix_element_screenshot`) (Highlights verändern keine App); `destructiveHint: false`,
   `openWorldHint: false`. Die `instructions` von `initialize` erklären Ablauf, `elementId`s und Grenzen (< 4096 Zeichen).

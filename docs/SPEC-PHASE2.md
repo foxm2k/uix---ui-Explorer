@@ -1,5 +1,5 @@
 # SPEC – Uix Phase 2 (Screenshots, Fuzzy, Anker, Python-Client)
-Status: v0.2 · 2026-11-29 · S10 umgesetzt · verbindlich für Phase 2, ergänzt `SPEC.md` (v0.7). Bei Widerspruch gilt für Phase-2-Themen dieses Dokument;
+Status: v0.3 · 2026-11-29 · S10 und S11 umgesetzt · verbindlich für Phase 2, ergänzt `SPEC.md` (v0.7). Bei Widerspruch gilt für Phase-2-Themen dieses Dokument;
 alles, was hier nicht geändert wird, gilt unverändert aus `SPEC.md`. Am Ende von Phase 2 wird der Inhalt in `SPEC.md` übernommen.
 
 ## 1. Umfang
@@ -141,14 +141,22 @@ nth, key, ident, string, int    wie v1
 - **Score:** `s = 1 − d / max(|a|, |b|)` mit `d` = OSA-Damerau-Levenshtein-Distanz (Einfügen, Löschen, Ersetzen, Vertauschen
   benachbarter Zeichen) über **Unicode-Codepoints** der normalisierten Werte; zwei leere Werte ergeben 1.0. Treffer, wenn `s ≥ t`.
 - **Normalisierung** (beide Seiten): NFC, Leerraum an den Enden entfernt, Leerraumfolgen im Inneren zu einem Leerzeichen; mit ` i`
-  zusätzlich invariantes Kleinschreiben pro Codepoint. Akzente werden nicht entfernt.
+  zusätzlich invariantes Kleinschreiben pro Codepoint. Akzente werden nicht entfernt. Leerraum = `char.IsWhiteSpace` bzw.
+  `Rune.IsWhiteSpace` (wie im Parser); einzelne Surrogates (nicht NFC-normalisierbar) werden als U+FFFD verglichen, ohne Fehler.
 - Fehlende Attribute gelten wie in v1 als leerer String (`[name~="x"]` trifft sie also nicht).
-- **Kosten:** Banded-Berechnung mit Abbruch: Aus `t` folgt die maximal erlaubte Distanz `k = ⌊(1 − t) · max(|a|, |b|)⌋`; ist der
-  Längenunterschied größer als `k`, wird gar nicht gerechnet. Sind nach der Normalisierung beide Werte länger als 1024 Codepoints, wird nur
+- **Kosten:** Banded-Berechnung mit Abbruch: Aus `t` folgt die maximal erlaubte Distanz `k = ⌊(1 − t) · max(|a|, |b|)⌋` (dezimal
+  gerechnet: `(1 − 0.8) · 10` ist genau 2, ein Score von genau `t` trifft also); ist der Längenunterschied größer als `k`, wird gar
+  nicht gerechnet. Vor dem Band prüft eine Untergrenze über Zeichenhäufigkeiten (64 Buckets, `d ≥ max(|A − B|, |B − A|)`), die die
+  meisten unähnlichen Werte in O(n) verwirft; die Zeile bricht ab, sobald ihr Minimum `k` übersteigt. Bekannte Grenze: Ist nur
+  **eine** Seite sehr lang und der Schwellwert sehr niedrig, ist ein einzelner Vergleich O(n · k) und nicht abbrechbar (z. B. ein
+  1-MB-Name gegen einen 1024-Zeichen-Wert mit `0.001`); in UIA-Bäumen praktisch nicht relevant, `timeoutMs` greift danach. Sind nach der Normalisierung beide Werte länger als 1024 Codepoints, wird nur
   auf Gleichheit geprüft. `~=` wird nie an UIA delegiert (wie Regex/`*=`); die Rolle und exakte Filter desselben Segments schon.
 - **Warnung `FuzzyLooksLikeRegex`** (Checker in `Uix.Core`, Position = Operator): der Wert beginnt mit `^`, endet mit `$` oder enthält
   `\d`, `\w`, `\s`, `.*`, `.+` oder `(?` – vermutlich war `=~` gemeint.
 - Der Generator erzeugt nie `~=`. Es gibt keinen Score pro Treffer im Ergebnis.
+- **Umsetzung (S11):** `FuzzySimilarity` in `Uix.Core` (Normalisierung, OSA mit Band, `IsMatch`); der Parser speichert den
+  geschriebenen Schwellwert (`Filter.Threshold`, `null` = Default), der Formatter lässt 0.8 weg. Kulturunabhängig: Parsen per
+  `CultureInfo.InvariantCulture`, `"0,75"` ist ein Syntaxfehler.
 
 ### 4.3 Räumliche Anker (S12a)
 **Geometrie** (Rechtecke halboffen, physische Pixel; `C` = Kandidat, `A` = Anker; Toleranz 2 px):
@@ -203,6 +211,9 @@ nth, key, ident, string, int    wie v1
 ```
 FilterOp          += "fuzzy"                                   (S11)
 ModelAttribute    += threshold?: double                        (S11; fehlt = 0.8; nur bei op "fuzzy")
+                                                               (selector.model: ein geschriebenes 0.8 erscheint als „fehlt“;
+                                                               selector.build: bei "fuzzy" 0 < t ≤ 1 mit ≤ 3 Nachkommastellen,
+                                                               sonst InvalidParams; bei anderen Operatoren ignoriert)
 ModelSegment      += anchors?: ModelAnchor[]                   (S12a)
 ModelAnchor        { relation: SpatialRelation, selector: string, maxDistance?: int, included: bool, elementId? }
 SpatialRelation    = "rightOf" | "leftOf" | "above" | "below" | "near"
@@ -239,7 +250,9 @@ SpatialRelation    = "rightOf" | "leftOf" | "above" | "below" | "near"
 ## 8. Inspector
 - **S10:** Screenshot-Vorschau im Detail-Panel (§3.5).
 - **S11:** Tokenizer (`selectorTokens.ts`) kennt `~=` und den Schwellwert; das Attribut-Panel bietet `~=` in der Operator-Auswahl und
-  zeigt bei `fuzzy` ein Zahlenfeld für den Schwellwert (0.05er-Schritte, leer = 0.8).
+  zeigt bei `fuzzy` ein Zahlenfeld für den Schwellwert (0.05er-Schritte, leer = 0.8). `~=` erscheint nur mit Capability `fuzzy` (oder
+  wenn das Attribut es schon nutzt, z. B. nach „Relink“); ein Wechsel auf einen anderen Operator entfernt den Schwellwert aus dem
+  Modell. Halb getippte Werte („0.“) bleiben nur im Feld, ins Modell gehen nur gültige.
 - **S12a:** Tokenizer kennt `:<relation>(…)` mit verschachteltem Anker-Selektor (nachsichtig wie bisher, Semantik nur vom Daemon).
 - **S12b:** Attribut-Panel zeigt pro Segment die Anker (Checkbox, Relation, Anker-Text, `maxDistance`, Entfernen) und „Pick anchor“:
   Picker starten → `selector.anchor { elementId: Segment-Element, anchorElementId: gepickt, contextElementId: voriges verwendetes

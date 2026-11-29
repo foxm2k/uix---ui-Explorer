@@ -245,3 +245,22 @@ Vitest). Die Pixel-Tests starten die WPF-TestApp mit `--software-rendering` (sie
   Modell an)
 - [ ] S10-07 Minimierte TestApp: `uix screenshot <e:N des Buttons> -o x.png` → `NotCapturable … offscreen …` (Exit 1), kein Hänger
 
+
+## S11 – Unscharfe Treffer (`~=`)
+Automatisch abgesichert: Score, Normalisierung (NFC, Leerraum, ` i`, Codepoints, einzelne Surrogates), OSA-Band gegen die volle
+Matrix (Zufallstest), Schwellwert-Arithmetik (genau 0.8 trifft), > 1024-Codepoint-Regel und das NFR-Budget (10 000 Vergleiche à 64
+Zeichen ≤ 100 ms) in `FuzzySimilarityTests`; Grammatik, Fehlerpositionen, kanonische Form, `FuzzyLooksLikeRegex` und Matcher gegen
+`FakeTree` (`FuzzySelectorTests`), Modell/Relink/Build (`SelectorModelTests`, `GeneratorRpcTests`), `selector.parse/validate`
+über die Pipe (`SelectorRpcTests`), Contract (`SerializationContractTests`), MCP-Kurzreferenz (`McpServerTests`), `uix validate`
+mit Tippfehler-/Umlautvarianten, Schwellwert und ` i` gegen die echte WPF-TestApp (`CliSelectorDesktopTests`), Tokenizer, Panel-Logik
+und Capability (Vitest) sowie Operator-Auswahl und Schwellwertfeld im Inspector (`InspectorDesktopTests`).
+
+- [ ] S11-01 **Editor-Optik:** Im Inspector `window[process="Uix.TestApp.Wpf.exe"] >> button[name~="Speicern" 0.7 i]` tippen →
+  `~=` ist als Operator, `0.7` als Zahl und `i` als Flag eingefärbt (wie bei `:nth(…)` bzw. ` i`), keine roten Marker; „Validate“ → 1 Treffer
+- [ ] S11-02 **Warnung:** `… >> button[name~="^Speichern$"]` tippen → gelbe Wellenlinie unter `~=` mit „Did you mean '=~'?“
+- [ ] S11-03 **Panel:** Button „Speichern“ picken, im Attribut-Panel bei `name` den Operator `~=` wählen → daneben erscheint ein
+  Zahlenfeld (leer, Platzhalter 0.8); Pfeiltasten/Spinner ändern in 0.05-Schritten, „0.“ lässt sich ohne Zurückspringen weitertippen;
+  zurück auf `=` → das Feld verschwindet, der Text enthält keinen Schwellwert mehr. Hell/Dunkel-Modus: Feld lesbar, Tabelle nicht breiter
+  als das Panel
+- [ ] S11-04 **Claude Code:** Prompt „Finde in der Uix-TestApp den Button ‚Ubernehmen‘, auch wenn ich mich vertippt habe“ → Claude nutzt
+  `~=` (aus der Kurzreferenz) und findet die zwei Buttons „Übernehmen“

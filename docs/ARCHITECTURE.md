@@ -92,7 +92,8 @@ MCP-Test-Client (`tests/Shared/Mcp`) prüft stdout Byte für Byte.
 sealed record SelectorAst(IReadOnlyList<Step> Steps);               // LeadingDescendant = Steps[0].Combinator == Descendant
 sealed record Step(Combinator Combinator, Segment Segment);          // Combinator: Child | Descendant
 sealed record Segment(string? Tech, string Role, IReadOnlyList<Filter> Filters, int? Nth, TextSpan Span, TextSpan RoleSpan, TextSpan? TechSpan);
-sealed record Filter(string Key, FilterOp Op, string Value, bool CaseInsensitive, TextSpan Span, TextSpan KeySpan, TextSpan ValueSpan);
+sealed record Filter(string Key, FilterOp Op, string Value, bool CaseInsensitive, TextSpan Span, TextSpan KeySpan, TextSpan ValueSpan,
+                     double? Threshold = null, TextSpan OpSpan = default);   // ab S11: Schwellwert von ~= (null = 0.8), Operator-Position
 ```
 - `Tech`, `Role` und `Key` sind Strings. `Tech == null` heißt „erben“ (beim ersten Segment der Default-Tech der `DriverRegistry`, `uia`).
   `Role == "*"` steht für jede Rolle.
@@ -127,6 +128,14 @@ interface INode
   gar nicht vor).
 - **Regex:** `Regex` mit `CultureInvariant` und Match-Timeout (`MatchOptions.RegexTimeout`, 200 ms). Nach dem ersten Timeout gilt der
   Filter für den Rest der Auswertung als „kein Treffer“, so sind die Kosten pro Regex-Filter begrenzt.
+- **Fuzzy `~=` (ab S11, SPEC-PHASE2 §4.2):** `FuzzySimilarity` – `Normalize` (NFC nur, wenn ein Zeichen ≥ U+0300 vorkommt; darunter ist
+  Text immer NFC; Leerraum trimmen/zusammenfassen; ` i` = `Rune.ToLowerInvariant`) liefert Codepoint-Arrays, `IsMatch` rechnet
+  `k = ⌊(1 − t) · max⌋` dezimal, verwirft per Längen- und Häufigkeits-Untergrenze (64 Buckets) und rechnet sonst die OSA-Distanz im
+  Band `|i − j| ≤ k` mit Zeilen-Abbruch (drei rotierende Zeilen in einem Thread-Puffer, über `int[]` statt Spans, damit auch der
+  Debug-Build schnell bleibt). `CompiledFilter` normalisiert den Filterwert einmal. `~=` wird nie delegiert (der UIA-Treiber
+  delegiert nur case-sensitives `=`). Der Checker meldet `FuzzyLooksLikeRegex` am Operator. `Uix.Core` baut mit `Optimize=true`
+  (wie `Uix.Platform.Windows`), die heißen Methoden tragen `AggressiveOptimization`: Debug ohne Optimierung brauchte ~60 ms der
+  100 ms für 10 000 Vergleiche, optimiert ~30 ms ab dem ersten Aufruf.
 - **UIA-Treiber (`UiaSelectorDriver`, `UiaNode`):** `>` nutzt die gecachten Control-View-Kinder (wie `tree.children`, ohne
   Integritätsprüfung). `>>` ist ein CacheRequest über `Element | Descendants` mit der Suchbedingung als `TreeFilter`
   (`IsControlElement` + ControlType der Rolle + case-sensitive `=`-Filter auf `aid/name/class/fw`) und den Summary-Properties: ein
@@ -307,7 +316,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S8 Härtung (DoD Phase 1)** | Worker pro Prozess, Shutdown-Race, Pick-Budget, verschachtelte `>>`, UIA2-Option, F2-Pause, NFR-Messungen, Doku-Abgleich | DoD Phase 1 (manueller Endtest) |
 | ✅ | **S9 MCP (Phase 1.5)** | `Uix.Mcp`, `uix mcp`, Tool-Schemas aus dem Export, `.mcp.json` | AK-M1, AK-M2 |
 | ✅ | **S10 Element-Screenshots** | Bildschirm-Aufnahme in `Uix.Platform.Windows` (BitBlt mit `CAPTUREBLT`, `StretchBlt`/`HALFTONE`), eigener PNG-Encoder (`ZLibStream`, CRC-32), Overlays per `WDA_EXCLUDEFROMCAPTURE` ausgeschlossen, `element.screenshot` + `NotCapturable`, `uix screenshot`, MCP-Tool `uix_element_screenshot` (`ImageContent`), Vorschau im Inspector | Encoder-/Clipping-Unit-Tests, Desktop-Farbflächen- und Overlay-Ausschluss-Test, CLI-Test, MCP-Test, Vitest; AK-S1…S3 |
-| ⬜ | **S11 Fuzzy Matching** | `~=` mit Schwellwert in Parser/Formatter/Checker/Matcher (test-first gegen `FakeTree`), OSA-Score mit Band, `FilterOp.fuzzy` + `threshold` im Modell, Tokenizer und Attribut-Panel, MCP-Syntaxreferenz | Core-, Contract-, Vitest- und Inspector-Desktop-Tests; AK-F1, AK-F2 |
+| ✅ | **S11 Fuzzy Matching** | `~=` mit Schwellwert in Parser/Formatter/Checker/Matcher (test-first gegen `FakeTree`), OSA-Score mit Band, `FilterOp.fuzzy` + `threshold` im Modell, Tokenizer und Attribut-Panel, MCP-Syntaxreferenz | Core-, Contract-, Vitest- und Inspector-Desktop-Tests; AK-F1, AK-F2 |
 | ⬜ | **S12a Anker: Engine, Protokoll, CLI, Generator** | `INode`-Rechteck, Anker-Pseudos in Parser/Matcher (Abstandssortierung, Warnungen), UIA-Key `labeledby`, Generator-Schritt 4b, `selector.anchor`, `SegmentResult.anchors`, `uix validate`-Ausgabe, Tokenizer, Formular in den TestApps | Core-Tests (`FakeTree` mit Rechtecken), Driver-/CLI-Desktop-Tests, AK3-Audit; AK-A1 |
 | ⬜ | **S12b Anker: Inspector** | Anker im Attribut-Panel, „Pick anchor“ über `selector.anchor`, Anker-Zählung im Validate-Ergebnis | Vitest gegen `fakeDaemon`, Inspector-Desktop-Test mit Fake-Picker; AK-A2 |
 | ⬜ | **S13 Python-Client** | `python/` (`uix-client`, Import `uix`), Codegen in `tools/SchemaExport`, `ctypes`-Overlapped-Pipe, Autostart, typisierte Exceptions, `$/cancelRequest`, `wait_for`/`wait_for_gone`, opt-in `uix.pytest` | `unittest` gegen `TestDaemon` und TestApp (aus .NET-Tests gestartet), Contract-Test der generierten Typen; AK-P1, AK-P2 |
@@ -318,6 +327,29 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 - **Leitplanken:** `protocolVersion` bleibt 1, neue Funktionen als Capabilities (`screenshot`, `fuzzy`, `spatial`); Clients tolerieren
   unbekannte Enum-Werte und Diagnose-Codes. Fuzzy und Anker liegen treiberneutral in `Uix.Core` (Invarianten 1/2); `labeledby` ist
   UIA-Vokabular. Der manuelle Endtest des Users findet gesammelt am Ende von Phase 2 statt (zusammen mit dem offenen Endtest von Phase 1).
+
+### Übergabe (Stand nach S11 · 2026-11-29)
+- **Stand:** S11 (unscharfe Treffer `~=`) ist fertig und committet. Automatisierte Tests: .NET Unit/Contract 678, Desktop/CLI 115
+  (sequenziell; neu: `uix validate` mit `~=` gegen die WPF-TestApp, Operator/Schwellwert im Inspector), Web (Vitest) 194; `dotnet
+  build` und `npm run lint` warnungsfrei, `tools/SchemaExport --check` aktuell. Review per Sub-Agent gegen `CLAUDE.md`/`SPEC-PHASE2.md`:
+  keine Blocker; behoben (mit Regressionstests): (1) das Schwellwertfeld übernahm beim Segmentwechsel einen halb getippten Entwurf
+  (`key` pro Segment), (2) `00.5`/`01` wurden still akzeptiert – jetzt Syntaxfehler gemäß Grammatik `digit ['.' digit{1,3}]` (Parser
+  und `parseThreshold`), (3) ein einzelnes Surrogate schaltete NFC für den ganzen Wert ab (jetzt erst U+FFFD, dann NFC).
+  **Als Nächstes:** S12a (Anker: Engine, Protokoll, CLI, Generator; `docs/SPEC-PHASE2.md` §4.3, §4.4, §5.1, §6).
+- **Entscheidungen S11:** (a) **`FuzzySimilarity` in `Uix.Core`** (treiberneutral), Matcher normalisiert den Filterwert einmal pro
+  Auswertung; `~=` wird nie delegiert. (b) **`k` dezimal** (`(1 − 0.8) · 10` ist in `double` 1.999…). (c) **Vorfilter:** Längen- und
+  Häufigkeits-Untergrenze vor dem Band; NFC-Prüfung nur, wenn ein Zeichen ≥ U+0300 vorkommt (darunter ist Text immer NFC, vom Review
+  gegen die Unicode-Daten geprüft). (d) **`Optimize=true` für `Uix.Core`** plus `AggressiveOptimization` (Debug brauchte ~60 der 100 ms
+  des NFR, optimiert ~30 ms). (e) **Modell:** geschriebenes 0.8 → `threshold` fehlt; `selector.build` prüft den Schwellwert bei `fuzzy`
+  (`InvalidParams`) und ignoriert ihn sonst; der Generator erzeugt nie `~=`. (f) **Inspector:** `~=` nur mit Capability `fuzzy` (oder wenn
+  schon genutzt), unbekannte Operatoren bleiben in der Auswahl stehen (§2), Operatorwechsel entfernt den Schwellwert, das Feld hält
+  halb getippte Werte lokal. `TestDaemon` meldet `fuzzy`.
+- **Offen nach S11:** (1) Nur manuell: Editor-Optik, Warnung, Feldverhalten, Claude Code mit `~=` (`docs/manual-tests.md`
+  S11-01…04). (2) Ein Vergleich mit nur einer sehr langen Seite und sehr niedrigem Schwellwert ist nicht abbrechbar (SPEC-PHASE2
+  §4.2). (3) **Flaky:** Die Hänger-Timing-Tests in `Uix.Driver.Uia.Tests` (`UiaSelectorDesktopTests.A_hung_app_is_skipped…`,
+  `UiaWorkerLaneDesktopTests.Hung_app_does_not_block…`) überschreiten im Modul-Lauf derzeit ihr 2-s-Budget (~6–8 s), isoliert bzw. als
+  Klasse grün – auch auf dem unveränderten Stand nach S10 (Gegenprobe im Worktree), also keine S11-Regression; vermutlich
+  Reihenfolge/Zustand zwischen den Hänger-Tests, in S12a untersuchen.
 
 ### Übergabe (Stand nach S10 · 2026-11-29)
 - **Stand:** S10 (Element-Screenshots) ist fertig und committet. Automatisierte Tests: .NET 694 (Unit/Contract 581, davon 44 in
