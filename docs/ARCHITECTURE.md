@@ -32,12 +32,13 @@ src/
   Uix.Core/              net10.0          Selector-AST, Parser, Formatter, Matcher, Generator, SelectorModel, INode/IDriver
                                           – KEIN Windows/FlaUI/COM
   Uix.Driver.Uia/        net10.0-windows  FlaUI-Adapter (UIA3; UIA2 über denselben Adapter), UIA-Vokabular, WorkerPool
-  Uix.Platform.Windows/  net10.0-windows  Overlay-Fenster, Low-Level-Hooks, DPI, P/Invoke via CsWin32
+  Uix.Platform.Windows/  net10.0-windows  Overlay-Fenster, Low-Level-Hooks, DPI, P/Invoke via CsWin32; ab S10 Bildschirm-Aufnahme
+                                          (`Capture/`) sowie PNG-Encoder und Box-Filter (`Imaging/`, plattformneutraler Code)
   Uix.Protocol/          net10.0          DTOs, Methodennamen, Fehlercodes, UixJson.Options = Single Source of Truth
   Uix.Daemon/            net10.0-windows  Pipe-Server, Dispatch, Thread-Modell, Handle-Registry, Discovery
   Uix.Client/            net10.0          .NET-Client: Discovery, Autostart, NDJSON-Verbindung (für CLI, Inspector-Shell, MCP)
   Uix.Mcp/               net10.0          MCP-Server (S9, §11): McpHost, Tools, DaemonGateway; nur Uix.Client + Uix.Protocol + MCP-SDK
-  Uix.Cli/               net10.0-windows  uix.exe: `daemon`, `pick`, `tree`, `validate`, `highlight`, `mcp`
+  Uix.Cli/               net10.0-windows  uix.exe: `daemon`, `pick`, `tree`, `validate`, `highlight`, `screenshot`, `mcp`
   Uix.Inspector/         net10.0-windows  WPF-Shell mit WebView2, dumme Bridge Pipe ↔ postMessage, optional Dev-WebSocket (§10)
   inspector-web/         Vite + React + TypeScript (ab S6/S7: CodeMirror 6, TanStack Virtual)
 protocol/schema/         exportiertes JSON Schema (protocol.schema.json) + Methodenliste (methods.json), eingecheckt
@@ -305,7 +306,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S7 Editor + Attribut-Panel** | CodeMirror-Sprache mit Diagnosen und Segment-Ergebnissen, Validate/Highlight/Kopieren, Attribut-Panel (Panel → Text live, „Neu verknüpfen“) | AK4, AK7 |
 | ✅ | **S8 Härtung (DoD Phase 1)** | Worker pro Prozess, Shutdown-Race, Pick-Budget, verschachtelte `>>`, UIA2-Option, F2-Pause, NFR-Messungen, Doku-Abgleich | DoD Phase 1 (manueller Endtest) |
 | ✅ | **S9 MCP (Phase 1.5)** | `Uix.Mcp`, `uix mcp`, Tool-Schemas aus dem Export, `.mcp.json` | AK-M1, AK-M2 |
-| ⬜ | **S10 Element-Screenshots** | Bildschirm-Aufnahme in `Uix.Platform.Windows` (BitBlt mit `CAPTUREBLT`, `StretchBlt`/`HALFTONE`), eigener PNG-Encoder (`ZLibStream`, CRC-32), Overlays per `WDA_EXCLUDEFROMCAPTURE` ausgeschlossen, `element.screenshot` + `NotCapturable`, `uix screenshot`, MCP-Tool `uix_element_screenshot` (`ImageContent`), Vorschau im Inspector | Encoder-/Clipping-Unit-Tests, Desktop-Farbflächen- und Overlay-Ausschluss-Test, CLI-Test, MCP-Test, Vitest; AK-S1…S3 |
+| ✅ | **S10 Element-Screenshots** | Bildschirm-Aufnahme in `Uix.Platform.Windows` (BitBlt mit `CAPTUREBLT`, `StretchBlt`/`HALFTONE`), eigener PNG-Encoder (`ZLibStream`, CRC-32), Overlays per `WDA_EXCLUDEFROMCAPTURE` ausgeschlossen, `element.screenshot` + `NotCapturable`, `uix screenshot`, MCP-Tool `uix_element_screenshot` (`ImageContent`), Vorschau im Inspector | Encoder-/Clipping-Unit-Tests, Desktop-Farbflächen- und Overlay-Ausschluss-Test, CLI-Test, MCP-Test, Vitest; AK-S1…S3 |
 | ⬜ | **S11 Fuzzy Matching** | `~=` mit Schwellwert in Parser/Formatter/Checker/Matcher (test-first gegen `FakeTree`), OSA-Score mit Band, `FilterOp.fuzzy` + `threshold` im Modell, Tokenizer und Attribut-Panel, MCP-Syntaxreferenz | Core-, Contract-, Vitest- und Inspector-Desktop-Tests; AK-F1, AK-F2 |
 | ⬜ | **S12a Anker: Engine, Protokoll, CLI, Generator** | `INode`-Rechteck, Anker-Pseudos in Parser/Matcher (Abstandssortierung, Warnungen), UIA-Key `labeledby`, Generator-Schritt 4b, `selector.anchor`, `SegmentResult.anchors`, `uix validate`-Ausgabe, Tokenizer, Formular in den TestApps | Core-Tests (`FakeTree` mit Rechtecken), Driver-/CLI-Desktop-Tests, AK3-Audit; AK-A1 |
 | ⬜ | **S12b Anker: Inspector** | Anker im Attribut-Panel, „Pick anchor“ über `selector.anchor`, Anker-Zählung im Validate-Ergebnis | Vitest gegen `fakeDaemon`, Inspector-Desktop-Test mit Fake-Picker; AK-A2 |
@@ -317,6 +318,32 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 - **Leitplanken:** `protocolVersion` bleibt 1, neue Funktionen als Capabilities (`screenshot`, `fuzzy`, `spatial`); Clients tolerieren
   unbekannte Enum-Werte und Diagnose-Codes. Fuzzy und Anker liegen treiberneutral in `Uix.Core` (Invarianten 1/2); `labeledby` ist
   UIA-Vokabular. Der manuelle Endtest des Users findet gesammelt am Ende von Phase 2 statt (zusammen mit dem offenen Endtest von Phase 1).
+
+### Übergabe (Stand nach S10 · 2026-11-29)
+- **Stand:** S10 (Element-Screenshots) ist fertig und committet. Automatisierte Tests: .NET 694 (Unit/Contract 581, davon 44 in
+  `Uix.Mcp.Tests`; Desktop/CLI 113, sequenziell, keine übersprungen), Web (Vitest) 162; alle grün, `dotnet build` und `npm run lint`
+  warnungsfrei, `tools/SchemaExport --check` aktuell. Review per Sub-Agent gegen `CLAUDE.md`/`SPEC-PHASE2.md`: keine Blocker; behoben (je
+  mit Regressionstest, wo prüfbar): (1) `uix screenshot` mit Syntaxfehler endete mit Exit 2 statt 1, (2) ein Kindfenster eines anderen
+  Prozesses im Fenster des Elements (WebView2, UWP-CoreWindow unter ApplicationFrameHost) galt als Verdeckung – jetzt zählt auch der
+  Besitzer des Top-Level-Fensters (`WindowProbe.ProcessIdsAt`, `GetAncestor(GA_ROOT)`), (3) ein später verweigertes
+  `WDA_EXCLUDEFROMCAPTURE` (Pool-Overlays entstehen bei Bedarf) wird jetzt im Moment des Fehlers geloggt
+  (`HighlightOverlay.CaptureExclusionRefused`), (4) höchstens eine Aufnahme gleichzeitig (bis ~0,5 GB bei 8192²), (5) nicht
+  schreibbares `--out` ergibt Exit 1 statt Absturz, (6) „Refresh“ im Inspector nimmt das gezeigte Element auf.
+  **Als Nächstes:** S11 (Fuzzy `~=`, `docs/SPEC-PHASE2.md` §4.2).
+- **Entscheidungen S10:** (a) **Bildschirm statt Fenster:** GDI-`BitBlt` vom Bildschirm-DC (`CAPTUREBLT`) – zeigt, was der User sieht,
+  spricht die Ziel-App nie an; Verdeckung wird nur gemeldet (`occluded`). (b) **Overlays per `WDA_EXCLUDEFROMCAPTURE`** auf jedem
+  Overlay-Fenster: wirkt mit Color-Key-Rahmen und Alpha-Label (Desktop-Test mit Gegenprobe); kein Hide/`DwmFlush`-Fallback nötig.
+  (c) **Eigener Box-Filter statt `StretchBlt`/`HALFTONE`** (verschob einfarbige Flächen um bis zu 18 Stufen). (d) **Eigener PNG-Encoder**
+  (`ZLibStream`, CRC-32, adaptive Filter) statt WIC/System.Drawing: keine Abhängigkeit, kein COM, deterministisch; dafür
+  `Optimize=true` für `Uix.Platform.Windows` (Debug-Build sonst > 300 ms für Full HD). (e) **`structuredContent` ohne `data`** bei
+  `uix_element_screenshot` (bewusste Ausnahme von S9 (c)); Text vor dem `ImageContent`. (f) **Inspector:** Vorschau automatisch zur
+  Auswahl (480 px, Abbruch wie Properties), nur mit Capability `screenshot`; `data:`-URL unter der unveränderten CSP.
+  (g) **TestApp:** Farbfläche `ColorSwatch` (Label mit vier Rechtecken – Panels/Shapes haben keinen Automation-Peer) und
+  `--software-rendering`, weil hardware-gerenderter WPF-Inhalt in automatisierten Sitzungen weiß war (auch per `PrintWindow`).
+- **Offen nach S10:** (1) Nur manuell prüfbar: DPI 100/150 % auf zwei Monitoren, hardware-gerenderte WPF-Apps, Nebenwirkung im
+  Snipping Tool, Bild kommt in Claude Code beim Modell an (`docs/manual-tests.md` S10-01…07). (2) HDR-Monitore/DRM nur dokumentiert.
+  (3) Nach einem Pick kann der nach vorn geholte Inspector das Element verdecken (Hinweis + „Refresh“); ein Abwarten der Aktivierung
+  wäre möglich, ist aber nicht umgesetzt. (4) Abbruch wirkt zwischen Aufnahme und Kodierung, nicht mitten im Kodieren einer großen Fläche.
 
 ### Übergabe (Stand nach S9 · 2026-11-29)
 - **Stand:** S1–S9 sind fertig und committet; Phase 1 und Phase 1.5 sind automatisiert abgeschlossen. Automatisierte Tests: Unit/Contract
@@ -549,3 +576,38 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   (`.mcp.json`). Die Inline-Task `UixMirrorInUse` prüft vorher jede Datei auf exklusiven Zugriff: Ist eine gesperrt (`uix mcp` oder
   der davon gestartete Daemon läuft), bleibt der Spiegel als Ganzes unverändert (Meldung, kein Fehler), damit nie alte und neue
   Assemblies gemischt werden. `-p:SkipMcpMirror=true` überspringt ihn.
+
+## 12. Element-Screenshots (ab S10)
+```
+ RPC element.screenshot ─ DaemonRpcTarget (Parameter) ─ ScreenshotService (Daemon, plattformneutral)
+        ├ IElementService.DescribeAsync ── Lane des Element-Prozesses (frisches Rechteck, isOffscreen)
+        ├ Padding, Clip am virtuellen Bildschirm, 8192er-Grenze, Verdeckungsprobe (5 Punkte, WindowFromPoint)
+        └ IScreenCapturePlatform ── WindowsScreenCapturePlatform (Threadpool): ScreenCapture (GDI) → ImageScaler → PngEncoder
+```
+- **`ScreenshotService`** löst das Ziel auf (Element: `DescribeAsync` wie beim Highlight, also UIA auf der Lane des Prozesses;
+  Rechteck: direkt), vergrößert um `padding` und clippt mit 64-bit-Arithmetik (kein Überlauf an den `int`-Grenzen). Ein leerer Bereich
+  ergibt `NotCapturableException` (→ -32008), ein zu großes `rect` `InvalidScreenshotRequestException` (→ `InvalidParams`), ein zu großes
+  Element `NotCapturable`. Die Verdeckungsprobe fragt Mitte und Viertelpunkte des sichtbaren Element-Rechtecks
+  (`IScreenCapturePlatform.OwnersAt`: Besitzer des getroffenen und seines Top-Level-Fensters) und bricht beim ersten Punkt ab, an dem
+  keiner der beiden der Prozess des Elements ist; eigener Prozess (Overlays) und „kein Fenster“ zählen nicht.
+  `WindowsScreenCapturePlatform` lässt nur eine Aufnahme gleichzeitig zu (`SemaphoreSlim`). Ohne Plattform (`NullScreenCapturePlatform`, Tests) ist
+  jede Aufnahme `NotCapturable`.
+- **`ScreenCapture`** (Platform): `GetDC(NULL)` → 32-bpp-Top-down-DIB-Section → `BitBlt(SRCCOPY | CAPTUREBLT)` → `GdiFlush` → Kopie der
+  Bits. Der aufrufende Thread wird für die Dauer per `SetThreadDpiAwarenessContext` auf Per-Monitor-V2 gestellt (physische Pixel auch in
+  Hosts, deren Prozess-Default anders ist). Kein Aufruf an die Ziel-App: eine hängende App kann nur das Holen des Rechtecks verzögern.
+- **`ImageScaler`**: Flächenmittelung mit ganzzahligen Quellbereichen pro Zielpixel (nie leer); `ScaledSize` hält das Seitenverhältnis,
+  jede Kante ≥ 1 px, nie Vergrößerung. **`PngEncoder`**: RGB8, pro Zeile der Filter mit der kleinsten Summe der Beträge (None, Sub, Up,
+  Average, Paeth in getrennten Schleifen), ein IDAT über `ZLibStream` (Optimal), eigenes CRC-32. Getestet gegen einen unabhängigen
+  Decoder (`tests/Shared/Imaging/PngTestDecoder.cs`). `Uix.Platform.Windows` baut mit `Optimize=true` (Full HD im Debug-Build sonst
+  ~320 ms nur für das Kodieren).
+- **Overlays:** `HighlightOverlay.CreateOverlayWindow` setzt `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` auf Rahmen und Label
+  (Highlight-Pool und Picker-Overlay); `HighlightOverlay.CaptureExclusionFailed` meldet ein Scheitern (Warnung im Daemon-Log). Test-Hooks:
+  `OverlayWindowState.DisplayAffinity`, `SetCaptureExclusionAsync(false)` für die Gegenprobe.
+- **CLI** (`ScreenshotCommand`): `e:N` per Regex, sonst Selektor über `selector.parse` + `selector.validate { maxResults: 2 }` (genau ein
+  Treffer, sonst Exit 2); `--out -` schreibt die Bytes auf stdout und die Infozeile auf stderr; `--json` ohne `data`, mit `path`.
+- **MCP:** `uix_element_screenshot` (Standard `maxDimension` 1568, höchstens 4096) liefert `TextContentBlock` + `ImageContentBlock`
+  (`ToolResult.ImagePngBase64`), `structuredContent` = Result ohne `data`.
+- **Inspector:** `ScreenshotLoader` (`src/screenshot`, React-frei, Abbruch wie `PropertyLoader`) mit `maxDimension` 480;
+  `Workspace.syncProperties` lädt Properties und Vorschau zur Auswahl, nur mit Capability `screenshot` (`WorkspaceConnection.capabilities`
+  aus `system.hello`). `<img id="screenshot-preview" src="data:…">` – die Build-CSP erlaubte `img-src 'self' data:` bereits.
+

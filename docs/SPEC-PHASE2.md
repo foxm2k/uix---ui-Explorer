@@ -1,5 +1,5 @@
 # SPEC – Uix Phase 2 (Screenshots, Fuzzy, Anker, Python-Client)
-Status: v0.1 · 2026-11-29 · verbindlich für Phase 2, ergänzt `SPEC.md` (v0.7). Bei Widerspruch gilt für Phase-2-Themen dieses Dokument;
+Status: v0.2 · 2026-11-29 · S10 umgesetzt · verbindlich für Phase 2, ergänzt `SPEC.md` (v0.7). Bei Widerspruch gilt für Phase-2-Themen dieses Dokument;
 alles, was hier nicht geändert wird, gilt unverändert aus `SPEC.md`. Am Ende von Phase 2 wird der Inhalt in `SPEC.md` übernommen.
 
 ## 1. Umfang
@@ -39,12 +39,19 @@ Remote-Zugriff, Persistenz von Selektor-Bibliotheken, Veröffentlichung auf PyPI
   Color-Key, Label mit Alpha). Wirkt es dort nicht zuverlässig, gilt der Fallback: Overlays für die Aufnahme verstecken, `DwmFlush`,
   aufnehmen, wieder zeigen. Nebenwirkung von `WDA_EXCLUDEFROMCAPTURE`: Die Overlays fehlen auch in Screenshots/Bildschirmfreigaben
   anderer Tools (dokumentiert in `docs/manual-tests.md`).
-- **Verkleinern:** Ist `max(width, height)` größer als `maxDimension`, wird proportional verkleinert (GDI `StretchBlt` mit `HALFTONE`),
-  jede Kante mindestens 1 px. `scale` = Bildbreite / Rechteckbreite (≤ 1). Es wird nie vergrößert.
+- **Verkleinern:** Ist `max(width, height)` größer als `maxDimension`, wird proportional verkleinert (Flächenmittelung/Box-Filter in
+  verwaltetem Code: jedes Zielpixel ist der gerundete Mittelwert der überdeckten Quellpixel), jede Kante mindestens 1 px.
+  `scale` = Bildbreite / Rechteckbreite (≤ 1, auf 4 Stellen gerundet). Es wird nie vergrößert. (GDI `StretchBlt`/`HALFTONE` war
+  verworfen: es verschob einfarbige Flächen sichtbar, z. B. `#DC2828` → `#D91616`.)
 - **Kodierung:** PNG im Speicher (keine temporären Dateien), RGB 8 bit ohne Alpha, Zeilenfilter adaptiv, Deflate über `ZLibStream`,
   CRC-32 selbst implementiert – keine neue Abhängigkeit, kein COM.
+- **Hardware-gerenderte Inhalte:** In automatisierten Hintergrundsitzungen war der Inhalt hardware-gerenderter WPF-Fenster weiß – auch
+  per `PrintWindow(PW_RENDERFULLCONTENT)`, GDI-Inhalte (WinForms) dagegen korrekt. Die Pixel-Tests starten die WPF-TestApp deshalb mit
+  `--software-rendering`; der hardware-gerenderte Fall ist ein manueller Test (`docs/manual-tests.md` S10-02).
 - **Verdeckung (`occluded`):** nur bei Element-Zielen. An fünf Punkten des sichtbaren Element-Rechtecks (Mitte und die vier Viertelpunkte)
-  wird `WindowFromPoint` gefragt; gehört ein Treffer weder zum Prozess des Elements noch zum Daemon, ist `occluded: true`. Die Aufnahme
+  wird `WindowFromPoint` gefragt; gehört weder das getroffene Fenster noch sein Top-Level-Fenster zum Prozess des Elements (und nicht
+  zum Daemon), ist `occluded: true`. So gelten Kindfenster anderer Prozesse im Fenster des Elements (WebView2, UWP-CoreWindow unter
+  `ApplicationFrameHost.exe`) nicht als Verdeckung. Die Aufnahme
   erfolgt trotzdem (sie zeigt dann das verdeckende Fenster). Overlay-Fenster des Daemons sind `WS_DISABLED` und werden von
   `WindowFromPoint` ohnehin übergangen.
 
@@ -77,17 +84,18 @@ ElementScreenshotResult { mimeType: "image/png", data: string (base64), width: i
 | Tool | entspricht | MCP-Standard (Protokoll) |
 |---|---|---|
 | `uix_element_screenshot` | `element.screenshot` | `maxDimension` 1568, höchstens 4096 (keiner / 8192) |
-- Ergebnis: ein `ImageContent` (`image/png`, base64) **plus** ein Text-Content (`Screenshot of e:42 button "OK" …: 312x48 px, rect=…, scale=…`,
-  ggf. „occluded by another window“). `structuredContent` = Protokoll-Result **ohne `data`** (sonst wäre das Bild doppelt in der Antwort).
+- Ergebnis: ein Text-Content (`Screenshot of e:42: 312x48 px PNG of the screen area x,y,w,h (physical pixels).`, ggf. `, scaled by …`
+  und „Occluded: another window covers part of the element …“) **plus** ein `ImageContent` (`image/png`, base64). `structuredContent` = Protokoll-Result **ohne `data`** (sonst wäre das Bild doppelt in der Antwort).
 - Annotations: `readOnlyHint: true`, `destructiveHint: false`, `openWorldHint: false`. Die Beschreibung weist darauf hin, dass der
   Bildinhalt an das Modell geht.
 - Schema wie gehabt aus `ProtocolSchema.BuildInputSchema(ElementScreenshotParams)` plus Dokumentation; `NotCapturable` wird als
   `isError` mit Hinweis gemeldet („scroll the element into view / bring its window to the front“).
 
 ### 3.5 Inspector
-- Das Detail-Panel zeigt für das ausgewählte Element eine kompakte Vorschau (`maxDimension` 480, Anzeige per CSS höchstens so breit wie
-  das Panel), mit „Refresh“ und dem Hinweis „verdeckt“ bei `occluded`. Jede neue Auswahl bricht die laufende Aufnahme ab
-  (`$/cancelRequest`); angezeigt wird nur das Ergebnis der aktuellen Auswahl.
+- Das Detail-Panel zeigt für das ausgewählte Element (Baum-Auswahl oder Pick) automatisch eine kompakte Vorschau (`maxDimension` 480,
+  Anzeige per CSS höchstens so breit wie das Panel und 240 px hoch), mit „Refresh“ und dem Hinweis „Partly covered …“ bei `occluded`.
+  Jede neue Auswahl bricht die laufende Aufnahme ab (`$/cancelRequest`); angezeigt wird nur das Ergebnis der aktuellen Auswahl. Nach
+  einem Pick holt die Shell den Inspector nach vorn; verdeckt er dabei das Element, zeigt die Vorschau das (Hinweis, „Refresh“).
 - Darstellung als `<img src="data:image/png;base64,…">`. Die Build-CSP erlaubt bereits `img-src 'self' data:`; `script-src` und
   `style-src` bleiben unverändert `'self'` (Größen nur über Attribute/CSS-Klassen, keine Inline-Styles im Markup).
 - Ohne Capability `screenshot` (älterer Daemon) bleibt der Bereich ausgeblendet.
@@ -323,6 +331,8 @@ Desktop- und CLI-Tests grün; rein visuelle Prüfungen in `docs/manual-tests.md`
 offenen Endtest von Phase 1); `SPEC.md`, `docs/ARCHITECTURE.md` und `CLAUDE.md` entsprechen dem Code.
 
 ## 13. Offene Fragen
-- Ob `WDA_EXCLUDEFROMCAPTURE` mit Color-Key-Layered-Windows zuverlässig wirkt, entscheidet der Desktop-Test in S10 (sonst Fallback §3.1).
+- ~~Ob `WDA_EXCLUDEFROMCAPTURE` mit Color-Key-Layered-Windows zuverlässig wirkt~~ – in S10 geklärt: ja, für Rahmen (Color-Key) und Label
+  (Alpha), abgesichert durch `ScreenshotDesktopTests` mit Gegenprobe; der Hide/`DwmFlush`-Fallback war nicht nötig. Scheitert
+  `SetWindowDisplayAffinity` doch einmal, schreibt der Daemon eine Warnung ins Log.
 - Ob Claude Code `ImageContent` aus MCP-Tools an das Modell gibt, wird im manuellen Endtest bestätigt (S10-Eintrag in `manual-tests.md`).
 - Kosten von `labeledby` in großen Formularen (zusätzlicher Roundtrip pro Element mit `LabeledBy`) – gemessen in S12a.

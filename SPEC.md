@@ -211,6 +211,7 @@ TreeView        = "control" | "raw" | "content"                                 
 | `tree.ancestors` | `{ elementId, view? }` | `{ nodes: NodeSummary[] }` (Pfad Desktop → … → Element, **einschließlich** des Elements) |
 | `element.properties` | `{ elementId }` | `{ properties: Property[], patterns: string[] }` |
 | `element.fromPoint` | `{ x, y }` (physische Pixel) | `{ node: NodeSummary }` (Control View wie beim Picker; kein Element → `NotFound`) |
+| `element.screenshot` (ab S10) | `{ elementId?, rect?, padding? = 0 (0–500), maxDimension? (16–8192) }` (genau eins von `elementId`/`rect`) | `{ mimeType: "image/png", data (base64), width, height, rect (aufgenommen), scale, occluded? }` (Details: `docs/SPEC-PHASE2.md` §3) |
 | `picker.start` | `{}` | `{}` |
 | `picker.cancel` | `{}` | `{}` |
 | `highlight.show` | `{ targets: HighlightTarget[] (1–50), color? = "#0091FF", label?, durationMs? = 3000 (1–60000) }` | `{ highlightId }` (`"h:<n>"`) |
@@ -240,7 +241,7 @@ Parameterlose Methoden akzeptieren `{}` oder fehlende `params`. `picker.cancel` 
 - `UnsupportedTech` (-32007) wird in v1 nicht als RPC-Fehler erzeugt; ein unbekannter oder wechselnder `tech` erscheint als Diagnose
   gleichen Namens. Der Code bleibt für spätere Methoden reserviert.
 
-**Fehlercodes:** `-32602 InvalidParams` · `-32001 SelectorSyntax` (data: `start`, `end`, `expected`) · `-32002 ElementStale` · `-32003 Timeout` · `-32004 AccessDenied` · `-32005 PickerBusy` · `-32006 NotFound` · `-32007 UnsupportedTech`
+**Fehlercodes:** `-32602 InvalidParams` · `-32001 SelectorSyntax` (data: `start`, `end`, `expected`) · `-32002 ElementStale` · `-32003 Timeout` · `-32004 AccessDenied` · `-32005 PickerBusy` · `-32006 NotFound` · `-32007 UnsupportedTech` · `-32008 NotCapturable` (ab S10: `element.screenshot` ohne sichtbaren Bereich)
 
 **Fehlersemantik:**
 - `InvalidParams`: fehlende Pflichtfelder, `null` für Pflichtfelder, unbekannte Enum-Werte, Zahlen als String, `elementId` nicht im Format `e:<n>`, `offset`/`limit` außerhalb des Bereichs.
@@ -250,7 +251,7 @@ Parameterlose Methoden akzeptieren `{}` oder fehlende `params`. `picker.cancel` 
 - `AccessDenied`: `tree.children` auf ein Element eines Prozesses mit höherer Integritätsstufe (UIPI, z. B. „als Administrator“ gestartet); die Meldung enthält den Hinweis, den Daemon erhöht zu starten.
 
 `system.hello` meldet ab S2 die Capabilities `picker`, `tree` und `properties`, ab S3 zusätzlich `selectors` und `highlight`, ab S4 `generator`,
-ab S8 `pause` (`picker.paused`) und mit `--automation uia2` außerdem `uia2`.
+ab S8 `pause` (`picker.paused`), ab S10 `screenshot` (`element.screenshot`) und mit `--automation uia2` außerdem `uia2`.
 
 ## 7. Phase 1.5 – MCP-Server (umgesetzt in S9)
 ### 7.1 Umfang
@@ -272,6 +273,7 @@ ab S8 `pause` (`picker.paused`) und mit `--automation uia2` außerdem `uia2`.
 | `uix_element_properties`, `uix_element_from_point` | `element.*` | |
 | `uix_selector_validate`, `uix_selector_generate`, `uix_selector_build` | `selector.*` | `maxResults` 20, höchstens 200 (100 / 1000) |
 | `uix_highlight`, `uix_highlight_clear` | `highlight.*` | |
+| `uix_element_screenshot` (ab S10) | `element.screenshot` | `maxDimension` 1568, höchstens 4096 (keiner / 8192); Ergebnis `ImageContent` + Text, `structuredContent` ohne `data` (`docs/SPEC-PHASE2.md` §3.4) |
 | `uix_pick` | `picker.start` + wartet auf `picked`/`cancelled` | `timeoutMs` 60000 (1000–300000), danach `picker.cancel` |
 
 - **Schemas:** `inputSchema` ist `ProtocolSchema.BuildInputSchema` des Params-DTOs der Methode (derselbe Exporter wie
@@ -292,7 +294,7 @@ ab S8 `pause` (`picker.paused`) und mit `--automation uia2` außerdem `uia2`.
   `Timeout: … retry later`, `PickerBusy`, `AccessDenied` mit Hinweis). `SelectorSyntax` liefert die Diagnosen von `selector.parse` mit
   Position, einer Caret-Zeile unter dem Selektor und der Kurzreferenz der Syntax. Semantische Fehler (`UnknownKey`, `InvalidRegex`, …)
   ergeben das normale Validate-Ergebnis mit `isError: true`.
-- **Annotations:** `readOnlyHint: true` für alle Tools außer `uix_pick` (Highlights verändern keine App); `destructiveHint: false`,
+- **Annotations:** `readOnlyHint: true` für alle Tools außer `uix_pick` (auch `uix_element_screenshot`) (Highlights verändern keine App); `destructiveHint: false`,
   `openWorldHint: false`. Die `instructions` von `initialize` erklären Ablauf, `elementId`s und Grenzen (< 4096 Zeichen).
 - **`uix_pick`:** höchstens ein Pick gleichzeitig. Abbruch durch den User (`Esc`), Timeout und `picker.cancel` anderer Clients ergeben
   `isError: true` mit Klartext; bei Timeout oder Abbruch des Tool-Aufrufs schickt der Server `picker.cancel`.

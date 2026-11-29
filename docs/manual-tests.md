@@ -204,7 +204,7 @@ Hier bleibt der echte Host (Claude Code) mit echten Hooks.
 Vorbereitung: `dotnet build Uix.slnx`, `uix stop`, WPF-TestApp starten, Claude Code im Repo-Wurzelverzeichnis starten
 (`.mcp.json` → `artifacts\mcp\uix.exe mcp`, Freigabe des Projekt-Servers bestätigen).
 
-- [ ] S9-01 `/mcp` in Claude Code → Server `uix` „connected“ mit 11 Tools; `claude mcp get uix` zeigt `artifacts/mcp/uix.exe mcp`
+- [ ] S9-01 `/mcp` in Claude Code → Server `uix` „connected“ mit 12 Tools (ab S10); `claude mcp get uix` zeigt `artifacts/mcp/uix.exe mcp`
 - [ ] S9-02 **AK-M1:** Prompt „Finde in der Uix-TestApp den Button ‚Click me‘ per Selektor und markiere ihn“ → Claude ruft
   `uix_selector_validate` (1 Treffer) und `uix_highlight` auf; blauer Rahmen um „Click me“ für ~3 s; `uix status` zeigt den
   (transparent gestarteten) Daemon
@@ -217,3 +217,31 @@ Vorbereitung: `dotnet build Uix.slnx`, `uix stop`, WPF-TestApp starten, Claude C
 - [ ] S9-06 Claude Code beenden (`/exit`) → im Task-Manager kein `uix.exe mcp` mehr; der Daemon (`uix.exe daemon`) läuft weiter bis `uix stop`
 - [ ] S9-07 Während Claude Code läuft: `dotnet build Uix.slnx` → Build grün mit der Meldung „uix: artifacts/mcp is in use … left
   unchanged“; nach Neustart des Servers (`/mcp`) und `uix stop` aktualisiert der nächste Build den Spiegel
+
+## S10 – Element-Screenshots
+Automatisch abgesichert: PNG-Encoder (alle Filter, CRC, Determinismus, Full-HD-Budget) und Box-Filter-Verkleinerung gegen einen
+unabhängigen Test-Decoder (`PngEncoderTests`, `ImageScalerTests`); Padding, Clipping am virtuellen Bildschirm, Größengrenzen,
+Verdeckungsprobe, Fehler und Abbruch über die Pipe (`ScreenshotRpcTests`); echte Aufnahme der Farbfläche der WPF-TestApp mit
+Ausrichtung, Verkleinerung, Highlight- und Picker-Overlay **nicht** im Bild (mit Gegenprobe ohne `WDA_EXCLUDEFROMCAPTURE`) und
+Verdeckung durch die WinForms-TestApp (`ScreenshotDesktopTests`); `uix screenshot` mit Selektor, `e:N`, `--rect`, `--out -`,
+`--json`, Mehrdeutigkeit und Fehlern (`CliScreenshotDesktopTests`); `uix_element_screenshot` mit `ImageContent`, Text,
+`structuredContent` ohne `data`, MCP-Grenzen (`McpServerTests`); Vorschau im Inspector unter der Build-CSP (`InspectorDesktopTests`,
+Vitest). Die Pixel-Tests starten die WPF-TestApp mit `--software-rendering` (siehe S10-02).
+
+- [ ] S10-01 **DPI/Monitore:** `uix screenshot "window[process=\"Uix.TestApp.Wpf.exe\"] >> text[aid=\"ColorSwatch\"]" -o swatch.png`
+  auf einem Monitor mit 100 % und einem mit 150 % (TestApp jeweils dorthin schieben) → das Bild zeigt genau die vier Farbflächen
+  (rot/grün oben, blau/gelb unten) ohne Rand der Umgebung; bei 150 % ist es 96 × 48 px
+- [ ] S10-02 **Hardware-Rendering:** WPF-TestApp normal (ohne `--software-rendering`) starten und dieselbe Aufnahme machen → die Farben
+  stimmen (in automatisierten Hintergrundsitzungen war hardware-gerenderter WPF-Inhalt weiß, auch per `PrintWindow`)
+- [ ] S10-03 **Overlay-Ausschluss (Nebenwirkung):** `uix highlight --rect 100,100,300,200 --duration 20000`, dann Windows-Snipping-Tool
+  (`Win+Shift+S`) über den Rahmen → der blaue Rahmen fehlt im Snip (gewollt: `WDA_EXCLUDEFROMCAPTURE`), auf dem Bildschirm ist er sichtbar
+- [ ] S10-04 **Verdeckung:** ein anderes Fenster halb über die Farbfläche schieben, `uix screenshot … -o x.png` → Warnung
+  `occluded` auf stderr, das Bild zeigt das verdeckende Fenster
+- [ ] S10-05 **Inspector-Vorschau:** Element im Baum wählen → Panel „Screenshot“ zeigt eine scharfe, nicht verzerrte Vorschau (lange
+  Kante ≤ 480 px, im schmalen Panel verkleinert); „Refresh“ nimmt neu auf. Nach einem Pick kann der Inspector selbst das Element
+  verdecken (Hinweis „Partly covered …“) – Refresh, sobald das Ziel sichtbar ist. Hell/Dunkel-Modus: Rahmen der Vorschau sichtbar
+- [ ] S10-06 **Claude Code:** Prompt „Mach einen Screenshot vom Button ‚Click me‘ der Uix-TestApp und beschreibe ihn“ → Claude ruft
+  `uix_selector_validate` und `uix_element_screenshot` auf und beschreibt einen grauen Button mit „Click me“ (das Bild kommt beim
+  Modell an)
+- [ ] S10-07 Minimierte TestApp: `uix screenshot <e:N des Buttons> -o x.png` → `NotCapturable … offscreen …` (Exit 1), kein Hänger
+
