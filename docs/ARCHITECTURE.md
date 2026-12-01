@@ -910,5 +910,41 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   (z. B. ein Panel der WinForms-TestApp), und liefert darunter einen skriptbaren Baum mit Rechtecken innerhalb des Panels, `attr.*`,
   leeren und fehlenden Attributen. Dient für AK-T2 im In-Process-`TestDaemon` mit echtem UIA; `uix.exe` kennt ihn nicht.
 
-### 14.3 Ergebnisse der Probes (vor S14)
-_Folgt nach den Probes._
+### 14.3 Ergebnisse der Probes (vor S14, 2026-12-01; Wegwerf-Code im Scratchpad, danach gelöscht)
+**Probe A – Java Access Bridge** (Python/`ctypes` gegen `System32\WindowsAccessBridge-64.dll`, zwei Swing-Fenster aus JDK 23, Bridge
+pro JVM per System-Property; Fenster A blockiert seinen EDT 8 s, B mit `-Dsun.java2d.uiScale=1.5`):
+- **Initialisierung:** `Windows_run()` kehrt sofort zurück; danach muss *dieser* Thread Nachrichten pumpen. `isJavaWindow` war 26–34 ms
+  nach dem Erscheinen der Fenster wahr (Handshake über Fensternachrichten).
+- **Aufrufe von beliebigen Threads funktionieren:** 3 fremde Threads gleichzeitig, 600 × (`getAccessibleContextFromHWND` +
+  `getAccessibleContextInfo` + `releaseJavaObject`) in 430–480 ms ohne Fehler (~0,8 ms pro Dreiergruppe). Der Pump-Thread muss die
+  Aufrufe nicht selbst ausführen.
+- **Ein blockierter EDT blockiert die ganze Bridge:** `getAccessibleContextInfo` auf A hing 6,0 s (bis der EDT wieder lief) und kam
+  dann *erfolgreich* zurück – es gibt keinen Timeout in der DLL. **Gleichzeitig hing ein Aufruf an B von einem anderen Thread 5,7 s**:
+  Die DLL serialisiert alle Aufrufe global, über VMs hinweg. Auch `isJavaWindow(A)` hing in einem Lauf 5,9 s.
+- **Koordinaten:** JDK 23 liefert physische Pixel – Wurzel-Context = `GetWindowRect` exakt, auch mit `uiScale=1.5`
+  (`(690,60,540,240)` für ein logisch bei `460,40` mit `360×160` platziertes Fenster).
+
+**Folgen für S17 (J2 bestätigt, präzisiert):** In-Process hinter `IJabApi`. Ein Pump-Thread nur für `Windows_run` und Nachrichten, ein
+*einziger* Aufruf-Thread mit Queue und Watchdog (Lanes pro VM brächten nichts, die DLL serialisiert ohnehin). Überschreitet ein Aufruf
+sein Budget (1 s), gilt die Bridge als „belegt durch VM X“: alle weiteren Java-Aufrufe schlagen sofort mit `Timeout` fehl (Meldung nennt
+das Fenster), bis der hängende Aufruf zurückkehrt – UIA, CDP und MSAA sind davon nie betroffen (eigene Threads). Eine dauerhaft
+hängende JVM legt damit nur den Java-Treiber lahm, bis sie endet; echte Isolation brächte nur ein Helper-Prozess (später, zusammen mit
+32 Bit). Die DPI-Kalibrierung bleibt als Prüfung (Wurzel-Rechteck vs. `GetWindowRect`) für ältere JDKs, ist bei JDK 23 aber die Identität.
+Eine `WM_NULL`-Probe erkennt den Hänger nicht: Die Fensternachrichten verarbeitet der AWT-Toolkit-Thread, nicht der EDT.
+
+**Probe B – CDP-Koordinaten** (Node 24 mit eingebautem `WebSocket`, Edge 139 im `--app`-Modus mit Temp-Profil, Seiten über
+`localhost` und `127.0.0.1` = zwei Sites, also echtes OOPIF; verglichen mit den UIA-Rechtecken derselben Buttons über `uix validate`):
+- **Same-origin-iFrame:** `DOM.getContentQuads` liefert bereits Koordinaten im Hauptframe (inkl. Rahmen und Padding des `iframe`);
+  `DOM.getDocument { pierce: true }` enthält das `contentDocument`.
+- **OOPIF:** Mit `Target.setAutoAttach { flatten: true }` auf der Seiten-Session kommt das iFrame als eigenes Target; seine Quads sind
+  **lokal** zum eigenen Frame. `DOM.getFrameOwner { frameId: <targetId des OOPIF> }` in der Eltern-Session liefert das `iframe`-Element,
+  dessen Content-Box (`DOM.getBoxModel().content`) der Versatz ist – damit exakt.
+- **Geschlossenes Shadow-DOM** erscheint mit `pierce: true` wie offenes; die Quads sind normal.
+- **Formel bestätigt:** `physisch = UIA-Rechteck des Chromium-Dokuments + (CSS − visualViewport.offset) · devicePixelRatio ·
+  visualViewport.scale`, mit `devicePixelRatio` aus `Runtime.evaluate { throwOnSideEffect: true }` (1 / 1,5 / 1,25 / 1,875 bei
+  Skalierung 1 / 1,5 und Zoom 100 % / 125 %). Abweichung zu UIA in allen 16 Fällen ≤ 2 px; mit **Rundung nach außen** (links/oben
+  `floor`, rechts/unten `ceil`) entspricht es rechnerisch genau dem UIA-Rechteck.
+- Chromium setzt die UIA-`AutomationId` auf das HTML-`id` (praktisch für den UIA-Vergleich in Tests). Chromiums UIA-Baum entsteht erst
+  nach der ersten UIA-Anfrage (Tests warten darauf). Edges `--app`-Fenster hat UIA-Titelleisten-Buttons (`Minimieren`, …).
+- **Folgen für S15:** Formel und Rundung wie oben; OOPIF über Auto-Attach + `getFrameOwner`; kein Spezialfall für same-origin-iFrames
+  und geschlossene Shadow-Roots. `IInspectionDriver` braucht dafür keine zusätzlichen Schnittstellen (die Umrechnung bleibt im Treiber).

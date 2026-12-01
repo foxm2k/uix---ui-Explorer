@@ -207,8 +207,10 @@ window[process="msedge.exe"] >> cdp::input:right-of(label[attr.for="email"])
   Tabs) sind Einstiegswurzeln mit `isOffscreen`.
 - **Koordinaten:** `physisch = Viewport-Ursprung (UIA-Rechteck des Chromium-Dokuments) + (CSS-Quad − Offset des Visual Viewports) ·
   Visual-Scale · devicePixelRatio`; `devicePixelRatio` (DPI × Browser-Zoom) wird pro Auswertung frisch gelesen. Ein PerMonitorV2-Fenster
-  hat eine DPI, die Abbildung ist linear – auch über zwei Monitore. OOPIF: Quads relativ zum eigenen Frame plus Versatz der Content-Box
-  des besitzenden `iframe` (rekursiv). CSS-Transforms an iFrames und Pinch-Zoom: best effort.
+  hat eine DPI, die Abbildung ist linear – auch über zwei Monitore. Gerundet wird nach außen (links/oben abrunden, rechts/unten
+  aufrunden), wie UIA. Same-origin-iFrames liefern schon Hauptframe-Koordinaten; OOPIF: Quads relativ zum eigenen Frame plus Versatz der
+  Content-Box des besitzenden `iframe` (`DOM.getFrameOwner`, rekursiv). CSS-Transforms an iFrames und Pinch-Zoom: best effort.
+  (Bestätigt durch die Probe vor S14, `docs/ARCHITECTURE.md` §14.3: ≤ 2 px Abweichung zu UIA bei Skalierung 1/1,5 und Zoom 100/125 %.)
 - Fehler: Seite navigiert/geschlossen → `ElementStale`; Kommando > 2 s → `Timeout` nur für diese Seite.
 
 ## 7. MSAA/IA2-Treiber (S16)
@@ -236,8 +238,10 @@ window[process="msedge.exe"] >> cdp::input:right-of(label[attr.for="email"])
 - Referenzen (`JOBJECT64` + `vmID`) werden immer mit `releaseJavaObject` freigegeben; Identität per Kanonisierungstabelle mit
   `isSameObject`.
 - Koordinaten: Kalibrierung pro Fenster (Bounds des Wurzel-Contexts gegen `GetWindowRect` des HWND ergeben Skalierung und Versatz).
-- Die Thread-Aufteilung (ein Thread für alle VMs oder Lanes pro `vmID`) und das Verhalten bei hängendem EDT legt der Probe vor S14
-  fest (`docs/ARCHITECTURE.md` §14.3).
+- **Thread-Modell (Probe vor S14, `docs/ARCHITECTURE.md` §14.3):** Die DLL serialisiert alle Aufrufe global, und ein blockierter EDT
+  einer JVM blockiert jeden Aufruf – auch an andere JVMs – ohne Timeout. Deshalb: ein Pump-Thread für `Windows_run`, ein einziger
+  Aufruf-Thread mit Watchdog (1 s). Hängt ein Aufruf, schlagen alle weiteren Java-Aufrufe sofort mit `Timeout` fehl („Java Access Bridge
+  busy: <Fenster> does not respond“), bis er zurückkehrt; andere Treiber sind nie betroffen. JDK 23 liefert bereits physische Pixel.
 
 ## 9. Protokoll-Delta
 | Änderung | Slice |
@@ -294,7 +298,8 @@ Alle Slices S14–S18 umgesetzt, AK-T1…AK-X1 automatisiert abgesichert, soweit
 rein visuelle bzw. umgebungsabhängige Prüfungen in `docs/manual-tests.md`; SPEC, SPEC-PHASE3 und ARCHITECTURE entsprechen dem Code.
 
 ## 15. Offene Fragen
-- Thread-Modell der Access Bridge (ein Thread vs. Lanes pro VM) und Verhalten bei hängendem EDT → Probe vor S14.
-- Koordinaten in same-process-iFrames (relativ zum Hauptframe oder zum eigenen Frame) → Probe vor S14.
+- ~~Thread-Modell der Access Bridge und Verhalten bei hängendem EDT~~ – geklärt durch die Probe vor S14 (§8).
+- ~~Koordinaten in same-process-iFrames~~ – geklärt: Hauptframe-Koordinaten; OOPIF lokal plus Owner-Versatz (§6).
+- Echte Isolation einer dauerhaft hängenden JVM bräuchte einen Helper-Prozess (später, zusammen mit 32-Bit-Unterstützung).
 - Ob `WindowsAccessBridge-64.dll` 32-Bit-JVMs erreicht, ist lokal nicht prüfbar (kein 32-Bit-JRE); Phase 3 behandelt 32 Bit als nicht
   unterstützt.
