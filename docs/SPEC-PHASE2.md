@@ -1,5 +1,5 @@
 # SPEC – Uix Phase 2 (Screenshots, Fuzzy, Anker, Python-Client)
-Status: v0.5 · 2026-12-01 · S10, S11, S12a und S12b umgesetzt · verbindlich für Phase 2, ergänzt `SPEC.md` (v0.7). Bei Widerspruch gilt für Phase-2-Themen dieses Dokument;
+Status: v0.6 · 2026-12-01 · Phase 2 umgesetzt (S10, S11, S12a, S12b, S13) · verbindlich für Phase 2, ergänzt `SPEC.md` (v0.7). Bei Widerspruch gilt für Phase-2-Themen dieses Dokument;
 alles, was hier nicht geändert wird, gilt unverändert aus `SPEC.md`. Am Ende von Phase 2 wird der Inhalt in `SPEC.md` übernommen.
 
 ## 1. Umfang
@@ -302,7 +302,7 @@ SpatialRelation    = "rightOf" | "leftOf" | "above" | "below" | "near"
   nie von Hand editieren); Tests unter `python/tests/`.
 
 ### 9.2 Transport
-- Named Pipe per `ctypes` (`CreateFileW` mit `FILE_FLAG_OVERLAPPED`, `ReadFile`/`WriteFile` overlapped, `WaitForSingleObject`/
+- Named Pipe per `ctypes` (`CreateFileW` mit `FILE_FLAG_OVERLAPPED`, `ReadFile`/`WriteFile` overlapped, `WaitForMultipleObjects`/
   `GetOverlappedResult`, `CancelIoEx`): Ein synchroner Handle würde Lesen und Schreiben serialisieren (ein blockierendes `ReadFile` im
   Leser-Thread blockiert jedes `WriteFile`), dann gingen weder Notifications noch `$/cancelRequest`. Kein privates `_winapi`, kein asyncio.
 - Eine **persistente** Verbindung pro `Client`, ein Leser-Thread zerlegt NDJSON-Zeilen (UTF-8) und verteilt Antworten (per `id`) und
@@ -345,6 +345,58 @@ SpatialRelation    = "rightOf" | "leftOf" | "above" | "below" | "near"
   Autostart) und Marker-freie Helfer. pytest ist reine Dev-Abhängigkeit (MIT).
 - Tests: Kern-Tests mit `unittest` (Standardbibliothek) gegen den `TestDaemon` mit Fake-Plattform (von einem .NET-Test gestartet, Pipe per
   `UIX_PIPE`) und als Desktop-Test gegen die TestApp; die Tests von `uix.pytest` laufen nur, wenn pytest installiert ist.
+
+### 9.6 Umsetzung (S13)
+- **Layout** wie §9.1, zusätzlich `_errors_base.py` (Basis `UixError` und die Mixins für `start`/`end`/`expected` bzw. `client_side`)
+  und ein dritter generierter Teil `_generated/errors.py` (eine Klasse pro Fehlercode, `ERROR_CLASSES`), damit `errors.py` die
+  generierten Klassen ohne Import-Zyklus einbindet. `README.md` im Paket.
+- **Generator** `PythonClientGenerator` in `tools/SchemaExport` (C#, liest den Schema-*Text*, also genau das, was in
+  `protocol/schema` eingecheckt ist): Objekt → Dataclass (`frozen`, `slots`, `kw_only`; Pflichtfelder zuerst, optionale `T | None = None`),
+  `integer`/`number`/`boolean`/`string` → `int`/`float` (immer per `float()`, JSON-`1` kommt als `int`)/`bool`/`str`, Arrays →
+  `tuple[T, ...]` (Parameter der Methoden nehmen `Sequence[T]`), `$ref` auf ein Enum → `Enum | str` über `_enum()` (unbekannter Wert
+  bleibt `str`), Keyword-Felder bekommen `_` (`class_`). Nur „Typ oder null“-Unions, keine verschachtelten Arrays; alles andere sowie
+  ein Params-Feld `timeout`/`cancel` (Kollision mit den Aufrufoptionen) lässt den Generator scheitern. `ElementScreenshotResult.png_bytes()`
+  ist eine im Generator hinterlegte Erweiterung. Kopfzeile `# schema-sha256: …` (derselbe Hash wie im TS); `SchemaExport --check`
+  vergleicht auch die Python-Dateien, `PythonClientContractTests` (in `Uix.Protocol.Tests`, Generator per Datei-Link) prüft
+  „generiert == eingecheckt“, Hash und Vollständigkeit (AK-P2).
+- **API-Ergänzungen:** `Client.connect` zusätzlich mit `uix_exe=` und `repo=`; `uix.connect(...)` und `UixClient` als Alias von `Client`;
+  `client.hello`, `capabilities`, `has_capability()`, `closed`, `daemon_started`, `pipe_name`; `on_notification()` liefert eine
+  Abmelde-Funktion. `wait_for` hat zusätzlich `count=1` (Mindestzahl; `unique=True` = genau einer) und `cancel=`; `wait_for_gone`
+  ebenso `cancel=`. `uix.describe_result()` formatiert ein Validate-Ergebnis wie die `WaitTimeoutError`-Meldung.
+- **Discovery:** Argument `pipe` → `UIX_PIPE` → `daemon.json` → Sitzungs-Pipe `uix.v1.<sessionId>` (`ProcessIdToSessionId`), damit
+  ein Client auch ohne Discovery-Datei die Pipe kennt, auf der ein gestarteter Daemon lauschen wird. `daemon.json` liegt pro User,
+  Pipes gelten pro Sitzung und Protokollversion: Die Datei zählt nur mit `protocolVersion` = 1 und der Pipe dieser Sitzung (sonst
+  z. B. der Daemon der Konsolen-Sitzung aus einer RDP-Sitzung heraus); andernfalls gilt die Sitzungs-Pipe. Eine **explizite** Pipe (Argument
+  oder `UIX_PIPE`) startet nie einen Daemon (er lauschte auf der Sitzungs-Pipe) → sofort `DaemonNotFoundError`.
+- **Autostart:** `uix_exe` → `UIX_EXE` → `uix.exe` in einem `PATH`-Verzeichnis (eigene Suche: nie das Arbeitsverzeichnis, nie
+  `uix.cmd`/`.bat`) → `artifacts/bin/Uix.Cli/{debug,release}/uix.exe` im Repo (`repo=`, sonst das
+  Repo, in dem das Paket liegt, oder eines über dem Arbeitsverzeichnis, erkannt an `Uix.slnx`). `UIX_EXE` auf eine fehlende Datei ist
+  ein Fehler, kein stilles Weitersuchen. `system.hello` bekommt mindestens 2 s, auch wenn Discovery/Start das Budget fast verbraucht
+  haben; ein Daemon, der `hello` nie beantwortet, endet damit spätestens nach `max(timeout, 2 s)`.
+- **Transport:** Leser- und Schreiber-Thread auf demselben Overlapped-Handle, beide warten per `WaitForMultipleObjects` auf ihr
+  I/O-Event und ein gemeinsames Stop-Event. `send()` reiht nur ein (ein Aufrufer blockiert nie an einer vollen Pipe, `timeout=` greift
+  also auch dann). `close()` lässt bereits eingereihte Nachrichten (z. B. das `$/cancelRequest` eines gerade abgelaufenen Aufrufs)
+  noch bis zu 200 ms hinaus, setzt dann das Stop-Event, ruft `CancelIoEx` und wartet höchstens 2 s auf die Threads (Daemon-Threads,
+  blockieren also nie das Prozessende); Handles werden erst geschlossen, wenn beide Threads beendet sind (OVERLAPPED-Puffer).
+  Wartende Aufrufe prüfen `cancel`, Frist und Strg+C alle 20 ms. Ein Aufruf aus einem Notification-Callback (Leser-Thread) wirft
+  `RuntimeError` statt zu verklemmen; `close()` aus einem Callback übergibt Join und Freigabe an einen eigenen Thread.
+  `notifications()`-Queues lassen sich per `remove_notifications(queue)` abmelden. `CreateFileW` mit `SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION`
+  (der Daemon darf den Client nicht impersonieren).
+- **`wait_for`:** pro Poll `selector.validate` mit `maxResults` 1 (bei `unique` 2), `timeoutMs` = Restzeit (50 ms … 5 s) und
+  Client-Frist = Restzeit + 250 ms. Ein daemonseitiges `Timeout` zählt als „noch nicht“, Syntax-, `InvalidParams`- und
+  `UnsupportedTech`-Fehler werden sofort geworfen; semantische Fehler (Diagnosen mit `severity: error`, z. B. ungültige Regex) als
+  `SelectorSyntaxError` mit Code und Position der Diagnose.
+- **pytest:** Fixtures `uix_client` (Session), `wait_for`, `wait_for_gone`; Optionen `--uix-pipe`, `--uix-no-autostart`,
+  `--uix-connect-timeout`.
+- **Tests:** `python/tests` (`unittest`): Typen/Fehler/Discovery/Autostart ohne Daemon; `test_fake_daemon` gegen einen `TestDaemon`
+  mit zwei Test-Hooks (`tree.ancestors` von `e:104` hängt bis zum Abbruch und wird gezählt; `highlight.show` mit Label
+  `test:children=N` ändert die Zahl der Fake-Buttons, damit `wait_for` etwas zum Warten hat); `test_mute_daemon` gegen einen Pipe-Server,
+  der nur `hello` (bzw. gar nichts) beantwortet; `test_desktop` gegen den echten Daemon (Autostart über `UIX_EXE`) und die TestApp;
+  `tests/pytest_suite` für das Plugin (inkl. „ohne Opt-in keine Fixture“ per `pytester`). Gestartet werden sie von
+  `tests/Uix.Python.Tests` (kein Desktop) und `PythonClientDesktopTests` (`Uix.Cli.Tests`); ein .NET-Test baut zudem ein Wheel,
+  installiert es per `pip install --no-index` in ein frisches venv (danach nur `pip` und `uix-client` installiert) und lässt die Tests
+  dort gegen das installierte Paket laufen (AK-P1). `pip install ./python` selbst braucht in einem frischen venv `setuptools` aus dem
+  Index (Build-Isolation) – nur zur Build-Zeit.
 
 ## 10. Akzeptanzkriterien Phase 2
 - **AK-S1 Screenshot:** `uix screenshot` einer Farbfläche der WPF-TestApp liefert ein PNG mit den erwarteten Farben in allen vier

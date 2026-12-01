@@ -1,5 +1,5 @@
 # Architektur – Uix
-Status: v0.8 · 2026-11-29 · ergänzt `SPEC.md` und `docs/SPEC-PHASE2.md` (das *Was*) um das *Wie*
+Status: v0.9 · 2026-12-01 · Phase 2 umgesetzt · ergänzt `SPEC.md` und `docs/SPEC-PHASE2.md` (das *Was*) um das *Wie*
 
 ## 1. Überblick
 
@@ -42,8 +42,10 @@ src/
   Uix.Inspector/         net10.0-windows  WPF-Shell mit WebView2, dumme Bridge Pipe ↔ postMessage, optional Dev-WebSocket (§10)
   inspector-web/         Vite + React + TypeScript (ab S6/S7: CodeMirror 6, TanStack Virtual)
 protocol/schema/         exportiertes JSON Schema (protocol.schema.json) + Methodenliste (methods.json), eingecheckt
+python/                  Python-Client `uix-client` (Import `uix`, ab S13, §13): src/uix/ (Transport, Client, generierte Typen), tests/
 tools/
   SchemaExport/          DTOs → JSON Schema (System.Text.Json JsonSchemaExporter) → TS-Typen (json-schema-to-typescript)
+                         und ab S13 Python-Typen (`PythonClientGenerator`, C#)
   smoke.py               ~20 Zeilen Python ohne Abhängigkeiten
 tests/
   Uix.Core.Tests/        xUnit gegen FakeTree, deterministisch, läuft überall
@@ -61,6 +63,9 @@ genutzt, `tests/Uix.Daemon.Tests/Fakes/Fakes.cs` auch von `Uix.Inspector.Tests` 
 **Ab S9:** `Uix.Mcp` (MCP-Server, §11) und `Uix.Mcp.Tests` (in-process und echte `uix.exe mcp` über stdio gegen einen Test-Daemon mit
 Fake-Plattform, keine Desktop-Tests); die Desktop-E2E-Tests von `uix mcp` liegen in `Uix.Cli.Tests` (`McpDesktopTests`). Der
 MCP-Test-Client (`tests/Shared/Mcp`) prüft stdout Byte für Byte.
+**Ab S13:** `python/` (Paket `uix-client`, §13) und `Uix.Python.Tests` (startet die `unittest`-Suiten aus `python/tests` gegen einen
+`TestDaemon` mit Fake-Plattform bzw. einen stummen Pipe-Server, das pytest-Plugin und eine venv-Installation; kein Desktop); der
+Desktop-E2E-Test liegt in `Uix.Cli.Tests` (`PythonClientDesktopTests`), `tests/Shared/Python/PythonRunner.cs` findet Python ≥ 3.11.
 
 **Abhängigkeitsrichtung:** `Core` ← `Driver.Uia` ← `Daemon`; `Driver.Uia` → `Platform.Windows` (Prozessnamen, Geometrie) und
 `Daemon` → `Platform.Windows` (Overlay, Hooks); `Protocol` wird von `Daemon` und `Client` genutzt.
@@ -225,7 +230,9 @@ interface INode
   registriert, nur „Typ oder null“ als Union. Zusätzlich vergleicht ein Test mit Node `generate-protocol.mjs --check` (erkennt
   Hand-Edits hinter einem intakten Hash). **Ab S9** liefert `ProtocolSchema.BuildInputSchema(type)` zur Laufzeit ein in sich
 geschlossenes Schema eines Params-DTOs (derselbe Exporter, alle `$ref` inline): die Basis der MCP-`inputSchema`s (§11). Ein
-Contract-Test vergleicht es mit den aufgelösten `$defs` der eingecheckten Datei.
+Contract-Test vergleicht es mit den aufgelösten `$defs` der eingecheckten Datei. **Ab S13** erzeugt `PythonClientGenerator`
+(`tools/SchemaExport`, C#, ohne Node) aus dem Text derselben Schema-Dateien `python/src/uix/_generated/{protocol,methods,errors}.py`
+mit derselben Hash-Kopfzeile; `--check` und `PythonClientContractTests` decken auch diese Dateien ab (§13).
 
 ## 6. Thread-Modell im Daemon (kritisch)
 
@@ -348,7 +355,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S11 Fuzzy Matching** | `~=` mit Schwellwert in Parser/Formatter/Checker/Matcher (test-first gegen `FakeTree`), OSA-Score mit Band, `FilterOp.fuzzy` + `threshold` im Modell, Tokenizer und Attribut-Panel, MCP-Syntaxreferenz | Core-, Contract-, Vitest- und Inspector-Desktop-Tests; AK-F1, AK-F2 |
 | ✅ | **S12a Anker: Engine, Protokoll, CLI, Generator** | `INode`-Rechteck, Anker-Pseudos in Parser/Matcher (Abstandssortierung, Warnungen), UIA-Key `labeledby`, Generator-Schritt 4b, `selector.anchor`, `SegmentResult.anchors`, `uix validate`-Ausgabe, Tokenizer, Formular in den TestApps | Core-Tests (`FakeTree` mit Rechtecken), Driver-/CLI-Desktop-Tests, AK3-Audit; AK-A1 |
 | ✅ | **S12b Anker: Inspector** | Anker im Attribut-Panel, „Pick anchor“ über `selector.anchor`, Anker-Zählung im Validate-Ergebnis | Vitest gegen `fakeDaemon`, Inspector-Desktop-Test mit Fake-Picker; AK-A2 |
-| ⬜ | **S13 Python-Client** | `python/` (`uix-client`, Import `uix`), Codegen in `tools/SchemaExport`, `ctypes`-Overlapped-Pipe, Autostart, typisierte Exceptions, `$/cancelRequest`, `wait_for`/`wait_for_gone`, opt-in `uix.pytest` | `unittest` gegen `TestDaemon` und TestApp (aus .NET-Tests gestartet), Contract-Test der generierten Typen; AK-P1, AK-P2 |
+| ✅ | **S13 Python-Client** | `python/` (`uix-client`, Import `uix`), Codegen in `tools/SchemaExport`, `ctypes`-Overlapped-Pipe, Autostart, typisierte Exceptions, `$/cancelRequest`, `wait_for`/`wait_for_gone`, opt-in `uix.pytest` | `unittest` gegen `TestDaemon` und TestApp (aus .NET-Tests gestartet), Contract-Test der generierten Typen; AK-P1, AK-P2 |
 
 ### Plan Phase 2 (Stand 2026-11-29)
 - **Was:** `docs/SPEC-PHASE2.md` (verbindlich). Reihenfolge S10 → S11 → S12a → S12b → S13; das Python-Paket kommt zuletzt, damit die
@@ -356,6 +363,36 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 - **Leitplanken:** `protocolVersion` bleibt 1, neue Funktionen als Capabilities (`screenshot`, `fuzzy`, `spatial`); Clients tolerieren
   unbekannte Enum-Werte und Diagnose-Codes. Fuzzy und Anker liegen treiberneutral in `Uix.Core` (Invarianten 1/2); `labeledby` ist
   UIA-Vokabular. Der manuelle Endtest des Users findet gesammelt am Ende von Phase 2 statt (zusammen mit dem offenen Endtest von Phase 1).
+
+### Übergabe (Stand nach S13 · Phase 2 abgeschlossen · 2026-12-01)
+- **Stand:** S13 (Python-Client `uix-client`, §13, `docs/SPEC-PHASE2.md` §9/§9.6) ist fertig und committet; damit sind **alle Slices
+  von Phase 2 (S10–S13) umgesetzt** und AK-S1…AK-P2 automatisiert abgesichert, soweit möglich. Tests nach einem Clean-Build
+  (`artifacts/bin`, `artifacts/obj`, `dist/` gelöscht): `dotnet build` warnungsfrei, `tools/SchemaExport --check` aktuell (inkl. der
+  Python-Dateien), `npm run lint`/`build` sauber, Web (Vitest) 242, .NET Unit/Contract 775 (neu: `PythonClientContractTests`,
+  `Uix.Python.Tests` mit 5 Fällen, die zusammen ~70 Python-Tests ausführen), voller sequenzieller Desktop-/CLI-Lauf 121 Tests, 120 grün
+  (neu: `PythonClientDesktopTests`), rot nur der bekannte Hänger-Timing-Test (`UiaSelectorDesktopTests.A_hung_app_is_skipped…`,
+  8,3 s im Modul-Lauf, siehe Offen S12a (3); auftragsgemäß nicht weiter untersucht). `pip install ./python` in ein frisches venv (mit
+  Netz für `setuptools` in der Build-Isolation) installiert nur `uix-client`.
+  Review per Sub-Agent gegen `CLAUDE.md`/`SPEC-PHASE2.md`: keine Blocker; behoben (mit Regressionstests): (1) `close()` aus einem
+  Notification-Callback ließ Pipe- und Event-Handles offen (der Leser-Thread konnte sich nicht selbst joinen) – jetzt übernimmt ein
+  eigener Thread Join und Freigabe; ein Client-Aufruf im Callback wirft `RuntimeError` statt zu verklemmen; (2) `daemon.json` (pro
+  User) konnte auf den Daemon einer anderen Sitzung oder Protokollversion zeigen – jetzt nur mit passender Version und Sitzungs-Pipe;
+  (3) Autostart nahm per `shutil.which` auch `uix.cmd` bzw. eine `uix.exe` im Arbeitsverzeichnis – jetzt eigene PATH-Suche nach
+  `uix.exe`; (4) Pipe-Fehler nach dem Autostart als `DaemonNotFoundError`, `WAIT_FAILED` als Fehler statt geordnetem Ende,
+  `remove_notifications(queue)`, Test für Antworten über viele 64-KB-Lesevorgänge (3000 Kinder).
+- **Entscheidungen S13:** (a) **Generator in C#** (`PythonClientGenerator`) direkt aus dem Schema-Text, Hash wie beim TS; Contract-Test
+  per Datei-Link in `Uix.Protocol.Tests` (kein Exe-Verweis). (b) **Drei generierte Dateien** (`protocol`, `methods`, `errors`) plus
+  `_errors_base.py`, damit die Fehlerklassen ohne Import-Zyklus generiert werden. (c) **Leser- und Schreiber-Thread** statt
+  synchroner Writes: `send()` blockiert nie, `timeout=` greift auch bei voller Pipe; `close()` drainiert ≤ 200 ms. (d) **Explizite Pipe
+  ohne Autostart**, Sitzungs-Pipe als letzte Discovery-Stufe. (e) **Test-Hooks im .NET-Host** statt eines Python-Fake-Servers:
+  hängendes `tree.ancestors` (zählt Abbrüche) und `highlight.show`-Label `test:children=N` als Steuerkanal für `wait_for`. (f) **AK-P1**
+  automatisiert über ein Wheel aus einer Kopie und `pip install --no-index` in ein frisches venv. (g) `wait_for(count=1)` als
+  Mindestzahl; semantische Selektorfehler als `SelectorSyntaxError` mit Position der Diagnose.
+- **Offen nach S13 / Phase 2:** (1) **Manueller Endtest** von Phase 1 und 2 (`docs/manual-tests.md`: Schnelldurchläufe Phase 1 und
+  Phase 2, dann S1…S13). (2) Danach `docs/SPEC-PHASE2.md` in `SPEC.md` übernehmen (Kopfzeile der Phase-2-Spec). (3) Flaky
+  Hänger-Timing-Tests wie nach S12a (3). (4) Python: kein Auto-Reconnect nach Daemon-Verlust (neuer `connect()` nötig), keine
+  Client-seitige Prüfung des Pipe-Server-Besitzers (wie `smoke.py`), Strg+C während eines Aufrufs nur manuell geprüft (S13-03);
+  Python 3.11 nicht automatisiert getestet (lokal 3.12, Code ohne 3.12-Syntax). **Als Nächstes:** Endtest des Users.
 
 ### Übergabe (Stand nach S12b · 2026-12-01)
 - **Stand:** S12b (Anker im Inspector) ist fertig und committet; damit sind S10–S12 umgesetzt, offen ist nur **S13 Python-Client**
@@ -743,3 +780,33 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   `Workspace.syncProperties` lädt Properties und Vorschau zur Auswahl, nur mit Capability `screenshot` (`WorkspaceConnection.capabilities`
   aus `system.hello`). `<img id="screenshot-preview" src="data:…">` – die Build-CSP erlaubte `img-src 'self' data:` bereits.
 
+
+## 13. Python-Client (`python/`, ab S13)
+```
+ Skript / pytest ── uix.Client (GeneratedMethods: ein typisierter Wrapper pro Methode) ── _request ── PipeTransport ─► Daemon
+                          │  pending: id → Event/Ergebnis        ▲ Leser-Thread: NDJSON-Zeilen → Antworten / Notifications
+                          └ wait_for / wait_for_gone (waiting.py) │ Schreiber-Thread: Ausgangs-Queue → WriteFile (overlapped)
+```
+- **Generiert** (`_generated/`, `PythonClientGenerator` in `tools/SchemaExport`): `protocol.py` (Dataclasses `frozen/slots/kw_only`,
+  `from_dict`/`to_dict`, tolerante `StrEnum`s über `_enum()`), `methods.py` (`PROTOCOL_VERSION`, `METHODS`, `NOTIFICATIONS`,
+  `ERROR_CODES`, Mixin `GeneratedMethods` mit `_request(method, params, timeout, cancel)`), `errors.py` (eine Klasse pro Fehlercode,
+  `Timeout` → `UixTimeoutError`, Mixins aus `_errors_base.py`). Hand geschrieben: `_pipe.py`, `_discovery.py`, `_autostart.py`,
+  `_client.py`, `errors.py` (Client-Fehler, `WaitTimeoutError`, `error_from_response`), `waiting.py`, `pytest.py`.
+- **Transport (`_pipe.py`):** `ctypes` mit eigener `WinDLL("kernel32", use_last_error=True)`-Instanz. `CreateFileW` mit
+  `FILE_FLAG_OVERLAPPED` (und `SECURITY_IDENTIFICATION`), `ERROR_PIPE_BUSY` → `WaitNamedPipeW` bis zur Frist. Leser und Schreiber haben je
+  ein I/O-Event und teilen ein manuelles Stop-Event; jede Operation wartet per `WaitForMultipleObjects` auf beide, beim Stop
+  `CancelIoEx` auf genau diese Operation und `GetOverlappedResult(wait=TRUE)`, damit der Kernel die Puffer nicht mehr anfasst. Der Leser
+  sucht Zeilenenden nur im neuen Block (große Screenshots bleiben linear). EOF/Fehler beenden die Verbindung über einen eigenen
+  Shutdown-Thread (der den Leser joinen kann); `on_closed` kommt genau einmal. `close()` lässt die Queue ≤ 200 ms abfließen, setzt das
+  Stop-Event, `CancelIoEx(handle, NULL)`, joint beide Threads ≤ 2 s und schließt Handles nur, wenn beide beendet sind.
+- **Client (`_client.py`):** Ids aus `itertools.count`, `_pending` unter einem Lock. Ein Aufruf reiht die Zeile ein und wartet in
+  20-ms-Scheiben auf sein Event (prüft `cancel`, Frist, Strg+C). Abbruch: aus `_pending` nehmen, `$/cancelRequest` einreihen, sofort
+  werfen; hat die Antwort das Rennen gewonnen, zählt sie. Späte Antworten ohne Eintrag werden verworfen; ein `error` ohne `id` beendet
+  alle offenen Aufrufe mit diesem Fehler; Verbindungsende → alle `ConnectionLostError`. Notifications werden über `NOTIFICATIONS`
+  typisiert (sonst roher dict) und an Callbacks auf dem Leser-Thread verteilt; `notifications()` ist ein Callback auf `Queue.put`.
+- **Connect:** `resolve_pipe` (Argument → `UIX_PIPE` → `daemon.json` → Sitzungs-Pipe), `open_pipe`; `FileNotFoundError` → bei
+  nicht expliziter Pipe `find_uix_exe` + `start_daemon` (`DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW`,
+  `close_fds`, stdio `DEVNULL`) und neu verbinden bis zur Frist; dann `system.hello` (mind. 2 s) mit Versionsprüfung.
+- **Tests (§9.6 der SPEC-PHASE2):** `python/tests` mit `unittest`, Hosts aus .NET (`PythonTestDaemon` mit Hänge- und
+  Kinderzahl-Hook, `MuteDaemon`), `PythonRunner` startet Python mit `-X utf8 -E -s` (nicht `-I`: das entfernt das Arbeitsverzeichnis aus
+  `sys.path`, `-m unittest tests.x` fände das Paket `tests` nicht) und verlangt, dass kein Test übersprungen wurde.

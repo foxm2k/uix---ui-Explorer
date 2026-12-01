@@ -29,6 +29,25 @@ Vorbereitung: `dotnet build Uix.slnx`, `uix stop`, beide TestApps starten, dann 
    ~1 s mit Warnung `PartialResult`; WinForms-Fenster im Baum aufklappen → sofort (S8-04).
 8. `Esc` während eines Picks, dann `uix stop` → „Disconnected“, „Reconnect“ verbindet wieder (S6-08, S5-03, S5-04).
 
+## Schnelldurchlauf Phase 2 (≈ 10 min)
+Vorbereitung: `dotnet build Uix.slnx`; läuft `uix mcp` aus Claude Code, MCP-Server neu starten (`/mcp`) und `uix stop`, damit
+`artifacts/mcp` den neuen Build bekommt; WPF-TestApp starten. `$app` = `window[process="Uix.TestApp.Wpf.exe"]`.
+
+1. **Screenshot CLI:** `uix screenshot "$app >> text[aid=\"ColorSwatch\"]" --out swatch.png --padding 4` → `wrote … (…)`, das Bild zeigt
+   rot/grün oben, blau/gelb unten; mit `uix highlight "$app >> text[aid=\"ColorSwatch\"]" --duration 15000` davor wiederholen → kein
+   blauer Rahmen im Bild (S10-01, AK-S1).
+2. **Inspector-Vorschau:** Inspector starten, „Click me“ im Baum wählen → Vorschau im Detail-Panel, „Refresh“ nimmt neu auf (S10-05).
+3. **MCP:** in Claude Code „Mach einen Screenshot vom Button ‚Click me‘ der Uix-TestApp und beschreibe ihn“ → `uix_element_screenshot`,
+   Claude beschreibt den Button (S10-06, AK-S2).
+4. **Fuzzy:** `uix validate "$app >> button[name~=\"Clik me\"]" --highlight` → 1 Treffer; mit `[name~="Clik me" 0.95]` → 0; im Inspector
+   `~=` mit Schwellwertfeld im Attribut-Panel (S11-01, S11-03).
+5. **Anker:** `uix validate "$app >> edit:right-of(text[name=\"IBAN:\"])" --highlight` → genau das IBAN-Feld; `uix pick` auf das Feld
+   neben „Vorname:“ → Selektor endet auf `:right-of(text[name="Vorname:"])` (S12a-01, S12a-03).
+6. **Anker-Pick im Inspector:** Feld neben „Vorname:“ picken, am letzten Segment „Pick anchor“ → „Nachname:“ klicken → zweiter Anker,
+   Text sofort aktualisiert, Validierung folgt; erneut „Pick anchor“ und `Esc` → „… The selector is unchanged.“ (S12b-01, S12b-02).
+7. **Python:** frisches venv, `pip install ./python`, `uix stop`, Beispielskript (S13-01, S13-02) → Autostart, Treffer, `button.png`,
+   `SelectorSyntaxError` mit Position; `Strg+C` während eines langen `wait_for` kehrt sofort zurück (S13-03).
+
 ## Automatisiert abgedeckt (in S8 aus der Liste entfernt)
 | Eintrag | abgesichert durch |
 |---|---|
@@ -304,3 +323,23 @@ das Sichtbare mit echten Hooks:
   verständlichem Zusatztext
 - [ ] S12b-05 **`labeledby`:** Feld neben „Benutzername:“ picken → Segment heißt „edit Benutzername:“, `labeledby` steht als normales
   Attribut im Panel und lässt sich an-/abhaken und umschreiben
+
+## S13 – Python-Client
+Automatisch abgesichert: generierte Typen, Fehlerklassen und Hash gegen das Schema (`PythonClientContractTests`, `test_types`);
+Discovery, `uix.exe`-Suche und Start-Flags (`test_discovery`); gegen den `TestDaemon` mit Fake-Plattform: Hello ≤ 200 ms, typisierte
+Ergebnisse und Exceptions, Screenshot, Fuzzy/Anker, Generate/Build-Rundreise, parallele Aufrufe neben einem hängenden, Client-Timeout
+und `cancel` ≤ 100 ms mit `$/cancelRequest` (vom Daemon gezählt), `close()` mit wartenden Aufrufen, Notifications, `wait_for`/
+`wait_for_gone` inkl. Timeout-Meldung und Abbruch (`test_fake_daemon`); stummer Daemon (`test_mute_daemon`); pytest-Plugin inkl. Opt-in
+(`tests/pytest_suite`); Wheel in frischem venv ohne Index (`PythonClientTests`); Autostart, `wait_for`, Fuzzy, Anker, Screenshot und
+Exceptions gegen die echte WPF-TestApp (`PythonClientDesktopTests`).
+
+- [ ] S13-01 **Installation mit Netz:** `python -m venv $env:TEMP\uixvenv`, dann `& $env:TEMP\uixvenv\Scripts\python -m pip install ./python`
+  (aus dem Repo-Root) → installiert nur `uix-client` (`pip list`: `pip`, `uix-client`); `setuptools` wird nur in die Build-Umgebung geladen
+- [ ] S13-02 **Beispielskript:** WPF-TestApp offen, `uix stop`, `$env:UIX_EXE = "$PWD\artifacts\bin\Uix.Cli\debug\uix.exe"`, das Skript
+  aus `python/README.md` mit dem venv-Python ausführen → Daemon startet (`uix status`), Treffer und Selektor werden ausgegeben,
+  `button.png` zeigt den Button, der Syntaxfehler nennt Position und erwartete Zeichen
+- [ ] S13-03 **Strg+C:** `client.wait_for('window[process="Uix.TestApp.Wpf.exe"] >> button[name="Gibt es nicht"]', timeout=60)` in einer
+  interaktiven Python-Sitzung, nach 2 s `Strg+C` → `KeyboardInterrupt` sofort, der Client bleibt benutzbar (`client.tree_roots()`)
+- [ ] S13-04 **pytest im eigenen Projekt:** Ordner mit `conftest.py` (`pytest_plugins = ["uix.pytest"]`) und einem Test
+  `def test_ok(wait_for): assert wait_for('window[process="Uix.TestApp.Wpf.exe"]').name` → `pytest` grün; ohne die `conftest.py`
+  meldet pytest „fixture 'wait_for' not found“ (kein Auto-Plugin)
