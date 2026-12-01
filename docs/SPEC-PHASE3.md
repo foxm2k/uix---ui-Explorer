@@ -1,0 +1,300 @@
+# SPEC – Uix Phase 3 (Multi-Tech: Driver-Router, CDP, MSAA/IA2, Java Access Bridge)
+Status: v0.1 · 2026-12-01 · Planung, Umsetzung ab S14 · verbindlich für Phase 3, ergänzt `SPEC.md` (v0.7) und `docs/SPEC-PHASE2.md`
+(v0.6). Bei Widerspruch gilt für Phase-3-Themen dieses Dokument; alles, was hier nicht geändert wird, gilt unverändert aus den beiden
+anderen. Die Übernahme von Phase 2 und 3 in `SPEC.md` folgt nach dem gesammelten manuellen Endtest.
+
+## 1. Umfang
+| ID | Feature | Slice |
+|----|---------|-------|
+| F13 | **Driver-Router und Multi-Tech-Selektoren:** mehrere Treiber im Daemon, Handle-Registry `(tech, identity)`, Claims pro Fenster, Baum über Treibergrenzen (Stitching), Übergabe im Picker, aktiver Technologie-Wechsel `tech::` und Punkt-Namensräume (`attr.*`) in `Uix.Core`, Präsenzfilter `[key]` | S14 |
+| F14 | **Chromium/CDP-Treiber** (`Uix.Driver.Cdp`): eigener schlanker CDP-Client (`ClientWebSocket` + `System.Text.Json`), DOM inkl. Shadow-DOM und iFrames/OOPIF, `attr.*`, CSS-Pixel → physische Pixel | S15 |
+| F15 | **MSAA/IAccessible2-Treiber** (`Uix.Driver.Msaa`): `oleacc.dll` (`IAccessible` inkl. `ChildId`) und IA2 über `IServiceProvider` | S16 |
+| F16 | **Java-Access-Bridge-Treiber** (`Uix.Driver.Java`): Swing/AWT über `WindowsAccessBridge-64.dll` auf eigenem Message-Loop-Thread, Diagnose für 32-Bit-JVMs und abgeschaltete Bridge | S17 |
+| F17 | **Multi-Tech-Inspector und Abschluss:** Tech-Badges, „Inspect with …“, `attr.*`/`[key]` im Attribut-Panel, Cross-Tech-Generator im Inspector, MCP-Syntaxhilfe, Python-Client, Akzeptanz Phase 3 | S18 |
+
+**Out of scope Phase 3:** SAP GUI Scripting, Browser-Extension (nur direktes CDP), UIA-Events/Auto-Refresh, Aktions-API (Phase 4),
+32-Bit-Helper-Prozess für 32-Bit-JVMs, Starten/Beenden/Konfigurieren von Browsern oder JVMs durch Uix, JavaFX über die Access Bridge
+(JavaFX stellt unter Windows UIA bereit und ist damit über den UIA-Treiber abgedeckt).
+
+## 2. Versionierung und Kompatibilität
+- Alle Änderungen sind **additiv**. `protocolVersion` bleibt **1**, Pipe `uix.v1.<sessionId>` und `daemon.json` bleiben unverändert.
+  `NodeSummary.tech`, `ModelSegment.tech`, `system.hello.drivers` und der Fehlercode `UnsupportedTech` (-32007) gibt es seit v1.
+- **Kompatibilitätsgarantie:** Jeder Selektor ohne `tech::`-Präfix ist reines UIA und liefert dieselben Treffer in derselben
+  Reihenfolge wie in Phase 2 – es gibt keine automatische Umleitung auf andere Treiber.
+- Für v1-Clients sichtbar sind nur: zusätzliche Kinder mit `tech ≠ "uia"` in `tree.children` eines Andockpunkts (§3.4) und Treffer
+  anderer Treiber bei `element.fromPoint`/Picker in Fenstern, die ein Treiber als `primary` beansprucht (Java, §3.2). Beides decken die
+  Forward-Compat-Regeln aus SPEC-PHASE2 §2 ab (unbekannte Felder, Enum-Werte und Diagnose-Codes tolerieren).
+- Neue Capability `multitech` (S14): Tech-Wechsel, Namensräume, Präsenzfilter, Stitching. Welche Treiber bereit sind, meldet
+  `system.hello` in `drivers` (nur bereite) und `driverStatus` (alle konfigurierten, mit Zustand).
+- Ein Versionssprung auf 2 wäre nur nötig, wenn sich die Bedeutung eines bestehenden Felds ändert (z. B. mehrere Wurzeln in
+  `tree.roots`, anderer Typ von `drivers`). Phase 3 vermeidet beides.
+
+## 3. Treiber-Modell und Router
+### 3.1 Treiber
+- Ein Treiber hat einen `tech` (`uia`, `cdp`, `msaa`, `java`), ein Vokabular (Rollen, Keys, Namensräume), ein Generator-Profil und eine
+  **Treiber-Wurzel** (UIA: der Desktop; Fremdtreiber: eine virtuelle Wurzel, deren Kinder die **Einstiegswurzeln** sind – CDP: das
+  `#document` jeder Seite, Java: jedes Java-Top-Level-Fenster, MSAA: `OBJID_CLIENT` eines Fensters).
+- `uia` ist der Host-Treiber (Default-Tech des ersten Segments, Wurzel von `tree.roots`). Alle anderen sind **Fremdtreiber**: Sie docken
+  an ein Fenster (HWND) an, das UIA ebenfalls kennt.
+- Treiber werden erst bei Bedarf geladen (CDP beim ersten Chromium-Fenster bzw. `cdp::`, Java beim ersten `SunAwt*`-Fenster bzw.
+  `java::`, MSAA bei `msaa::`/„Inspect with MSAA“). Fehlt eine Voraussetzung (keine `WindowsAccessBridge-64.dll`, kein CDP-Endpoint),
+  meldet `driverStatus` `unavailable` mit Grund; der Daemon startet trotzdem.
+
+### 3.2 Claims und Vorrang
+Jeder Fremdtreiber beantwortet für ein HWND einen **Claim**: `none`, `supplement` (der Treiber sieht den Inhalt zusätzlich zu UIA)
+oder `primary` (UIA sieht den Inhalt nicht sinnvoll). Claims sind billig (Fensterklasse und Prozess, höchstens ein schneller Aufruf)
+und werden pro HWND gecacht (gültig solange `IsWindow`, PID und Klasse gleich bleiben; negative Claims höchstens 5 s, weil Endpoints
+und JVMs später erscheinen können).
+
+| Paar | Claim | Picker/`fromPoint` ohne `tech` | Baum (Stitching) | Selektoren | Fallback |
+|---|---|---|---|---|---|
+| UIA vs. Java (`SunAwt*`-Fenster, `isJavaWindow`) | `primary` | **Java** | Java-Einstiegswurzel als Kind des Fensters | `java::` | Bridge fehlt/aus/32 Bit → UIA plus Hinweis (`driverStatus`, Log) |
+| UIA vs. CDP (Render-Widget `Chrome_RenderWidgetHostHWND`, WebView2) | `supplement`, nur mit Endpoint | **UIA** (unverändert) | `#document` als Kind des Render-Widget-Elements | `cdp::` | Endpoint weg → UIA, `PartialResult` |
+| UIA vs. MSAA | `supplement`, ohne Stitching | **UIA** | kein automatisches Stitching (der UIA-MSAA-Proxy zeigt dasselbe) | `msaa::` | – |
+
+- Mit `tech` (`picker.start { tech }`, `element.fromPoint { tech }`, „Inspect with …“) wird ausdrücklich ein Treiber gewählt (§3.5).
+- Scheitert ein Fremdtreiber beim Hit-Test (Fehler, Timeout), nimmt der Picker still das UIA-Ergebnis (Log-Warnung einmal pro Fenster).
+
+### 3.3 Registry
+- `elementId`s bleiben opak (`e:<n>`); ein Eintrag gehört zu `(tech, identity)`. `identity` ist pro Treiber eindeutig und für die
+  Lebensdauer des Elements stabil (UIA: RuntimeId; CDP: `endpoint/targetId/backendNodeId`; MSAA: IA2-`uniqueID`, sonst HWND + `ChildId`,
+  sonst Strukturpfad ab dem nächsten HWND; Java: kanonisiert per `isSameObject`).
+- Obergrenze 4096 Einträge über alle Treiber, LRU. Verdrängte oder als veraltet erkannte Einträge geben ihr natives Handle frei –
+  auf dem Thread, dem es gehört (Java: `releaseJavaObject`; COM: `Release` auf der STA-Lane).
+
+### 3.4 Baum über Treibergrenzen (Stitching)
+- **Andockpunkt** eines Fremdtreibers für ein HWND `H` ist das UIA-Element von `H` (`ElementFromHandle(H)`, dessen
+  `NativeWindowHandle == H`).
+- `tree.children` eines Andockpunkts: zuerst seine UIA-Kinder, danach die Einstiegswurzeln aller Treiber, die `H` beanspruchen und
+  Stitching erlauben (§3.2), in der Reihenfolge `java`, `cdp`. `total` zählt alle; Paging läuft über die zusammengesetzte Liste.
+- `tree.children` eines Fremdknotens: die Kinder im Fremdtreiber (`view`-Abbildung pro Treiber, §6–§8).
+- `tree.ancestors` eines Fremdknotens: der UIA-Pfad bis zum Andockpunkt, dann der Fremdpfad ab der Einstiegswurzel bis zum Element.
+- `NodeSummary.alternateTechs` (neu, optional) nennt am Andockpunkt die Treiber, die sein HWND beanspruchen (auch ohne Stitching,
+  z. B. `msaa`), damit Clients „Inspect with …“ anbieten können.
+- `tree.roots` bleibt **eine** Wurzel: der UIA-Desktop.
+
+### 3.5 Picker und `element.fromPoint`
+1. `WindowFromPoint` liefert das HWND unter dem Punkt (nur ein Routing-Hinweis), der Claim-Cache die Claims für es und seine
+   Vorfahren-Fenster.
+2. Ohne `tech`: Ein `primary`-Claim gewinnt, sonst UIA (wie bisher). Mit `tech`:
+   - `element.fromPoint { tech }` ist **streng**: das Element dieses Treibers oder `NotFound`; ein unbekannter oder nicht bereiter Treiber
+     ergibt `UnsupportedTech` (-32007) mit Hinweis.
+   - `picker.start { tech }` ist eine **Vorliebe**: Wo der Treiber nichts liefert, zeigt der Picker das UIA-Element (der Picker soll immer
+     etwas zeigen).
+3. Die 150-ms-Verwerfregel, das 3-s-Pick-Budget, das Schlucken von Klick und `Esc` und die Sicherheitsregel bei Verbindungsende gelten
+   unverändert. Das Overlay-Label nennt den Tech, wenn er nicht `uia` ist (`java · button · OK`).
+4. `picker.picked.ancestors` ist der gestitchte Pfad (§3.4), `selector`/`model` kommen aus dem Cross-Tech-Generator (§5).
+
+## 4. Selektor-Sprache v3
+### 4.1 Grammatik (Änderungen gegenüber SPEC-PHASE2 §4.1 fett)
+```
+segment     := [tech '::'] (role | '*') filters? spatial* nth?
+filter      := key op string [threshold] [' i']
+             | **key**                                                ; neu: Präsenzfilter
+key         := ident ('.' ident)*                                     ; Namensraum = erster Teil, z. B. attr.data-testid
+tech, role, op, threshold, spatial, anchor, nth, ident, string        wie Phase 2
+```
+- `[key]` ohne Operator ist neu (vorher Syntaxfehler „expected operator“). ` i` und ein Schwellwert sind beim Präsenzfilter nicht
+  erlaubt. Kanonisch steht er ohne Leerzeichen: `[attr.disabled]`, in der normalen Key-Reihenfolge zwischen den anderen Filtern.
+- Attributnamen, die kein `ident` sind (`xlink:href`, `@click`, `:prop`), sind nicht adressierbar (dokumentierte Grenze).
+
+### 4.2 Technologie-Wechsel `tech::`
+- Vererbung wie SPEC §5.3: Ein Präfix gilt für sein Segment und alle folgenden; ohne Präfix erbt ein Segment den Tech des vorigen, das
+  erste Segment hat `uia`. Der Formatter schreibt ein Präfix nur, wo sich der Tech ändert.
+- **Erlaubte Wechsel:** Ein Wechsel von A nach B ist erlaubt, wenn der Treiber B an A andocken kann (`CanAttachTo(A)`). In Phase 3:
+  `uia → cdp`, `uia → msaa`, `uia → java`. Alle anderen Wechsel (auch Rückwechsel `cdp::… >> uia::…`) sind ein Fehler
+  `UnsupportedTech` am Präfix. Ein unbekannter Tech ebenfalls; ein bekannter, aber nicht bereiter Treiber ergibt den Fehler
+  `TechUnavailable` (Meldung mit dem Grund aus `driverStatus`). Mit Fehlern wird nichts ausgewertet (`count: 0`).
+- **Auswertung über die Grenze:** Die Kontexte des Segments nach dem Wechsel sind wie immer die Treffer des vorigen Segments (Hosts).
+  Für jeden Host liefert B die **Einstiegswurzeln** unter ihm, und das Segment wird relativ zu ihnen ausgewertet:
+  - `host >> B::x` – `x` unter **allen** Einstiegswurzeln, deren Andockpunkt im HWND-Teilbaum des Hosts liegt (Host = Fenster: alle
+    Seiten/Java-Fenster darin), jeweils alle Nachfahren.
+  - `host > B::x` – `x` unter den Einstiegswurzeln, deren Andockpunkt **der Host selbst** ist, jeweils nur deren Kinder.
+  - Die Einstiegswurzeln selbst sind in Selektoren **transparent** (nicht matchbar, wie der Desktop); im Baum erscheinen sie (§3.4).
+  - Die Einstiegswurzeln eines Hosts sind disjunkt; ihre Treffer stehen in der Reihenfolge der Wurzeln (Treiber-Reihenfolge, dann
+    Dokumentreihenfolge). `:nth(n)` zählt **pro Host**, über alle seine Einstiegswurzeln. Treffer, die über zwei Hosts erreicht werden,
+    zählen einmal (Deduplizierung per `(tech, identity)`).
+  - Findet B unter keinem Host eine Einstiegswurzel, hat das Segment keine Treffer, und es gibt die Warnung `NoForeignContent` am
+    Präfix (z. B. „No cdp content below the matches of the previous segment – is the browser started with a remote debugging port?“).
+- **Erstes Segment mit Präfix** (`java::frame[name="Kunden"] >> button`, `>> cdp::input[attr.id="q"]`): Kontext ist die Treiber-Wurzel
+  von B. Ohne führendes `>>` trifft es die Einstiegswurzeln selbst (wie Top-Level-Fenster bei UIA), mit `>>` alle Nachfahren aller
+  Einstiegswurzeln.
+- Treiber, deren Fremdinhalt nicht erreichbar ist (Endpoint weg, JVM hängt), liefern für den betroffenen Host keine Kandidaten und eine
+  Warnung `PartialResult` (wie hängende Fenster in Phase 1).
+
+### 4.3 Namensräume und `attr.*`
+- Ein Key mit Punkt gehört zu einem Namensraum (erster Teil). Treiber deklarieren ihre Namensräume im Vokabular; jeder Key
+  `ns.<rest>` eines deklarierten Namensraums ist bekannt (kein `UnknownKey`), wenn `<rest>` nicht leer ist.
+- **`attr`** = freie Attribute des Elements: CDP – die HTML-Attribute (`attr.id`, `attr.class`, `attr.data-testid`, `attr.href`, …);
+  MSAA – die IA2-Objektattribute (`IAccessible2::attributes`). UIA und Java haben keinen Namensraum `attr` (`UnknownKey`).
+- Vergleich der Key-Namen nach dem Vokabular des Treibers (CDP: case-insensitiv, kanonisch klein). Werte vergleichen wie alle Filter
+  (ordinal, ` i` für case-insensitiv). Ein fehlendes Attribut gilt wie in v1 als leerer String.
+- **Kanonische Reihenfolge:** feste Keys des Treibers in Vokabular-Reihenfolge, danach alle anderen (Namensraum-Keys) alphabetisch.
+- Das Modell (§5.2) listet neben den festen Keys die Namensraum-Attribute, die das Element hat (alphabetisch, höchstens 32, Werte bis
+  1024 Zeichen; der Treiber kann einzelne ausnehmen, CDP z. B. `attr.style`).
+
+### 4.4 Präsenzfilter `[key]`
+- Trifft, wenn das Element das Attribut **hat**, auch mit leerem Wert (boolesche HTML-Attribute wie `disabled`, `hidden`,
+  `aria-checked=""`). Grundlage ist die Unterscheidung „fehlt“ (`INode.GetAttribute` = `null`) vs. „leer“ (`""`); bei Treibern ohne
+  diese Unterscheidung (UIA) heißt `[aid]` „AutomationId nicht leer“.
+- `!` davor gibt es nicht; „fehlt“ schreibt man wie bisher als `[key=""]` (trifft fehlende und leere Werte).
+- Neuer Operator im Modell: `FilterOp.exists` mit `value: ""`.
+
+### 4.5 Räumliche Anker und Tech
+- Ein Anker-Selektor erbt den Tech seines Trägersegments. Ein Präfix im Anker ist nur erlaubt, wenn es diesem Tech entspricht
+  (redundant, der Formatter lässt es weg); sonst `UnsupportedTech` am Anker-Präfix.
+- Anker werden wie in Phase 2 pro Kontext des Segments ausgewertet. Ist das Segment das erste nach einem Wechsel, ist der Kontext der
+  UIA-Host, und der Anker sucht – weil er den Fremd-Tech erbt – über die Einstiegswurzeln **im Fremdinhalt unter dem Host**
+  (`window >> cdp::input:right-of(label[attr.for="email"])` sucht das Label im DOM des Fensters, nicht in UIA).
+- Die Geometrie ist unverändert (physische Pixel). Fremdtreiber liefern Rechtecke in physischen Pixeln; nicht sichtbare Elemente
+  (Hintergrund-Tab, außerhalb des Viewports, `display:none`, Java `!showing`) sind `isOffscreen` und gehen unter `MissingBounds`.
+- `selector.anchor`: Ziel und Anker müssen denselben Tech haben, sonst `InvalidParams`.
+
+### 4.6 Beispiele
+```
+window[process="msedge.exe"] >> cdp::button[attr.data-testid="save"]
+window[process="msedge.exe"] >> cdp::input[attr.type="checkbox", attr.disabled]
+window[process="Uix.TestApp.Swing.exe"] >> java::push-button[name="OK"]
+window[class="TFormMain"] >> msaa::listitem[name="Rechnung 2024"]
+>> cdp::a[attr.href$="/impressum"]
+window[process="msedge.exe"] >> cdp::input:right-of(label[attr.for="email"])
+```
+
+## 5. Generator und SelectorModel über Tech-Grenzen
+### 5.1 Kette
+- Die Kette eines Fremdelements ist der UIA-Pfad vom Top-Level-Fenster bis zum **Andockpunkt**, gefolgt vom Fremdpfad **ohne**
+  Einstiegswurzel bis zum Element. Zwischen Andockpunkt und erstem Fremdsegment gilt damit genau die `>`-Semantik von §4.2.
+- Eine Einstiegswurzel selbst ist nicht adressierbar (`selector.generate` → `InvalidParams` mit Hinweis), ebenso die Treiber-Wurzel.
+
+### 5.2 Generator
+- Anker (Fenster) wie SPEC §5.5 mit dem Profil des Host-Treibers (UWP-Regel inklusive). Zielsegment mit dem Profil des Treibers des
+  Ziels (CDP z. B. `attr.data-testid` → `attr.id` → `name` → …; Details in §6). Zwischenanker dürfen aus beiden Teilen der Kette kommen
+  (Profil des jeweiligen Treibers).
+- Über die Grenze verwendet der Generator `>>`, außer das Fremdsegment ist direktes Kind einer Einstiegswurzel und der Andockpunkt ist
+  im Selektor enthalten (dann `>`). Gezählt und positioniert wird wie in Phase 2 mit genau dem Kombinator des fertigen Selektors.
+- Liegen mehrere Andockpunkte desselben Treibers im Fenster (zwei WebView2) und ist das Ziel deshalb nicht eindeutig, wird der
+  Andockpunkt (UIA-Segment) wie ein Zwischenanker aufgenommen.
+- Schritt 4b (räumliche Anker) nutzt die Label-Rollen des Ziel-Treibers im Fremdinhalt unter dem Fenster.
+- S18: Für UIA-Elemente in Chromium-Inhalt mit erreichbarem Endpoint liefert der Generator zusätzlich eine CDP-Variante als
+  Alternative (`alternatives`), ohne den UIA-Selektor zu ersetzen.
+
+### 5.3 SelectorModel
+- `ModelSegment.tech` trägt pro Segment den Tech; `selector.build` schreibt Präfixe nur bei Wechseln. Die Zuordnung Text → Panel
+  (`selector.model { text }`) verlangt für ein Segment denselben Tech wie das Kettenelement.
+- `ModelAttribute.op` kann `exists` sein (dann `value: ""`).
+
+## 6. CDP-Treiber (S15)
+- **Discovery** (nur Loopback): (1) `%LOCALAPPDATA%\Uix\config.json` (`drivers.cdp.endpoints: ["http://127.0.0.1:9222"]`) und
+  `UIX_CDP_ENDPOINTS`; (2) automatisch: Prozess des Chromium-Fensters → lauschende Loopback-Ports dieses Prozesses
+  (`GetExtendedTcpTable`) → `GET /json/version` (300 ms), Ergebnis pro Prozess gecacht; (3) `DevToolsActivePort` eines bekannten
+  Profilordners. Uix startet, beendet oder konfiguriert nie einen Browser. Hinweis in `driverStatus.detail` bei Chromium-Fenstern ohne
+  Endpoint: Start mit `--remote-debugging-port=0 --user-data-dir=…` (Chrome/Edge ab 136 ignorieren den Port mit dem Standardprofil);
+  WebView2 über `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`.
+- **Nur lesend:** Allowlist der CDP-Methoden (u. a. `Target.*` für Ziele und Sessions, `DOM.getDocument/describeNode/getBoxModel/
+  getContentQuads/getNodeForLocation/getFrameOwner`, `DOMSnapshot.captureSnapshot`, `Accessibility.getPartialAXTree/queryAXTree`,
+  `Page.getLayoutMetrics/getFrameTree`, `Browser.getVersion/getWindowForTarget`); `Runtime.evaluate` nur mit festen Ausdrücken und
+  `throwOnSideEffect: true`. Nie `Input.*`, `Page.navigate`, `Overlay.*`, `Emulation.*`. Highlights macht das eigene Overlay.
+- **Vokabular:** Rolle = Tag-Name klein (`div`, `input`, `my-widget`); `#shadow-root` als Pseudo-Knoten mit Rolle `shadow-root`
+  (offene und geschlossene gleich, User-Agent-Shadow-DOM ausgeblendet); Einstiegswurzel `#document` (Rolle `document`). Keys: `name`
+  (berechneter Accessible Name, bei Bedarf gelesen), `text` (normalisierter eigener Textinhalt, gekürzt), `axrole` (berechnete
+  ARIA-Rolle, bei Bedarf), `frame` (URL des Dokuments), Namensraum `attr`. Generator-Profil: `attr.data-testid`, `attr.data-test`,
+  `attr.data-qa`, `attr.id`, `name`, `attr.name`, `attr.aria-label`, `text`, `attr.href`; flüchtige Werte (React `:r1:`, `ember123`,
+  CSS-Module-Hashes) meidet er.
+- **Bäume:** `control` = Elemente ohne `head`, `script`, `style`, `template`, Kommentare und reine Leerraum-Texte; `raw` = alle Knoten.
+  `>>` durchquert Shadow-Roots und iFrames (same-origin und OOPIF).
+- **Ziele ↔ Fenster:** Seiten einer Browser-Instanz werden ihrem Render-Widget-HWND über mehrere Signale zugeordnet (Fenster der
+  Seite per `Browser.getWindowForTarget`, URL/Titel des UIA-Dokuments, `document.visibilityState`). Nicht sichtbare Seiten (Hintergrund-
+  Tabs) sind Einstiegswurzeln mit `isOffscreen`.
+- **Koordinaten:** `physisch = Viewport-Ursprung (UIA-Rechteck des Chromium-Dokuments) + (CSS-Quad − Offset des Visual Viewports) ·
+  Visual-Scale · devicePixelRatio`; `devicePixelRatio` (DPI × Browser-Zoom) wird pro Auswertung frisch gelesen. Ein PerMonitorV2-Fenster
+  hat eine DPI, die Abbildung ist linear – auch über zwei Monitore. OOPIF: Quads relativ zum eigenen Frame plus Versatz der Content-Box
+  des besitzenden `iframe` (rekursiv). CSS-Transforms an iFrames und Pinch-Zoom: best effort.
+- Fehler: Seite navigiert/geschlossen → `ElementStale`; Kommando > 2 s → `Timeout` nur für diese Seite.
+
+## 7. MSAA/IA2-Treiber (S16)
+- `oleacc.dll` über CsWin32 (`AccessibleObjectFromWindow`, `AccessibleObjectFromPoint`, `AccessibleChildren`,
+  `WindowFromAccessibleObject`); IA2 über `IServiceProvider::QueryService(IID_IAccessible)` → `IAccessible2`/`IAccessible2_2`. Die
+  IA2-Interfaces werden aus der öffentlichen IA2-IDL (BSD-3-Clause) als `[GeneratedComInterface]` deklariert; der prozessübergreifende
+  Proxy (`ia2comproxy.dll`) gehört zu Windows. Fehlt IA2 (`E_NOINTERFACE`, `REGDB_E_IIDNOTREG`), arbeitet der Treiber mit reinem MSAA.
+- Vokabular: Rollen aus den `ROLE_SYSTEM_*`-Namen (nicht dem lokalisierten `GetRoleText`), klein mit Bindestrich (`push-button`,
+  `list-item`, `outline-item`, `client`, `window`, …), IA2-Rollen ergänzend; Keys `name`, `value`, `description`, `class`
+  (Fensterklasse des HWND), `childid`, `process`, Namensraum `attr` (IA2-Objektattribute).
+- Einfache Elemente (`ChildId ≠ CHILDID_SELF`) sind eigene Knoten.
+- Thread-Modell: STA-Lanes pro Prozess mit Message-Pump (MSAA-Objekte sind an ihr STA gebunden); Watchdog wie UIA. Wird eine Lane
+  aufgegeben, sind ihre Elemente veraltet und werden über den Strukturpfad neu aufgelöst. Kein Idle-Cleanup einer Lane, solange die
+  Registry Elemente von ihr hält.
+
+## 8. Java-Access-Bridge-Treiber (S17)
+- `WindowsAccessBridge-64.dll` wird zur Laufzeit geladen (System32, sonst die `bin`-Ordner registrierter JDKs) und nicht mitgeliefert;
+  Aufrufe über `NativeLibrary` + Funktionszeiger (kein CsWin32: nicht in den Win32-Metadaten). `Windows_run()` läuft auf einem eigenen
+  Thread mit dauerhafter Win32-Message-Loop (nie auf dem Overlay-/Hook-Thread). Erst beim ersten `SunAwt*`-Fenster bzw. `java::`.
+- Eine abgeschaltete Bridge (kein `assistive_technologies=…AccessBridge` in der JVM) und 32-Bit-JVMs (`IsWow64Process2`) ergeben eine
+  klare Diagnose (`driverStatus.detail`, Hinweis auf `jabswitch -enable` bzw. „32-Bit-Java wird in Phase 3 nicht unterstützt“); Uix
+  ruft `jabswitch` nie selbst auf.
+- Vokabular: Rolle aus `role_en_US`, klein mit Bindestrich (`push-button`, `text`, `page-tab`, `frame`, …); Keys `name`, `description`,
+  `vname` (`getVirtualAccessibleName`, berechneter Name z. B. aus einem Label), `process`. Kein Namensraum `attr`.
+- Referenzen (`JOBJECT64` + `vmID`) werden immer mit `releaseJavaObject` freigegeben; Identität per Kanonisierungstabelle mit
+  `isSameObject`.
+- Koordinaten: Kalibrierung pro Fenster (Bounds des Wurzel-Contexts gegen `GetWindowRect` des HWND ergeben Skalierung und Versatz).
+- Die Thread-Aufteilung (ein Thread für alle VMs oder Lanes pro `vmID`) und das Verhalten bei hängendem EDT legt der Probe vor S14
+  fest (`docs/ARCHITECTURE.md` §14.3).
+
+## 9. Protokoll-Delta
+| Änderung | Slice |
+|---|---|
+| Capability `multitech`; `drivers` listet nur bereite Treiber; neu `HelloResult.driverStatus?: DriverStatus[]` mit `DriverStatus { tech, state: DriverState, detail? }`, `DriverState = "ready" \| "unavailable" \| "disabled"` | S14 |
+| `FilterOp.exists` (Präsenzfilter, `value: ""`) | S14 |
+| `ElementFromPointParams.tech?` (streng), `PickerStartParams.tech?` (Vorliebe) | S14 |
+| `NodeSummary.alternateTechs?: string[]` (am Andockpunkt) | S14 |
+| Diagnosen `TechUnavailable` (error), `NoForeignContent` (warning); `UnsupportedTech` jetzt auch für unerlaubte Wechsel und Anker-Präfixe | S14 |
+| Gestitchte Kinder in `tree.children` (in `total`), `tree.ancestors` über die Grenze | S14 |
+| `aid`/`class`/`fw` pro Treiber belegt (CDP: `attr.id`, `attr.class`, `fw: "dom"`; MSAA: –, Fensterklasse, `fw: "msaa"`; Java: –, –, `fw: "java"`), keine neuen Felder | S15–S17 |
+| Optional `element.alternatives { elementId }`, nur falls `fromPoint { tech }` auf die Elementmitte für „Inspect with …“ nicht reicht | S18 |
+
+Jede Änderung folgt Invariante 11 (DTO → `tools/SchemaExport` → TS und Python → Protokoll-Tabelle → Contract-Snapshots). MCP: neues
+Argument `tech` bei `uix_pick` und `uix_element_from_point` (mit `ToolArgument`-Beschreibung), Textzeile mit Tech-Präfix bei
+`tech ≠ uia` (`e:42 cdp:input "E-Mail" …`), Kurzreferenz mit `tech::`, `attr.*` und `[key]`; die `instructions` bleiben < 4096 Zeichen.
+
+## 10. CLI, MCP, Python
+- CLI: `uix pick --tech T`, `uix at x y --tech T`, `uix tree` zeigt `tech` bei Fremdknoten, `uix status` zeigt `driverStatus`.
+- MCP und Python: nur regenerierte Typen und die neuen optionalen Argumente; Python-Enums sind tolerant (`exists`).
+
+## 11. Inspector (S18)
+- Tech-Badge an jedem Fremdknoten im Baum und an jedem Segment im Attribut-Panel; „Inspect with …“ an Knoten mit `alternateTechs`
+  (über `element.fromPoint { tech }` auf die Elementmitte) und als Auswahl des Pickers.
+- Attribut-Panel: `attr.*`-Attribute, Operator „exists“, Tech-Wechsel im Text nur über `selector.build`.
+
+## 12. Akzeptanzkriterien Phase 3
+- **AK-T1 (S14):** Ein Korpus aus Phase-1/2-Selektoren liefert mit aktivem Router dieselben Treffer in derselben Reihenfolge;
+  `tree.children` nicht beanspruchter Fenster ist unverändert; Overlay-Update p95 ≤ 50 ms wie bisher.
+- **AK-T2 (S14):** Mit einem deterministischen `FakeForeignDriver`, der ein HWND einer echten TestApp beansprucht: Tech-Wechsel in
+  Selektoren (`>`/`>>`, `:nth`, Anker, `attr.*`, `[key]`), Stitching in `tree.children`/`tree.ancestors`, Übergabe im Picker (Fake-
+  Plattform) und ein eindeutiger, validierter Cross-Tech-Selektor aus dem Generator.
+- **AK-C1 (S15):** Auf der lokalen Testseite in Edge liefert der Generator `count == 1` für 100 % der Elemente mit `data-testid` oder
+  `id`, auch in offenem/geschlossenem Shadow-DOM, im same-origin-iFrame und im cross-site-OOPIF.
+- **AK-C2 (S15):** CDP-Rechtecke weichen höchstens 2 px vom UIA-Rechteck desselben Elements ab, bei Skalierung 1.0 und 1.5 und 125 %
+  Browser-Zoom.
+- **AK-C3 (S15):** Beendeter Browser → `ElementStale`/`PartialResult`; hängender Renderer → `Timeout` nur für diese Seite; der Daemon
+  bleibt benutzbar.
+- **AK-M1 (S16):** Das Custom-Control der MSAA-TestApp ist inkl. `ChildId` adressierbar, der Generator eindeutig, IA2-Attribute als
+  `attr.*` lesbar, die Rechtecke stimmen mit dem UIA-MSAA-Proxy überein (≤ 2 px).
+- **AK-J1 (S17):** In der Swing-TestApp liefert der Picker Java-Knoten; der Generator ist für 100 % der benannten Elemente eindeutig;
+  Rechtecke ≤ 2 px bei `uiScale` 1.0 und 1.5.
+- **AK-J2 (S17):** Bridge aus, 32-Bit-JVM oder fehlende DLL ergeben eine klare Diagnose; der Daemon bleibt benutzbar.
+- **AK-X1 (S18):** Cross-Tech-Selektoren funktionieren aus dem Inspector, über MCP (echte `uix.exe mcp`) und aus Python.
+
+## 13. Nicht-funktionale Anforderungen (zusätzlich zu SPEC §8 und SPEC-PHASE2 §11)
+- Ohne Fremdinhalt keine messbare Mehrlast: Overlay-Update p95 ≤ 50 ms, Daemon-Start ≤ 1 s, RAM im Leerlauf < 150 MB (Treiber laden
+  erst bei Bedarf).
+- CDP: `tree.children` ≤ 200 ms bei ≤ 500 Kindern; Hit-Test im Picker p95 ≤ 50 ms. Java: Hit-Test p95 ≤ 50 ms.
+- Ein hängender Fremdinhalt (Renderer, EDT, MSAA-Server) blockiert weder UIA noch andere Fremdinhalte.
+
+## 14. Definition of Done Phase 3
+Alle Slices S14–S18 umgesetzt, AK-T1…AK-X1 automatisiert abgesichert, soweit möglich; Unit-, Contract-, Desktop- und CLI-Tests grün;
+rein visuelle bzw. umgebungsabhängige Prüfungen in `docs/manual-tests.md`; SPEC, SPEC-PHASE3 und ARCHITECTURE entsprechen dem Code.
+
+## 15. Offene Fragen
+- Thread-Modell der Access Bridge (ein Thread vs. Lanes pro VM) und Verhalten bei hängendem EDT → Probe vor S14.
+- Koordinaten in same-process-iFrames (relativ zum Hauptframe oder zum eigenen Frame) → Probe vor S14.
+- Ob `WindowsAccessBridge-64.dll` 32-Bit-JVMs erreicht, ist lokal nicht prüfbar (kein 32-Bit-JRE); Phase 3 behandelt 32 Bit als nicht
+  unterstützt.

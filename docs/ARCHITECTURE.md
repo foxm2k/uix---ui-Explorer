@@ -1,5 +1,6 @@
 # Architektur – Uix
-Status: v0.9 · 2026-12-01 · Phase 2 umgesetzt · ergänzt `SPEC.md` und `docs/SPEC-PHASE2.md` (das *Was*) um das *Wie*
+Status: v1.0 · 2026-12-01 · Phase 2 umgesetzt, Phase 3 geplant (S14–S18) · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md` und
+`docs/SPEC-PHASE3.md` (das *Was*) um das *Wie*
 
 ## 1. Überblick
 
@@ -13,7 +14,9 @@ Status: v0.9 · 2026-12-01 · Phase 2 umgesetzt · ergänzt `SPEC.md` und `docs/
                   │  RPC-Host (StreamJsonRpc, NDJSON)              │
                   │  Handle-Registry (elementId → Knoten)          │
                   │  Selector-Engine: Parser · Matcher · Generator │ ← Uix.Core (treiberneutral)
-                  │  Driver-Registry: "uia" → FlaUI UIA3/UIA2      │ ← UIA-Worker-Pool (pro Prozess)
+                  │  Driver-Router (ab S14): Claims, Stitching     │
+                  │   uia → FlaUI UIA3/UIA2 (Host)                 │ ← UIA-Worker-Pool (pro Prozess)
+                  │   cdp · msaa · java (Fremdtreiber, ab S15–S17) │ ← eigene Thread-Modelle (§6.4)
                   │  Platform: Overlay · LL-Hooks · DPI            │ ← Win32-UI-Thread
                   └────────────────────────────────────────────────┘
 ```
@@ -67,6 +70,14 @@ MCP-Test-Client (`tests/Shared/Mcp`) prüft stdout Byte für Byte.
 `TestDaemon` mit Fake-Plattform bzw. einen stummen Pipe-Server, das pytest-Plugin und eine venv-Installation; kein Desktop); der
 Desktop-E2E-Test liegt in `Uix.Cli.Tests` (`PythonClientDesktopTests`), `tests/Shared/Python/PythonRunner.cs` findet Python ≥ 3.11.
 
+**Ab S14 (Phase 3, `docs/SPEC-PHASE3.md`):** `Uix.Daemon/Routing` (Driver-Router, plattformneutral, §6.3); Testtreiber
+`FakeForeignDriver` in `tests/Shared` (nur im In-Process-`TestDaemon`, nie in `uix.exe`). **Geplant:** `Uix.Driver.Cdp` (S15),
+`Uix.Driver.Msaa` (S16, mit `WorkerPool`/`WorkerDispatcher` aus `Uix.Driver.Uia` nach `Uix.Platform.Windows/Threading` verschoben und
+um STA mit Message-Pump erweitert), `Uix.Driver.Java` (S17), je mit Testprojekt; TestApps `tests/TestApps/Web` (HTML + Mini-HTTP-Server
+im Test), `Uix.TestApp.Msaa` (rohes Win32-Fenster mit eigenem `IAccessible`/IA2), `tests/TestApps/Swing` (Java-Quellen, zur Testzeit
+mit `javac` gebaut). Fremdtreiber hängen an `Core` und `Platform.Windows`, der Daemon referenziert sie und adaptiert sie über
+`IInspectionDriver` (§6.3).
+
 **Abhängigkeitsrichtung:** `Core` ← `Driver.Uia` ← `Daemon`; `Driver.Uia` → `Platform.Windows` (Prozessnamen, Geometrie) und
 `Daemon` → `Platform.Windows` (Overlay, Hooks); `Protocol` wird von `Daemon` und `Client` genutzt.
 `Cli` hostet `Daemon` (Subcommand `daemon`) und nutzt `Client` für alle anderen Befehle. `Inspector` und `Mcp` hängen nur an
@@ -89,6 +100,10 @@ Desktop-E2E-Test liegt in `Uix.Cli.Tests` (`PythonClientDesktopTests`), `tests/S
 | P/Invoke | CsWin32-Generator | Typsicher, kein handgeschriebenes `DllImport` |
 | Protokoll-Typen | C#-DTOs → JSON Schema → TS; flache DTOs | Schema dient zugleich als MCP-`inputSchema` |
 | MCP | Offizielles C#-SDK, nur `ModelContextProtocol.Core` (Low-Level-Handler, kein Hosting), Proxy-Prozess zum Daemon | Ein einziger Engine-Besitzer; der Picker funktioniert auch aus dem Agenten heraus; Tool-Schemas direkt aus dem Protokoll-Export |
+| Multi-Tech (ab S14) | Ein Router im Daemon über alle Treiber; UIA ist Host, Fremdtreiber docken per HWND an (Claims `primary`/`supplement`); Tech-Wechsel in `Uix.Core` über `IDriver.AttachAsync` | Selektoren ohne `tech::` bleiben exakt UIA (keine Regression); Fremdinhalt nur dort, wo er Mehrwert hat (Java) oder ausdrücklich gewünscht ist |
+| CDP (ab S15) | Eigener schlanker Client: `ClientWebSocket` + `System.Text.Json`, Allowlist nur lesender Methoden | Keine neue Abhängigkeit (kein Playwright/Selenium), Nur-Lese-Garantie prüfbar |
+| MSAA/IA2 (ab S16) | oleacc über CsWin32; IA2-Interfaces als `[GeneratedComInterface]` aus der öffentlichen IA2-IDL (BSD-3-Clause); Proxy `ia2comproxy.dll` gehört zu Windows | Keine fremden Binaries; COM-Source-Generator ist Teil von .NET |
+| Java Access Bridge (ab S17) | `WindowsAccessBridge-64.dll` zur Laufzeit per `NativeLibrary` + Funktionszeiger (dokumentierte Ausnahme von „nur CsWin32“), eigener Message-Loop-Thread hinter `IJabApi` | Nicht in den Win32-Metadaten; DLL wird nicht ausgeliefert; Auslagerung in einen Helper-Prozess bleibt ohne Umbau möglich |
 
 ## 4. Selector-Engine (`Uix.Core`)
 
@@ -180,9 +195,26 @@ interface INode
   (`UiaSearchCriteria.WithLabels`, `ChildrenCache(view, withLabels)`, `ElementCacheWithLabels` für Element-Pfade der Selektor-Engine), der
   Label-Name wird live gelesen (`UiaDriver.ReadLabel`, ein Roundtrip pro Element mit Label). Angefordert wird er, wenn ein Segment
   `labeledby` filtert oder der Generator ihn über `keys` verlangt; sonst bleibt `UiaElementInfo.LabeledBy` `null`.
-- **Phase-3-Haken:** Wechselt `tech` zwischen zwei Segmenten, fragt der Matcher den neuen Treiber nach einem Host-Adapter (`IDriver.TryAttach(INode host)`).
-  In v1 meldet der Checker einen Tech-Wechsel als `UnsupportedTech`, und der Matcher lehnt ihn ab. Die Schnittstelle ist so geschnitten,
-  dass das ohne AST-Änderung nachrüstbar ist.
+- **Tech-Wechsel (ab S14, SPEC-PHASE3 §4.2):** Bis Phase 2 meldete der Checker jeden Wechsel als `UnsupportedTech`. Ab S14:
+  ```csharp
+  interface INode   { …; long NativeWindow => 0;                          // opakes Fenster-Handle (Core interpretiert es nie)
+                      IReadOnlyList<string> NamespacedKeys => []; }        // z. B. attr.id – für Modell und Generator
+  interface IDriver { …; bool CanAttachTo(string hostTech) => false;
+                      ValueTask<FindResult> AttachAsync(INode host, Combinator c, CancellationToken ct);  // Einstiegswurzeln (disjunkt)
+                      ValueTask<INode?> FromNativeWindowAsync(long handle, CancellationToken ct); }        // Host: Andockpunkt
+  ```
+  Die Suche eines Kontexts (`StepRun.FindAsync`, Generator, Anker) läuft über `CrossTech.FindAsync`: Ist der Tech des Kontexts ein
+  anderer als der des Segments, holt sie per `AttachAsync(host, combinator)` die Einstiegswurzeln (`>`: nur die am Host selbst
+  angedockten, `>>`: alle im HWND-Teilbaum) und sucht unter jeder mit demselben Kombinator; die Ergebnisse werden in Wurzel-Reihenfolge
+  verkettet (Containers verschoben, Skipped gesammelt). Kontexte bleiben damit die Hosts: `:nth` zählt pro Host, Anker laufen pro Host
+  und – weil sie den Fremd-Tech erben – über dieselbe Kreuzung im Fremdinhalt. Bei `>` über die Grenze ist die Verschachtelung der
+  Hosts für die Einsortierung unbekannt (Treffer pro Host nacheinander). Der Checker erlaubt einen Wechsel, wenn
+  `CanAttachTo(vorheriger Tech)`, und verlangt in Ankern den Tech des Trägers. `CrossTech.GetChainAsync` bildet die Kette über die
+  Grenze (Host-Pfad bis zum Andockpunkt aus `FromNativeWindowAsync(einstiegswurzel.NativeWindow)`, dann der Fremdpfad ohne Treiber- und
+  Einstiegswurzel) für Generator und `selector.model`.
+- **Namensräume und Präsenzfilter (ab S14):** `DriverVocabulary.Namespaces`; `IsKnownKey("attr.x")` ist wahr für deklarierte
+  Namensräume, `KeyOrder` sortiert sie nach den festen Keys alphabetisch. `FilterOp.Exists` (`[key]`) prüft `GetAttribute(key) is not
+  null`; der UIA-Treiber liefert für leere Werte `null`, `[aid]` heißt dort „nicht leer“.
 
 ### 4.3 SelectorModel und Generator
 - `SelectorModelMapper.Create(chain, driver)` baut das Modell aus der Kette (`IDriver.GetPathAsync`, Wurzel ausgenommen). Pro Segment
@@ -307,6 +339,39 @@ mit derselben Hash-Kopfzeile; `--check` und `PythonClientContractTests` decken a
   wiederverwendet, ein UI-Thread-Hop pro Show, Farbe pro Show). Das Picker-Overlay bleibt eine eigene Instanz.
   Schlägt ein Show halb fehl, versteckt der Service alles, und nichts gilt als aktiv. `clear` ohne Id versteckt immer.
 
+### 6.3 Driver-Router (ab S14, SPEC-PHASE3 §3)
+```
+ RPC / Picker / SelectorService ──► IElementService = RoutedElementService (Uix.Daemon/Routing, plattformneutral)
+                                        │ ElementRegistry: e:N → (tech, identity, Handle, NativeWindow)
+                                        │ ClaimCache: HWND → Claims der Fremdtreiber (primary/supplement, Stitching ja/nein)
+                                        │ IWindowProbe (Platform): WindowFromPoint, Fenster-Vorfahren, Klasse, PID, IsWindow
+                                        ├─► IInspectionDriver "uia"  (UiaInspectionDriver, ehemals UiaElementService)
+                                        └─► IInspectionDriver "cdp" | "msaa" | "java" | Fakes (Tests)
+```
+- `IInspectionDriver` (Daemon) adaptiert einen Treiber für Baum, Properties, Hit-Test und Registrierung: Wurzel, Kinder, Pfad ab der
+  Treiber-Wurzel, `Describe`, `Properties`, `FromPoint`, Selektor-Knoten (`INode`) ↔ Handle, sowie für Fremdtreiber `ClaimAsync(window)`
+  und `GetEntryRootsAsync(hwnd, view)`. Er liefert `InspectedNode(Identity, Handle, Summary, NativeWindow)`; die `elementId` vergibt
+  nur der Router.
+- **Stitching:** `tree.children` eines UIA-Knotens mit eigenem HWND fragt die Claims dieses HWND (gecacht) und hängt die
+  Einstiegswurzeln der stitchenden Treiber an (`total` inklusive, Paging über die Gesamtliste). `tree.ancestors` eines Fremdknotens =
+  UIA-Pfad bis `FromNativeWindow(einstiegswurzel.NativeWindow)` + Fremdpfad. `NodeSummary.alternateTechs` aus denselben Claims.
+- **Hit-Test:** `FromPointAsync(x, y, tech?, strict)` – ohne `tech` gewinnt ein `primary`-Claim des HWND unter dem Punkt (bzw. eines
+  Vorfahren-Fensters), sonst UIA; mit `tech` streng (`element.fromPoint`) oder als Vorliebe mit UIA-Fallback (Picker).
+- **Registry:** Schlüssel `tech + '\u001f' + identity`. Einträge, deren Handle `IReleasableHandle` implementiert, werden nach dem
+  Entfernen (Verdrängung, Stale, `Clear`) außerhalb des Locks freigegeben; der Treiber marshalt das auf seinen Thread.
+- **Selektor-Treiber:** `DriverRegistry` enthält den Host und alle *konfigurierten* Fremdtreiber; ein nicht bereiter meldet über
+  `IDriver.Availability` (`Ready`/`Unavailable` + Grund) und ergibt im Checker `TechUnavailable`.
+
+### 6.4 Thread-Modelle der Treiber (Invariante 3, ab Phase 3)
+| Treiber | Modell | Hänger-Schutz | Handle |
+|---|---|---|---|
+| UIA | MTA-Lanes pro Prozess (§6, unverändert) | Watchdog, UIA-Timeouts | FlaUI-Element, an keine Lane gebunden |
+| CDP (S15) | async I/O, eine WebSocket pro Endpoint, Sessions im Flat-Modus gebündelt; kein UI-Thread | Timeout pro Kommando (2 s), betrifft nur das Target | `(endpoint, targetId, backendNodeId)` – reine Daten |
+| MSAA/IA2 (S16) | STA-Lanes pro Prozess mit Message-Pump (generischer `WorkerPool`), getrennt von den UIA-Lanes | Watchdog; Objekte einer aufgegebenen Lane sind veraltet (Neuauflösung über den Strukturpfad) | `IAccessible` + `ChildId`, Release auf der eigenen Lane |
+| Java (S17) | eigener Thread mit Win32-Message-Loop für `Windows_run`; Aufteilung der Aufrufe laut Probe (§14.3) | Watchdog pro Aufruf; eine VM gilt danach als hängend und bricht sofort ab | `JOBJECT64` + `vmID`, `releaseJavaObject` Pflicht |
+
+Kein Treiber ruft auf dem Win32-UI-Thread (Overlay, Hooks) oder in einem RPC-Handler direkt in eine Ziel-App.
+
 ## 7. Picker-Ablauf
 
 1. Der Client ruft `picker.start` auf. Läuft schon ein Picker (anderer Client), antwortet der Daemon mit `PickerBusy`. Sonst installiert er die Hooks.
@@ -321,7 +386,10 @@ mit derselben Hash-Kopfzeile; `--check` und `PythonClientContractTests` decken a
    („Paused · 3 s · clicks go to the app“), schickt `picker.paused { durationMs }` und meldet danach das Element unter der Maus ohne
    weitere Bewegung neu. Die Inspector-Statusleiste zeigt den Countdown (`PickController.pausedUntil`), `uix pick` eine Zeile `paused`.
 5. **Sicherheitsregel:** Endet die Pipe-Verbindung des startenden Clients (Strg+C, Crash, Kill) oder schlägt eine Notification an ihn fehl, beendet der Daemon den Picker sofort: erst Hooks aushängen und Overlay verstecken, dann ggf. benachrichtigen. Gleiches gilt für den Daemon-Shutdown (`reason: "shutdown"`).
-6. Der Picker darf sich nicht selbst treffen: Overlays sind für Hit-Tests unsichtbar (`WS_DISABLED`, Color-Key). Zusätzlich verwirft der Treiber Treffer aus dem eigenen Prozess (`UiaDriverOptions.ExcludedProcessIds`).
+6. **Ab S14:** Der Hit-Test geht über den Router (§6.3): ohne `picker.start { tech }` gewinnt ein `primary`-Claim (Java), sonst UIA;
+   mit `tech` als Vorliebe mit UIA-Fallback. Ein scheiternder Fremdtreiber kostet nur diesen Hover (UIA-Ergebnis, Log einmal pro
+   Fenster). Das Label nennt den Tech, wenn er nicht `uia` ist.
+7. Der Picker darf sich nicht selbst treffen: Overlays sind für Hit-Tests unsichtbar (`WS_DISABLED`, Color-Key). Zusätzlich verwirft der Treiber Treffer aus dem eigenen Prozess (`UiaDriverOptions.ExcludedProcessIds`).
 
 ## 8. Risiken und Gegenmaßnahmen
 
@@ -335,6 +403,11 @@ mit derselben Hash-Kopfzeile; `--check` und `PythonClientContractTests` decken a
 | Große Container (`tree.children`) | Ein gecachter UIA-Aufruf pro Liste (§6). Die Dauer bestimmt dann fast nur der Provider (WPF-ListBox mit 500 Einträgen: ~220 ms, Uix-Anteil < 5 %) |
 | Low-Level-Hook wird von Windows entfernt | Callbacks minimal halten; Health-Check, der einen verlorenen Hook erkennt und den Picker sauber beendet |
 | Schema-Drift zwischen C# und TS | Generierte Dateien eingecheckt plus Contract-Test „Export ist aktuell“ |
+| Router im Hot Path des Pickers (ab S14) | Claims pro HWND gecacht, Vorprüfung über die Fensterklasse ohne Aufruf in die Ziel-App, Fremdtreiber laden erst bei Bedarf; NFR-Tests unverändert |
+| Regression der UIA-Selektoren durch Multi-Tech | Kompatibilitätsgarantie (ohne `tech::` reines UIA), Korpus-Test AK-T1 |
+| CDP: Tab ↔ Fenster-Zuordnung, Koordinaten unter Zoom/DPI/OOPIF (S15) | Mehrere Signale für die Zuordnung, Umrechnung über `devicePixelRatio` und das UIA-Rechteck des Dokuments, UIA als Vergleichswert in Tests, Probe §14.3 |
+| MSAA: keine stabile Identität, STA-Bindung (S16) | IA2 `uniqueID` → HWND + `ChildId` → Strukturpfad; STA-Lanes; Neuauflösung statt Crash |
+| JAB: Hänger am EDT, globaler DLL-Zustand, 32-Bit-JVMs (S17) | Probe §14.3, eigener Thread hinter `IJabApi` (auslagerbar), Watchdog, Diagnosen statt Fehlern |
 
 ## 9. Umsetzung in vertikalen Slices
 Jeder Slice ist lauffähig und automatisiert getestet (Unit, Contract, Desktop, CLI). Rein visuelle Prüfungen werden in `docs/manual-tests.md`
@@ -356,6 +429,11 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S12a Anker: Engine, Protokoll, CLI, Generator** | `INode`-Rechteck, Anker-Pseudos in Parser/Matcher (Abstandssortierung, Warnungen), UIA-Key `labeledby`, Generator-Schritt 4b, `selector.anchor`, `SegmentResult.anchors`, `uix validate`-Ausgabe, Tokenizer, Formular in den TestApps | Core-Tests (`FakeTree` mit Rechtecken), Driver-/CLI-Desktop-Tests, AK3-Audit; AK-A1 |
 | ✅ | **S12b Anker: Inspector** | Anker im Attribut-Panel, „Pick anchor“ über `selector.anchor`, Anker-Zählung im Validate-Ergebnis | Vitest gegen `fakeDaemon`, Inspector-Desktop-Test mit Fake-Picker; AK-A2 |
 | ✅ | **S13 Python-Client** | `python/` (`uix-client`, Import `uix`), Codegen in `tools/SchemaExport`, `ctypes`-Overlapped-Pipe, Autostart, typisierte Exceptions, `$/cancelRequest`, `wait_for`/`wait_for_gone`, opt-in `uix.pytest` | `unittest` gegen `TestDaemon` und TestApp (aus .NET-Tests gestartet), Contract-Test der generierten Typen; AK-P1, AK-P2 |
+| ⬜ | **S14 Router & Core (Phase 3)** | Tech-Wechsel in Checker/Matcher (`AttachAsync`, `CrossTech`), Namensräume, `[key]`/`FilterOp.exists`, Generator/Modell über Tech-Grenzen; `IInspectionDriver`, `RoutedElementService`, Registry `(tech, identity)` mit Freigabe, Claims, Stitching, Picker-Übergabe, `driverStatus`, `fromPoint`/`picker.start { tech }`, `alternateTechs`; Schema-Export TS + Python, MCP-Argumente | Core-Tests gegen `FakeTree` mit zwei Techs, Daemon-Tests mit Fakes, Desktop: echtes UIA + `FakeForeignDriver` auf einem HWND der WinForms-TestApp; AK-T1, AK-T2 |
+| ⬜ | **S15 Chromium/CDP** | `Uix.Driver.Cdp`: CDP-Client, Discovery, DOM/Shadow/Frames/OOPIF, `attr.*`, Koordinaten, Allowlist | Edge-Fixture (eigenes Profil, `--app`, `--remote-debugging-port=0`), lokale Testseite, UIA als Vergleichswert; AK-C1…C3 |
+| ⬜ | **S16 MSAA/IA2** | `Uix.Driver.Msaa`, generischer `WorkerPool` mit STA, IA2 per `[GeneratedComInterface]`, `Uix.TestApp.Msaa` | Desktop gegen die TestApp (prozessübergreifend über `ia2comproxy.dll`); AK-M1 |
+| ⬜ | **S17 Java Access Bridge** | `Uix.Driver.Java` hinter `IJabApi`, Message-Loop-Thread, Claims für `SunAwt*`, DPI-Kalibrierung, Diagnosen | `FakeJab` (mit Leck-Zählung), Swing-TestApp per `javac` (übersprungen ohne JDK), `-Dsun.java2d.uiScale=1.5`; AK-J1, AK-J2 |
+| ⬜ | **S18 Multi-Tech-Inspector & Abschluss** | Badges, „Inspect with …“, `attr.*`/`exists` im Panel, CDP-Alternative im Generator, MCP-Hilfe, Python, Phase-3-AKs | Vitest, Inspector-Desktop, MCP- und Python-Tests; AK-X1 |
 
 ### Plan Phase 2 (Stand 2026-11-29)
 - **Was:** `docs/SPEC-PHASE2.md` (verbindlich). Reihenfolge S10 → S11 → S12a → S12b → S13; das Python-Paket kommt zuletzt, damit die
@@ -363,6 +441,14 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 - **Leitplanken:** `protocolVersion` bleibt 1, neue Funktionen als Capabilities (`screenshot`, `fuzzy`, `spatial`); Clients tolerieren
   unbekannte Enum-Werte und Diagnose-Codes. Fuzzy und Anker liegen treiberneutral in `Uix.Core` (Invarianten 1/2); `labeledby` ist
   UIA-Vokabular. Der manuelle Endtest des Users findet gesammelt am Ende von Phase 2 statt (zusammen mit dem offenen Endtest von Phase 1).
+
+### Plan Phase 3 (Stand 2026-12-01)
+- **Was:** `docs/SPEC-PHASE3.md` (verbindlich). Reihenfolge S14 → S15 → S16 → S17 → S18; vor S14 zwei Wegwerf-Probes im Scratchpad
+  (JAB-Threading/Hänger, CDP-OOPIF-Koordinaten), Ergebnisse in §14.3.
+- **Leitplanken:** `protocolVersion` bleibt 1 (additiv, Capability `multitech`, `driverStatus`). Selektoren ohne `tech::` bleiben
+  reines UIA. Keine neuen NuGet-Abhängigkeiten (CDP über .NET-Bordmittel, COM-Source-Generator, JAB per `NativeLibrary`). Uix startet
+  oder konfiguriert nie Browser/JVMs; Tests aktivieren die Access Bridge pro JVM (System-Property), nie per `jabswitch`. Der manuelle
+  Endtest von Phase 1–3 findet gesammelt am Ende statt.
 
 ### Übergabe (Stand nach S13 · Phase 2 abgeschlossen · 2026-12-01)
 - **Stand:** S13 (Python-Client `uix-client`, §13, `docs/SPEC-PHASE2.md` §9/§9.6) ist fertig und committet; damit sind **alle Slices
@@ -810,3 +896,19 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 - **Tests (§9.6 der SPEC-PHASE2):** `python/tests` mit `unittest`, Hosts aus .NET (`PythonTestDaemon` mit Hänge- und
   Kinderzahl-Hook, `MuteDaemon`), `PythonRunner` startet Python mit `-X utf8 -E -s` (nicht `-I`: das entfernt das Arbeitsverzeichnis aus
   `sys.path`, `-m unittest tests.x` fände das Paket `tests` nicht) und verlangt, dass kein Test übersprungen wurde.
+
+## 14. Multi-Tech (Phase 3, ab S14)
+### 14.1 Begriffe
+- **Host-Treiber** `uia` (Desktop-Wurzel), **Fremdtreiber** `cdp`/`msaa`/`java` mit virtueller **Treiber-Wurzel**, deren Kinder die
+  **Einstiegswurzeln** sind (CDP `#document` pro Seite, Java-Top-Level-Fenster, MSAA `OBJID_CLIENT`). Jede Einstiegswurzel trägt das
+  HWND ihres **Andockpunkts** (`INode.NativeWindow`); der Andockpunkt ist das UIA-Element dieses HWND.
+- Einstiegswurzeln erscheinen im Baum (Tech-Badge, Properties), sind in Selektoren aber transparent (SPEC-PHASE3 §4.2) und nicht
+  adressierbar (§5.1).
+
+### 14.2 Testtreiber `FakeForeignDriver` (S14)
+- Deterministischer Fremdtreiber `fake` in `tests/Shared`: beansprucht HWNDs, deren Fensterklasse bzw. AutomationId ein Test festlegt
+  (z. B. ein Panel der WinForms-TestApp), und liefert darunter einen skriptbaren Baum mit Rechtecken innerhalb des Panels, `attr.*`,
+  leeren und fehlenden Attributen. Dient für AK-T2 im In-Process-`TestDaemon` mit echtem UIA; `uix.exe` kennt ihn nicht.
+
+### 14.3 Ergebnisse der Probes (vor S14)
+_Folgt nach den Probes._
