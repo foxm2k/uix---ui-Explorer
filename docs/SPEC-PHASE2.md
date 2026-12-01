@@ -1,5 +1,5 @@
 # SPEC – Uix Phase 2 (Screenshots, Fuzzy, Anker, Python-Client)
-Status: v0.3 · 2026-11-29 · S10 und S11 umgesetzt · verbindlich für Phase 2, ergänzt `SPEC.md` (v0.7). Bei Widerspruch gilt für Phase-2-Themen dieses Dokument;
+Status: v0.4 · 2026-12-01 · S10, S11 und S12a umgesetzt · verbindlich für Phase 2, ergänzt `SPEC.md` (v0.7). Bei Widerspruch gilt für Phase-2-Themen dieses Dokument;
 alles, was hier nicht geändert wird, gilt unverändert aus `SPEC.md`. Am Ende von Phase 2 wird der Inhalt in `SPEC.md` übernommen.
 
 ## 1. Umfang
@@ -184,6 +184,12 @@ nth, key, ident, string, int    wie v1
 - **Ergebnis:** `SegmentResult.anchors` meldet pro Anker-Pseudo die gefundenen Anker (Summe über die Kontexte).
 - `INode` bekommt ein Snapshot-Rechteck und `isOffscreen` (Core-eigener Rechtecktyp, keine Windows-Typen; Invariante 1). Der UIA-Treiber
   liest `BoundingRectangle`/`IsOffscreen` im selben CacheRequest wie die übrigen Attribute.
+- **Umsetzung (S12a):** `NodeBounds`/`INode.Bounds`/`INode.IsOffscreen` und `SpatialGeometry` in `Uix.Core`; der Matcher wertet
+  Segmente mit Ankern pro Kontext aus (`StepRun.AnchoredAsync`), die Anker-Selektoren laufen über dieselbe Auswertung wie Selektoren
+  (relativ zum Kontext). Mehrdeutige Anker zählen mit dem kleinsten Abstand; `AmbiguousAnchor` nennt die größte Anzahl pro Kontext.
+  Elemente ohne verwendbares Rechteck zählen für `MissingBounds` (eine Warnung pro Segment), ein Anker ohne Rechteck zählt trotzdem
+  als „gefunden“ (kein `AnchorNotFound`). Tippfehler-Schutz: `rolle:bezeichner(` gilt als Pseudo-Versuch (Meldung mit den Relationen),
+  `rolle:bezeichner` ohne Klammer weiter als Tippfehler für `tech::`.
 
 ### 4.4 UIA-Key `labeledby` (S12a)
 - Neuer Key im UIA-Vokabular: `labeledby` = `Name` des Elements aus der UIA-Property `LabeledBy` (fehlt sie: leer). Kanonische
@@ -192,6 +198,10 @@ nth, key, ident, string, int    wie v1
 - Kosten: Der Name des Label-Elements braucht einen weiteren Roundtrip pro Element mit `LabeledBy`. Der Treiber holt ihn deshalb nur,
   wenn ein Segment `labeledby` filtert, für `element.properties`/das Modell und im Generator – nie für alle Kandidaten einer Suche.
   `labeledby` wird nicht an UIA delegiert.
+- **Umsetzung (S12a):** Der `LabeledBy`-Verweis kommt nur in die CacheRequests, die Labels brauchen (Suche/Kinder mit `labeledby`-Filter
+  bzw. vom Generator angefordert über `IDriver.FindAsync(…, keys, …)`, Element-Pfade der Selektor-Engine); der Name des Labels wird live
+  gelesen. Top-Level-Fenster tragen nie ein Label (`window[labeledby=…]` trifft also nichts). `element.properties` zeigte `LabeledBy`
+  schon vorher (`text "Benutzername:"`).
 
 ## 5. Generator und SelectorModel
 ### 5.1 Generator (S12a, Änderungen gegenüber SPEC §5.5)
@@ -206,6 +216,11 @@ nth, key, ident, string, int    wie v1
 - Kosten: pro Kontext ein zusätzliches `FindAsync` für die Anker-Rolle, der Rest lokal über die Snapshot-Rechtecke; Budgets unverändert
   (5 s bzw. 3 s beim Pick).
 - Ziel (AK-A1): Namenlose Eingabefelder der TestApps bekommen einen Selektor mit `labeledby` oder Anker statt eines reinen `:nth(n)`.
+- **Umsetzung (S12a):** Schritt 4b läuft nur, wenn der Fenster-Anker eindeutig ist (ein Kontext), und nach dem Zwischen-Anker (Schritt 4:
+  ein eindeutiges Vorfahren-Element gewinnt also vor einem Label). „Selektivste Attributmenge“ = kleinste Trefferzahl, bei Gleichstand
+  die mit weniger Keys (oft nur die Rolle). Treiber-Profil: `GeneratorProfile.LabelRoles`/`LabelKeys` (UIA: `text`; `aid`, `name`).
+  Die WPF-TestApp hat dafür die Gruppe „Formular“ (`AnchorForm`): Vorname/Nachname/IBAN neben Labels, „Prüfen“, ein Feld nur mit
+  `LabeledBy` („Benutzername:“, eigener Automation-Peer, damit WPF den Label-Text nicht in `Name` kopiert) und „Kommentar:“ darüber.
 
 ### 5.2 SelectorModel
 ```
@@ -254,6 +269,8 @@ SpatialRelation    = "rightOf" | "leftOf" | "above" | "below" | "near"
   wenn das Attribut es schon nutzt, z. B. nach „Relink“); ein Wechsel auf einen anderen Operator entfernt den Schwellwert aus dem
   Modell. Halb getippte Werte („0.“) bleiben nur im Feld, ins Modell gehen nur gültige.
 - **S12a:** Tokenizer kennt `:<relation>(…)` mit verschachteltem Anker-Selektor (nachsichtig wie bisher, Semantik nur vom Daemon).
+  Umgesetzt: Relation als `pseudo`, Klammern als `paren`, der Anker wie ein Selektor, `,` und `maxDistance` als `comma`/`number`.
+  Das Attribut-Panel zeigt Anker erst in S12b; ein Modell mit `anchors` übernimmt der Inspector unverändert (Build schickt sie mit).
 - **S12b:** Attribut-Panel zeigt pro Segment die Anker (Checkbox, Relation, Anker-Text, `maxDistance`, Entfernen) und „Pick anchor“:
   Picker starten → `selector.anchor { elementId: Segment-Element, anchorElementId: gepickt, contextElementId: voriges verwendetes
   Segment }` → Anker ins Modell → `selector.build` → entprellte Validierung (wie AK7). Validate zeigt die Anker-Zählung pro Segment.

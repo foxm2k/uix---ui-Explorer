@@ -62,6 +62,7 @@ filter     := key op string [' i']     ; ' i' = case-insensitive
 key        := ident ('.' ident)*       ; Punkt-Namensräume reserviert (z. B. später "attr.data-testid")
 op         := '=' | '!=' | '=~' (Regex, .NET) | '*=' (enthält) | '^=' (beginnt) | '$=' (endet)
                                        ; ab S11 zusätzlich '~=' (unscharf) mit optionalem Schwellwert: docs/SPEC-PHASE2.md §4.1/§4.2
+                                       ; ab S12a räumliche Anker vor :nth, z. B. edit:right-of(text[name="Name:"]): docs/SPEC-PHASE2.md §4.3
 nth        := ':nth(' int ')'          ; 1-basiert, in Dokumentreihenfolge innerhalb des Kontexts
 ident      := [A-Za-z_][A-Za-z0-9_-]*
 string     := '"' … '"'                ; Escapes: \" \\ (jeder andere Backslash bleibt wörtlich, z. B. "\d+")
@@ -81,7 +82,8 @@ string     := '"' … '"'                ; Escapes: \" \\ (jeder andere Backslas
 - Semantische Prüfung (unbekannte Rolle → Warnung, unbekannter Key → Fehler, unbekannter `tech` → Fehler `UnsupportedTech`) erfolgt im Treiber und erscheint als Diagnose in `selector.parse`/`selector.validate`, nicht als Syntaxfehler.
 - **UIA-Vokabular v1:**
   - Rollen = ControlType in Kleinbuchstaben: `window, pane, button, edit, document, text, list, listitem, tree, treeitem, menu, menuitem, tab, tabitem, checkbox, radiobutton, combobox, …`
-  - Keys: `aid` (AutomationId), `name`, `class` (ClassName), `fw` (FrameworkId), `process` (Prozessname des Elements)
+  - Keys: `aid` (AutomationId), `name`, `class` (ClassName), `fw` (FrameworkId), `process` (Prozessname des Elements);
+    ab S12a `labeledby` (Name des UIA-`LabeledBy`-Labels, nur bei Bedarf gelesen; Reihenfolge `aid, name, labeledby, class, fw, process`)
   - Rollen und Keys vergleicht der UIA-Treiber case-insensitiv; die kanonische Form ist kleingeschrieben.
 
 ### 5.3 Technologie-Präfix (reserviert für Phase 3)
@@ -191,14 +193,18 @@ Property        { name, value?: string, valueType: PropertyValueType }          
                                                                                 // rect als "x,y,width,height", Enums als Name)
 PropertyValueType = "string" | "bool" | "int" | "double" | "rect" | "enum" | "other"
 HighlightTarget { elementId?: string, rect?: Rect }                             // genau eins
-SegmentResult   { index: int, text: string, candidates: int }
+SegmentResult   { index: int, text: string, candidates: int, anchors?: AnchorResult[] }   // anchors ab S12a, nur bei Ankern
+AnchorResult    { index: int, text: string, candidates: int }                   // pro Anker-Pseudo: gefundene Anker (Summe über die Kontexte)
 Diagnostic      { severity: "error" | "warning", code: string, message: string, start: int, end: int }   // UTF-16-Offsets, end exklusiv
                 // code: SyntaxError | UnknownRole (warning) | UnknownKey | UnsupportedTech | InvalidRegex
                 //       | RegexTimeout (warning) | PartialResult (warning) | FuzzyLooksLikeRegex (warning, ab S11)
+                //       | AmbiguousAnchor | AnchorNotFound | MissingBounds (je warning, ab S12a)
 FilterOp        = "eq" | "ne" | "regex" | "contains" | "prefix" | "suffix" | "fuzzy" (ab S11, `~=`)
 ModelAttribute  { key, op: FilterOp, value, included: bool, caseInsensitive: bool, volatile?: bool,    // volatile: Generator meidet den Wert
                   threshold?: double }                                          // ab S11, nur bei "fuzzy": 0 < t ≤ 1, fehlt = 0.8
-ModelSegment    { elementId, included: bool, tech, role, nth?: int, attributes: ModelAttribute[] }
+ModelSegment    { elementId, included: bool, tech, role, nth?: int, attributes: ModelAttribute[], anchors?: ModelAnchor[] }   // anchors ab S12a
+ModelAnchor     { relation: SpatialRelation, selector: string, maxDistance?: int, included: bool, elementId? }   // selector = relativer Anker-Text
+SpatialRelation = "rightOf" | "leftOf" | "above" | "below" | "near"            // ab S12a
 SelectorModel   { segments: ModelSegment[] }                                    // Top-Level → Ziel
 TreeView        = "control" | "raw" | "content"                                 // Default "control"
 ```
@@ -222,7 +228,8 @@ TreeView        = "control" | "raw" | "content"                                 
 | `selector.validate` | `{ text, timeoutMs? = 5000 (1–60000), maxResults? = 100 (1–1000), highlight? = false }` | `{ count, truncated, durationMs, segments: SegmentResult[], matches: NodeSummary[], diagnostics: Diagnostic[], highlightId? }` |
 | `selector.generate` | `{ elementId }` | `{ text, unique: bool, alternatives: string[] (≤ 3), model: SelectorModel }` (Desktop-Wurzel → `InvalidParams`, > 5 s → `Timeout`) |
 | `selector.model` | `{ elementId, text? }` | `{ model: SelectorModel, diagnostics: Diagnostic[] }` (ohne `text`: die generierte Auswahl) |
-| `selector.build` | `{ model: SelectorModel }` (≤ 256 Segmente, `nth` ≥ 1, bei `fuzzy` `threshold` 0 < t ≤ 1 mit ≤ 3 Nachkommastellen, sonst ignoriert) | `{ text, diagnostics: Diagnostic[] }` (`elementId` der Segmente wird hier nicht geprüft) |
+| `selector.build` | `{ model: SelectorModel }` (≤ 256 Segmente, `nth` ≥ 1, bei `fuzzy` `threshold` 0 < t ≤ 1 mit ≤ 3 Nachkommastellen, sonst ignoriert; Anker mit `selector` und `maxDistance` ≥ 1) | `{ text, diagnostics: Diagnostic[] }` (`elementId` der Segmente wird hier nicht geprüft; ein nicht parsebarer Anker-Text ergibt eine Diagnose mit Position im Gesamttext) |
+| `selector.anchor` (ab S12a) | `{ elementId, anchorElementId, contextElementId? }` | `{ anchor: ModelAnchor, unique: bool, diagnostics }` (Relation in der Reihenfolge right-of, below, left-of, above, near; ohne Rechteck/offscreen, Container oder Anker außerhalb des Kontexts → `InvalidParams`; Details: `docs/SPEC-PHASE2.md` §6) |
 
 **Notifications (Server → Client, nur an den Client, der `picker.start` aufgerufen hat):** `picker.hover { node }`, `picker.picked { node, ancestors: NodeSummary[], selector?, unique?, model? }` (`ancestors` = Control-View-Pfad wie `tree.ancestors`, leer, wenn er nicht ermittelbar war; `selector`/`unique`/`model` wie `selector.generate`, fehlen, wenn die Generierung scheitert; Pfad und Selektor teilen sich ein Budget von 3 s, danach kommt der Pick ohne sie – er gilt trotzdem), `picker.cancelled { reason: "user" | "request" | "shutdown" }`, `picker.paused { durationMs: int }` (ab S8: `F2`, §3; danach folgt wieder `picker.hover`, sobald ein Element unter der Maus liegt)
 
@@ -253,7 +260,8 @@ Parameterlose Methoden akzeptieren `{}` oder fehlende `params`. `picker.cancel` 
 - `AccessDenied`: `tree.children` auf ein Element eines Prozesses mit höherer Integritätsstufe (UIPI, z. B. „als Administrator“ gestartet); die Meldung enthält den Hinweis, den Daemon erhöht zu starten.
 
 `system.hello` meldet ab S2 die Capabilities `picker`, `tree` und `properties`, ab S3 zusätzlich `selectors` und `highlight`, ab S4 `generator`,
-ab S8 `pause` (`picker.paused`), ab S10 `screenshot` (`element.screenshot`), ab S11 `fuzzy` (Operator `~=`, `FilterOp.fuzzy`) und mit
+ab S8 `pause` (`picker.paused`), ab S10 `screenshot` (`element.screenshot`), ab S11 `fuzzy` (Operator `~=`, `FilterOp.fuzzy`), ab S12a
+`spatial` (Anker-Pseudos, `labeledby`, `selector.anchor`) und mit
 `--automation uia2` außerdem `uia2`.
 
 ## 7. Phase 1.5 – MCP-Server (umgesetzt in S9)
@@ -295,7 +303,8 @@ ab S8 `pause` (`picker.paused`), ab S10 `screenshot` (`element.screenshot`), ab 
   `First 20 of 312 matches`, Kandidaten pro Segment, „No match: the first segment with 0 candidates …“).
 - **Fehler:** Protokollfehler werden zu `isError: true` mit Code-Name und nächstem Schritt (`ElementStale: … look it up again`,
   `Timeout: … retry later`, `PickerBusy`, `AccessDenied` mit Hinweis). `SelectorSyntax` liefert die Diagnosen von `selector.parse` mit
-  Position, einer Caret-Zeile unter dem Selektor und der Kurzreferenz der Syntax (ab S11 mit `~=` und Schwellwert). Semantische Fehler (`UnknownKey`, `InvalidRegex`, …)
+  Position, einer Caret-Zeile unter dem Selektor und der Kurzreferenz der Syntax (ab S11 mit `~=` und Schwellwert, ab S12a mit
+  `labeledby` und den Anker-Pseudos; `uix_selector_validate` zeigt die Anker-Zählung pro Segment). Semantische Fehler (`UnknownKey`, `InvalidRegex`, …)
   ergeben das normale Validate-Ergebnis mit `isError: true`.
 - **Annotations:** `readOnlyHint: true` für alle Tools außer `uix_pick` (auch `uix_element_screenshot`) (Highlights verändern keine App); `destructiveHint: false`,
   `openWorldHint: false`. Die `instructions` von `initialize` erklären Ablauf, `elementId`s und Grenzen (< 4096 Zeichen).

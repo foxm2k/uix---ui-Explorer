@@ -264,3 +264,22 @@ und Capability (Vitest) sowie Operator-Auswahl und Schwellwertfeld im Inspector 
   als das Panel
 - [ ] S11-04 **Claude Code:** Prompt „Finde in der Uix-TestApp den Button ‚Ubernehmen‘, auch wenn ich mich vertippt habe“ → Claude nutzt
   `~=` (aus der Kurzreferenz) und findet die zwei Buttons „Übernehmen“
+
+## S12a – Räumliche Anker und `labeledby`
+Automatisch abgesichert: Grammatik, Fehlerpositionen, kanonische Form und Geometrie (Relationen, Toleranz, Abstände, Container),
+Abstandssortierung, `:nth`, UND-Verknüpfung, Auswertung pro Kontext, `AmbiguousAnchor`/`AnchorNotFound`/`MissingBounds` gegen
+`FakeTree.WithForm` (`SpatialSelectorTests`); Generator-Schritt 4b, `labeledby`-Vorrang, Relink/Build mit Ankern und `selector.anchor`
+(`SpatialGenerationTests`); Protokoll über die Pipe (`SelectorRpcTests`, `GeneratorRpcTests`), Contract (`SerializationContractTests`),
+MCP-Kurzreferenz und Anker-Zählung (`McpServerTests`), Tokenizer (Vitest); gegen das neue TestApp-Formular: Anker und `labeledby` im
+Treiber (`UiaSelectorDesktopTests`), AK-A1/AK3 im Generator-Audit (`SelectorGeneratorDesktopTests`), `uix validate`/`uix generate`
+(`CliSelectorDesktopTests`).
+
+- [ ] S12a-01 **Anker sichtbar machen:** `uix validate "window[process=\"Uix.TestApp.Wpf.exe\"] >> edit:right-of(text[name=\"IBAN:\"])" --highlight`
+  → genau das IBAN-Feld ist markiert; dasselbe mit `:below(text[name="Kommentar:"])` markiert das Kommentarfeld
+- [ ] S12a-02 **DPI:** TestApp auf einen Monitor mit 150 % schieben und S12a-01 wiederholen → dieselben Treffer (Rechtecke physisch)
+- [ ] S12a-03 **Pick ohne Namen:** `uix pick` auf das Feld neben „Vorname:“ → der gezeigte Selektor endet auf
+  `>> edit:right-of(text[name="Vorname:"])`; auf das Feld neben „Benutzername:“ → `>> edit[labeledby="Benutzername:"]`
+- [ ] S12a-04 **Editor-Optik:** Im Inspector `… >> edit:near(> text[aid="x"], 40):nth(1)` tippen → `:near` und `:nth` als Pseudo, Klammern,
+  Anker-Rolle/Filter, `40` als Zahl eingefärbt; eine unbekannte Relation (`:under(`) zeigt die Fehlermeldung mit den fünf Namen
+- [ ] S12a-05 **Claude Code:** Prompt „Finde in der Uix-TestApp das Eingabefeld rechts vom Label ‚Nachname:‘“ → Claude nutzt
+  `edit:right-of(text[name="Nachname:"])` (aus der Kurzreferenz) und findet genau ein Feld

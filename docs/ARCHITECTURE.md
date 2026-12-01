@@ -91,7 +91,10 @@ MCP-Test-Client (`tests/Shared/Mcp`) prüft stdout Byte für Byte.
 ```csharp
 sealed record SelectorAst(IReadOnlyList<Step> Steps);               // LeadingDescendant = Steps[0].Combinator == Descendant
 sealed record Step(Combinator Combinator, Segment Segment);          // Combinator: Child | Descendant
-sealed record Segment(string? Tech, string Role, IReadOnlyList<Filter> Filters, int? Nth, TextSpan Span, TextSpan RoleSpan, TextSpan? TechSpan);
+sealed record Segment(string? Tech, string Role, IReadOnlyList<Filter> Filters, int? Nth, TextSpan Span, TextSpan RoleSpan, TextSpan? TechSpan,
+                      IReadOnlyList<SpatialPseudo>? Spatial = null);   // ab S12a: Anker-Pseudos vor :nth (Segment.Anchors = Spatial ?? [])
+sealed record SpatialPseudo(SpatialRelation Relation, SelectorAst? Anchor, int? MaxDistance, TextSpan Span, TextSpan AnchorSpan, string? AnchorText = null);
+// Anchor = relativer Selektor (Steps[0].Combinator: Child für '>', sonst Descendant); AnchorText nur für nicht parsebare Modell-Anker
 sealed record Filter(string Key, FilterOp Op, string Value, bool CaseInsensitive, TextSpan Span, TextSpan KeySpan, TextSpan ValueSpan,
                      double? Threshold = null, TextSpan OpSpan = default);   // ab S11: Schwellwert von ~= (null = 0.8), Operator-Position
 ```
@@ -119,7 +122,10 @@ interface INode
     string Role { get; }                                   // kanonisch
     string Identity { get; }                               // Dedup-Schlüssel (UIA: RuntimeId)
     string? GetAttribute(string key);                      // Snapshot, ruft nie die Ziel-App auf
+    NodeBounds? Bounds { get; }                            // ab S12a: Snapshot-Rechteck (Core-Typ, physische Pixel)
+    bool IsOffscreen { get; }
 }
+// ab S12a: IDriver.FindAsync(context, segment, combinator, keys, ct) – liefert zusätzlich bedarfsweise gelesene Keys (UIA: labeledby)
 ```
 - `Uix.Core` sieht Elemente nur über diese Schnittstellen. Der Matcher ruft pro Kontext-Element und Segment einmal `FindAsync` des
   aktiven Treibers auf.
@@ -157,6 +163,18 @@ interface INode
   `FindResult.Skipped` gemeldet; der Matcher macht daraus eine Warnung `PartialResult` statt eines `Timeout` für den ganzen Selektor.
   `tree.children` des Desktops bleibt der exakte UIA-Aufruf (alle Views); er kann bei einer frisch hängenden App bis zum
   UIA-Timeout (5 s) dauern.
+- **Räumliche Anker (ab S12a, SPEC-PHASE2 §4.3):** `SpatialGeometry` (Relationen mit 2 px Toleranz, Abstand, Container-Ausschluss,
+  `HasUsableBounds`). Ein Segment mit Ankern läuft über `StepRun.AnchoredAsync`: jeder Kontext einzeln (keine Zusammenlegung
+  verschachtelter Kontexte, Verschachtelung danach unbekannt), pro Kontext und Pseudo ein Lauf des kompilierten Anker-Selektors
+  (`CompiledStep.Anchors`, dieselbe Auswertung `RunAsync` mit dem Kontext als Start), Kandidaten mit Rolle/Filtern, dann UND über die
+  Pseudos, Sortierung nach dem Abstand zum ersten Pseudo (Dokumentreihenfolge bei Gleichstand), danach `:nth`. `MatchResult.AnchorCounts`
+  liefert pro Segment und Pseudo die gefundenen Anker (Summe der Kontexte) für `SegmentResult.anchors`. Warnungen `AmbiguousAnchor`
+  (Anker-Text), `AnchorNotFound` (Anker-Text), `MissingBounds` (Segment). Der UIA-Treiber liefert `Bounds`/`IsOffscreen` aus dem
+  vorhandenen Summary-CacheRequest – kein Extra-Roundtrip.
+- **`labeledby` (ab S12a, UIA):** `UiaVocabulary.LabeledBy`; der `LabeledBy`-Verweis steht nur in CacheRequests mit Labels
+  (`UiaSearchCriteria.WithLabels`, `ChildrenCache(view, withLabels)`, `ElementCacheWithLabels` für Element-Pfade der Selektor-Engine), der
+  Label-Name wird live gelesen (`UiaDriver.ReadLabel`, ein Roundtrip pro Element mit Label). Angefordert wird er, wenn ein Segment
+  `labeledby` filtert oder der Generator ihn über `keys` verlangt; sonst bleibt `UiaElementInfo.LabeledBy` `null`.
 - **Phase-3-Haken:** Wechselt `tech` zwischen zwei Segmenten, fragt der Matcher den neuen Treiber nach einem Host-Adapter (`IDriver.TryAttach(INode host)`).
   In v1 meldet der Checker einen Tech-Wechsel als `UnsupportedTech`, und der Matcher lehnt ihn ab. Die Schnittstelle ist so geschnitten,
   dass das ohne AST-Änderung nachrüstbar ist.
@@ -168,7 +186,18 @@ interface INode
   danach erneut analysiert, damit Diagnosen Positionen im Text tragen. `>` zwischen benachbarten verwendeten Segmenten, sonst `>>`;
   ein erstes verwendetes Segment ≠ 0 bekommt ein führendes `>>`.
 - `SelectorModelMapper.Map(ast, chain, model, driver)` ordnet Text dem Modell zu (strikt mit Backtracking, sonst über die Rolle; SPEC §5.6).
-- `SelectorGenerator` (SPEC §5.5) setzt nur `included`/`nth` im Modell. Der Text folgt per `Build`.
+- `SelectorGenerator` (SPEC §5.5) setzt nur `included`/`nth` (ab S12a auch `ModelSegment.Anchors`) im Modell. Der Text folgt per `Build`.
+  - **Schritt 4b (ab S12a):** nach dem Zwischen-Anker, vor `:nth`, nur bei eindeutigem Fenster-Anker: Labels der Profil-Rollen
+    (`LabelRoles`, UIA `text`) mit eindeutigem stabilem `LabelKeys`-Wert im Kontext (ein zusätzliches `FindAsync`), die 5 nächsten,
+    Relationen in der Reihenfolge right-of → below → left-of → above → near, lokal gegen die gecachten Kandidaten bewertet; eindeutig
+    gewinnt, sonst der erste Treffer mit dem Ziel vorn (`:nth(1)`). `labeledby` steht in den `TargetKeys` vor `class` und gewinnt so schon
+    in Schritt 3. Die Kandidaten-Suche fordert bedarfsweise Keys nur an, wenn das Ziel einen Wert dafür hat.
+  - **`SpatialAnchorGenerator` (ab S12a, `selector.anchor`):** Relation über `SpatialAnchorGenerator.RelationOf` (sonst `near` mit
+    aufgerundetem Abstand), relativer Anker-Selektor im Kontext (Default: Top-Level-Fenster des Ziels) aus den `TargetKeys`-Mengen,
+    eindeutig oder mit `:nth` und Warnung `AmbiguousAnchor`. Ausnahmen → `SpatialAnchorException` → `InvalidParams`.
+  - **Modell:** `ModelAnchor(Relation, Selector, MaxDistance, Included, Element)`; `SelectorModelBuilder` parst den Anker-Text
+    (`SelectorParser.ParseAnchor`), ein nicht parsebarer bleibt roh (`SpatialPseudo.AnchorText`) und wird beim Re-Parse mit Position
+    gemeldet; `SelectorModelMapper.Map` übernimmt Anker strukturell (ohne Element), `Create`/`Cleared` haben keine.
   - Treiber-Wissen steckt im `GeneratorProfile` des Treibers (`IDriver.Generation`): Key-Prioritäten, Anker-Keys, Rahmen-Keys,
     `FindAnchor`, `IsVolatile`. UIA: `UiaVocabulary.Generation` mit der UWP-Regel `FindUwpAnchor` (ApplicationFrameHost → Content-Fenster).
   - `ValueStability` (Core) enthält die sprachneutrale Heuristik für flüchtige Werte.
@@ -317,7 +346,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S9 MCP (Phase 1.5)** | `Uix.Mcp`, `uix mcp`, Tool-Schemas aus dem Export, `.mcp.json` | AK-M1, AK-M2 |
 | ✅ | **S10 Element-Screenshots** | Bildschirm-Aufnahme in `Uix.Platform.Windows` (BitBlt mit `CAPTUREBLT`, `StretchBlt`/`HALFTONE`), eigener PNG-Encoder (`ZLibStream`, CRC-32), Overlays per `WDA_EXCLUDEFROMCAPTURE` ausgeschlossen, `element.screenshot` + `NotCapturable`, `uix screenshot`, MCP-Tool `uix_element_screenshot` (`ImageContent`), Vorschau im Inspector | Encoder-/Clipping-Unit-Tests, Desktop-Farbflächen- und Overlay-Ausschluss-Test, CLI-Test, MCP-Test, Vitest; AK-S1…S3 |
 | ✅ | **S11 Fuzzy Matching** | `~=` mit Schwellwert in Parser/Formatter/Checker/Matcher (test-first gegen `FakeTree`), OSA-Score mit Band, `FilterOp.fuzzy` + `threshold` im Modell, Tokenizer und Attribut-Panel, MCP-Syntaxreferenz | Core-, Contract-, Vitest- und Inspector-Desktop-Tests; AK-F1, AK-F2 |
-| ⬜ | **S12a Anker: Engine, Protokoll, CLI, Generator** | `INode`-Rechteck, Anker-Pseudos in Parser/Matcher (Abstandssortierung, Warnungen), UIA-Key `labeledby`, Generator-Schritt 4b, `selector.anchor`, `SegmentResult.anchors`, `uix validate`-Ausgabe, Tokenizer, Formular in den TestApps | Core-Tests (`FakeTree` mit Rechtecken), Driver-/CLI-Desktop-Tests, AK3-Audit; AK-A1 |
+| ✅ | **S12a Anker: Engine, Protokoll, CLI, Generator** | `INode`-Rechteck, Anker-Pseudos in Parser/Matcher (Abstandssortierung, Warnungen), UIA-Key `labeledby`, Generator-Schritt 4b, `selector.anchor`, `SegmentResult.anchors`, `uix validate`-Ausgabe, Tokenizer, Formular in den TestApps | Core-Tests (`FakeTree` mit Rechtecken), Driver-/CLI-Desktop-Tests, AK3-Audit; AK-A1 |
 | ⬜ | **S12b Anker: Inspector** | Anker im Attribut-Panel, „Pick anchor“ über `selector.anchor`, Anker-Zählung im Validate-Ergebnis | Vitest gegen `fakeDaemon`, Inspector-Desktop-Test mit Fake-Picker; AK-A2 |
 | ⬜ | **S13 Python-Client** | `python/` (`uix-client`, Import `uix`), Codegen in `tools/SchemaExport`, `ctypes`-Overlapped-Pipe, Autostart, typisierte Exceptions, `$/cancelRequest`, `wait_for`/`wait_for_gone`, opt-in `uix.pytest` | `unittest` gegen `TestDaemon` und TestApp (aus .NET-Tests gestartet), Contract-Test der generierten Typen; AK-P1, AK-P2 |
 
@@ -327,6 +356,41 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 - **Leitplanken:** `protocolVersion` bleibt 1, neue Funktionen als Capabilities (`screenshot`, `fuzzy`, `spatial`); Clients tolerieren
   unbekannte Enum-Werte und Diagnose-Codes. Fuzzy und Anker liegen treiberneutral in `Uix.Core` (Invarianten 1/2); `labeledby` ist
   UIA-Vokabular. Der manuelle Endtest des Users findet gesammelt am Ende von Phase 2 statt (zusammen mit dem offenen Endtest von Phase 1).
+
+### Übergabe (Stand nach S12a · 2026-12-01)
+- **Stand:** S12a (räumliche Anker, `labeledby`, Generator-Schritt 4b, `selector.anchor`) ist fertig und committet. Tests: .NET
+  Unit/Contract 761, Web (Vitest) 195, `dotnet build`/`npm run lint` warnungsfrei, `tools/SchemaExport --check` aktuell. **Desktop:** Der
+  volle sequenzielle Lauf (119 Tests) fand die Windows-Sitzung **gesperrt** vor (`LogonUI.exe`, Hit-Tests treffen
+  `LockScreenBackstopFrame`): 90 grün, 2 übersprungen, 27 rot – davon 3 echte Anpassungen (Capability-Listen um `spatial`, Generator
+  wählt für den dritten „Löschen“ jetzt `:below(text[name="Links"])` statt `:nth(3)`), danach grün; 23 rein sperrbedingt (Hit-Test/Picker,
+  Overlay, Screenshot-Pixel, `uix at`), 1 der bekannte Hänger-Timing-Test. Alle neuen S12a-Desktop-Tests (Treiber, AK-A1-Generator, AK3-Audit,
+  CLI) sind grün; `UiaSelectorDesktopTests`, `SelectorGeneratorDesktopTests`, `CliSelectorDesktopTests` nach den Review-Fixes erneut
+  komplett grün. **Ein voller Desktop-Lauf in entsperrter Sitzung steht aus** (erster Schritt im S12b-Chat).
+  Review per Sub-Agent: keine Blocker; behoben (mit Regressionstests): (1) ein Anker-Text, der nur als Teil des Gesamttexts parst
+  (`text, 5`, `text) >> button:near(text`), schmuggelte ohne Fehler Struktur in `selector.build` – jetzt Fehler mit Position;
+  (2) Verschachtelung nach einem Anker-`>>`-Segment galt als disjunkt – jetzt aus `FindResult.Containers` (der Folgeschritt sucht nicht doppelt);
+  dazu kanonischer Anker-Text in Warnungen, `MissingBounds` ohne Doppelzählung, kein `labeledby` für Top-Level-Fenster im Modell.
+  **Als Nächstes:** S12b (Inspector: Anker im Attribut-Panel, „Pick anchor“ über `selector.anchor`, Anker-Zählung im Validate-Ergebnis;
+  `docs/SPEC-PHASE2.md` §8, AK-A2).
+- **Entscheidungen S12a:** (a) **Anker-AST** als `Segment.Spatial` mit relativem `SelectorAst` (Kombinator des ersten Schritts =
+  `>`/`>>`), ausgewertet über dieselbe Matcher-Funktion (`RunAsync`) mit dem Kontext als Start – eine Engine, keine zweite Semantik.
+  (b) **Rechtecke** aus dem vorhandenen Summary-CacheRequest (`NodeBounds`, kein Extra-Roundtrip). (c) **`labeledby` bei Bedarf** über
+  `IDriver.FindAsync(…, keys, …)` (Default-Interface-Methode) und `withLabels` im UIA-Treiber; Label-Name live gelesen.
+  (d) **Schritt 4b** nur bei eindeutigem Fenster-Anker und nach dem Zwischen-Anker; Profilfelder `LabelRoles`/`LabelKeys`.
+  (e) **`selector.anchor`**: `SpatialAnchorGenerator` (Relation in Generator-Reihenfolge, sonst `near` mit aufgerundetem Abstand);
+  Ziel/Anker kommen frisch aus der Registry (ohne Label), Anker-Selektoren nutzen daher nie `labeledby`. (f) **Protokoll additiv:**
+  `anchors` fehlt ohne Anker (v1-Form unverändert), `SegmentResult.anchors` gemäß Spec (nicht `anchorCandidates`). (g) **TestApp:**
+  Gruppe „Formular“ (`AnchorForm`), Fenster 860 px hoch; `LabeledOnlyTextBox`, weil WPF den Label-Text sonst in `Name` kopiert.
+- **Offen nach S12a:** (1) Voller Desktop-Lauf in entsperrter Sitzung (siehe Stand). (2) Manuell: `docs/manual-tests.md` S12a-01…05.
+  (3) **Flaky Hänger-Tests** (`UiaSelectorDesktopTests.A_hung_app_is_skipped…`, `UiaWorkerLaneDesktopTests.Hung_app_does_not_block…`):
+  Befund der zeitlich begrenzten Analyse – nur im Lauf des ganzen Projekts `Uix.Driver.Uia.Tests` (6–8 s statt < 2 s), als Klasse bzw.
+  einzeln grün (auch in diesem Slice: Klasse 13/13), auch auf dem Stand vor S11; welcher der beiden scheitert, hängt von der
+  Testreihenfolge ab. Keine geteilte Lane (jeder Test hat einen eigenen `UiaDriver`), TestApps werden per Kill beendet (FlaUI
+  `Close` wartet bei einer hängenden App bis zu 5 s, dann Kill). Vermutung: ein Zustand zwischen den Hänger-Tests (z. B. Ghost-Fenster
+  einer > 5 s hängenden App oder spät laufende Kill-Wartezeit); nicht gefixt. (4) Ein Anker an einer zufällig eindeutigen
+  Gruppenüberschrift (`:below(text[name="Links"])`) ist laut Spec besser als `:nth`, kann aber layoutempfindlich sein – im Endtest
+  bewerten. (5) `AnchorCounts` sind bei `maxResults` + 1 (`StopAfter`) unvollständig (dokumentiert); `ReadLabel` schluckt Fehler
+  (Label gilt dann als fehlend).
 
 ### Übergabe (Stand nach S11 · 2026-11-29)
 - **Stand:** S11 (unscharfe Treffer `~=`) ist fertig und committet. Automatisierte Tests: .NET Unit/Contract 678, Desktop/CLI 115
