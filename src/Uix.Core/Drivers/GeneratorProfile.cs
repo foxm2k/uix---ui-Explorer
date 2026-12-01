@@ -25,6 +25,15 @@ public sealed record GeneratorProfile
     /// </summary>
     public Func<IReadOnlyList<INode>, int> FindAnchor { get; init; } = static _ => 0;
 
+    /// <summary>
+    /// Roles of label-like elements the generator may use as spatial anchors (SPEC-PHASE2 §5.1 step 4b; UIA: <c>text</c>).
+    /// Empty = no spatial anchors.
+    /// </summary>
+    public IReadOnlyList<string> LabelRoles { get; init; } = [];
+
+    /// <summary>Keys a spatial anchor is identified by, in priority order (UIA: <c>aid</c>, <c>name</c>).</summary>
+    public IReadOnlyList<string> LabelKeys { get; init; } = [];
+
     /// <summary>Values that are unlikely to survive a restart (GUIDs, numbers, hashes) are never used as key.</summary>
     public Func<string, string, bool> IsVolatile { get; init; } = static (_, value) => ValueStability.LooksVolatile(value);
 

@@ -35,18 +35,46 @@ public static class SelectorFormatter
     }
 
     /// <summary>Canonical text of every segment (without combinators), e.g. for per-segment match counts.</summary>
-    public static IReadOnlyList<string> FormatSegments(SelectorAst ast, DriverRegistry? drivers = null)
+    public static IReadOnlyList<string> FormatSegments(SelectorAst ast, DriverRegistry? drivers = null) =>
+        FormatSegments(ast, drivers, drivers?.DefaultTech);
+
+    /// <summary>
+    /// Canonical text of a relative anchor selector (SPEC-PHASE2 §4.1): without a leading <c>&gt;&gt;</c>, with a leading
+    /// <c>&gt; </c> only for a child anchor; <paramref name="inheritedTech"/> is the tech of the segment that carries it.
+    /// </summary>
+    public static string FormatAnchor(SelectorAst anchor, DriverRegistry? drivers = null, string? inheritedTech = null)
+    {
+        ArgumentNullException.ThrowIfNull(anchor);
+        var segments = FormatSegments(anchor, drivers, inheritedTech ?? drivers?.DefaultTech);
+        var text = new StringBuilder();
+        for (var i = 0; i < anchor.Steps.Count; i++)
+        {
+            if (i > 0)
+            {
+                text.Append(anchor.Steps[i].Combinator == Combinator.Child ? " > " : " >> ");
+            }
+            else if (anchor.Steps[0].Combinator == Combinator.Child)
+            {
+                text.Append("> ");
+            }
+
+            text.Append(segments[i]);
+        }
+
+        return text.ToString();
+    }
+
+    private static string[] FormatSegments(SelectorAst ast, DriverRegistry? drivers, string? inherited)
     {
         ArgumentNullException.ThrowIfNull(ast);
         var result = new string[ast.Steps.Count];
-        var inherited = drivers?.DefaultTech;
         for (var i = 0; i < ast.Steps.Count; i++)
         {
             var segment = ast.Steps[i].Segment;
             var tech = segment.Tech is null ? inherited : CanonicalTech(segment.Tech, drivers);
             var showTech = segment.Tech is not null && (inherited is null || !string.Equals(tech, inherited, StringComparison.OrdinalIgnoreCase));
             var vocabulary = tech is not null && drivers is not null && drivers.TryGet(tech, out var driver) ? driver.Vocabulary : null;
-            result[i] = FormatSegment(segment, showTech ? tech : null, vocabulary);
+            result[i] = FormatSegment(segment, showTech ? tech : null, vocabulary, drivers, tech);
             inherited = tech;
         }
 
@@ -55,7 +83,7 @@ public static class SelectorFormatter
 
     private static string CanonicalTech(string tech, DriverRegistry? drivers) => drivers is null ? tech : tech.ToLowerInvariant();
 
-    private static string FormatSegment(Segment segment, string? techPrefix, DriverVocabulary? vocabulary)
+    private static string FormatSegment(Segment segment, string? techPrefix, DriverVocabulary? vocabulary, DriverRegistry? drivers, string? tech)
     {
         var text = new StringBuilder();
         if (techPrefix is not null)
@@ -100,6 +128,18 @@ public static class SelectorFormatter
             }
 
             text.Append(']');
+        }
+
+        foreach (var pseudo in segment.Anchors)
+        {
+            text.Append(':').Append(SpatialRelations.Name(pseudo.Relation)).Append('(');
+            text.Append(pseudo.Anchor is { } anchor ? FormatAnchor(anchor, drivers, tech) : pseudo.AnchorText?.Trim());
+            if (pseudo.MaxDistance is { } maxDistance)
+            {
+                text.Append(", ").Append(maxDistance.ToString(CultureInfo.InvariantCulture));
+            }
+
+            text.Append(')');
         }
 
         if (segment.Nth is { } nth)

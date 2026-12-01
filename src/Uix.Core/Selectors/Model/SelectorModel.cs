@@ -8,9 +8,18 @@ namespace Uix.Core.Selectors.Model;
 /// <param name="Threshold">Only for <see cref="FilterOp.Fuzzy"/>: <c>null</c> = default 0.8 (ignored for other operators).</param>
 public sealed record ModelAttribute(string Key, FilterOp Op, string Value, bool Included, bool CaseInsensitive = false, bool Volatile = false, double? Threshold = null);
 
+/// <summary>
+/// A spatial anchor of a segment (SPEC-PHASE2 §5.2). <see cref="Selector"/> is the canonical text of the relative anchor
+/// selector (a string rather than a nested model: recursive types cannot be inlined into an MCP input schema).
+/// </summary>
+/// <param name="MaxDistance">Physical pixels; <c>null</c> = not written.</param>
+/// <param name="Element">The anchor element if known (generator, <c>selector.anchor</c>); never set by a relink.</param>
+public sealed record ModelAnchor(SpatialRelation Relation, string Selector, int? MaxDistance, bool Included, Drivers.INode? Element = null);
+
 /// <summary>One element of the ancestor chain (top-level → target).</summary>
 /// <param name="Nth">Applied as <c>:nth(n)</c> when the segment is included.</param>
-public sealed record ModelSegment(bool Included, string Tech, string Role, int? Nth, IReadOnlyList<ModelAttribute> Attributes)
+/// <param name="Anchors">Spatial anchors, applied (the included ones) when the segment is included; <c>null</c> = none.</param>
+public sealed record ModelSegment(bool Included, string Tech, string Role, int? Nth, IReadOnlyList<ModelAttribute> Attributes, IReadOnlyList<ModelAnchor>? Anchors = null)
 {
     public ModelAttribute? Attribute(string key) => Attributes.FirstOrDefault(a => a.Key == key);
 
@@ -28,5 +37,5 @@ public sealed record SelectorModel(IReadOnlyList<ModelSegment> Segments)
 
     /// <summary>Nothing selected; all attributes available.</summary>
     public SelectorModel Cleared() =>
-        new(Segments.Select(s => s with { Included = false, Nth = null, Attributes = s.Attributes.Select(a => a with { Included = false }).ToArray() }).ToArray());
+        new(Segments.Select(s => s with { Included = false, Nth = null, Attributes = s.Attributes.Select(a => a with { Included = false }).ToArray(), Anchors = null }).ToArray());
 }

@@ -15,7 +15,8 @@ internal sealed class UiaContext : IDisposable
     private const int MaxCachedProcesses = 512;
 
     private readonly Dictionary<int, ProcessFacts> _processes = [];
-    private readonly Dictionary<UiaTreeView, CacheRequest> _childrenCaches = [];
+    private readonly Dictionary<(UiaTreeView View, bool WithLabels), CacheRequest> _childrenCaches = [];
+    private CacheRequest? _elementCacheWithLabels;
     private readonly Dictionary<UiaTreeView, ITreeWalker> _walkers = [];
     private int[]? _rootRuntimeId;
 
@@ -87,9 +88,9 @@ internal sealed class UiaContext : IDisposable
     /// The tree filter gives view semantics like the walker (non-matching raw nodes are skipped, their matching
     /// descendants are lifted), unlike <c>FindAll(Children, condition)</c>.
     /// </summary>
-    public CacheRequest ChildrenCache(UiaTreeView view)
+    public CacheRequest ChildrenCache(UiaTreeView view, bool withLabels = false)
     {
-        if (!_childrenCaches.TryGetValue(view, out var cache))
+        if (!_childrenCaches.TryGetValue((view, withLabels), out var cache))
         {
             var props = Automation.PropertyLibrary.Element;
             ConditionBase filter = view switch
@@ -98,8 +99,8 @@ internal sealed class UiaContext : IDisposable
                 UiaTreeView.Content => new PropertyCondition(props.IsContentElement, true),
                 _ => new PropertyCondition(props.IsControlElement, true),
             };
-            cache = CreateCache(TreeScope.Element | TreeScope.Children, filter);
-            _childrenCaches[view] = cache;
+            cache = CreateCache(TreeScope.Element | TreeScope.Children, filter, withLabels);
+            _childrenCaches[(view, withLabels)] = cache;
         }
 
         return cache;
@@ -110,7 +111,11 @@ internal sealed class UiaContext : IDisposable
     /// with the summary properties. The cached children of each node are then its nearest matching descendants, which gives
     /// the hits in document order (pre-order) together with their nesting, in one round trip like <c>FindAll</c>.
     /// </summary>
-    public CacheRequest SearchCache(UiaSearchCriteria criteria) => CreateCache(TreeScope.Element | TreeScope.Descendants, ConditionFor(criteria));
+    public CacheRequest SearchCache(UiaSearchCriteria criteria) =>
+        CreateCache(TreeScope.Element | TreeScope.Descendants, ConditionFor(criteria), criteria.WithLabels);
+
+    /// <summary><see cref="ElementCache"/> plus the <c>LabeledBy</c> reference (its name is read live, see <c>UiaDriver.ReadLabel</c>).</summary>
+    public CacheRequest ElementCacheWithLabels => _elementCacheWithLabels ??= CreateCache(TreeScope.Element, TrueCondition.Default, withLabels: true);
 
     /// <summary>
     /// UIA condition of a selector search: always <c>IsControlElement</c> (Control View, like the tree), plus the
@@ -190,12 +195,17 @@ internal sealed class UiaContext : IDisposable
         return facts;
     }
 
-    private CacheRequest CreateCache(TreeScope scope, ConditionBase filter)
+    private CacheRequest CreateCache(TreeScope scope, ConditionBase filter, bool withLabels = false)
     {
         var cache = new CacheRequest { TreeScope = scope, TreeFilter = filter, AutomationElementMode = AutomationElementMode.Full };
         foreach (var property in SummaryProperties)
         {
             cache.Add(property);
+        }
+
+        if (withLabels)
+        {
+            cache.Add(Automation.PropertyLibrary.Element.LabeledBy);
         }
 
         return cache;

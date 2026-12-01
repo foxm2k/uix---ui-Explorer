@@ -1,5 +1,6 @@
 /**
- * Lexical highlighting of the selector language (SPEC §5.1; v2: `~=` with an optional threshold, SPEC-PHASE2 §4.1) for the editor. Purely visual and deliberately lenient:
+ * Lexical highlighting of the selector language (SPEC §5.1; v2: `~=` with an optional threshold and the spatial pseudo-classes
+ * `:right-of(…)` etc. with a nested anchor selector, SPEC-PHASE2 §4.1) for the editor. Purely visual and deliberately lenient:
  * it never rejects input (half-typed selectors still colour sensibly), and it knows no vocabulary – roles and keys are
  * open strings (CLAUDE.md invariant 2). Syntax and semantics come from the daemon (`selector.parse`).
  */
@@ -16,9 +17,9 @@ export type SelectorTokenType =
   | 'string' // `"…"` including the quotes (an unterminated string runs to the end)
   | 'escape' // `\"` or `\\` inside a string (sub-range of a string token)
   | 'flag' // ` i` after a string (or after its threshold)
-  | 'comma'
-  | 'pseudo' // `:nth`
-  | 'paren' // `(` `)` of `:nth(…)`
+  | 'comma' // between filters, or before the max distance of a spatial pseudo-class
+  | 'pseudo' // `:nth`, `:right-of`, `:left-of`, `:above`, `:below`, `:near`
+  | 'paren' // `(` `)` of `:nth(…)` and of the spatial pseudo-classes
   | 'number' // n of `:nth(n)`, or the threshold after a string (`[name~="x" 0.7]`)
   | 'invalid';
 
@@ -31,6 +32,9 @@ export interface SelectorToken {
 }
 
 const OPERATORS = ['=~', '~=', '!=', '*=', '^=', '$=', '='] as const;
+
+/** Spatial anchor pseudo-classes (S12a), longest first so `:right-of` is not read as a shorter name. */
+const RELATIONS = ['right-of', 'left-of', 'above', 'below', 'near'] as const;
 
 function isIdentStart(c: string): boolean {
   return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c === '_';
@@ -60,6 +64,8 @@ export function tokenizeSelector(text: string): SelectorToken[] {
   let expectKey = false;
   let afterString = false;
   let inNth = false;
+  /** Open spatial pseudo-classes: their anchor selector is tokenized like a selector; `,` max distance `)` close it. */
+  let anchorDepth = 0;
 
   const readIdent = (start: number, dotted: boolean): number => {
     let j = start + 1;
@@ -186,6 +192,41 @@ export function tokenizeSelector(text: string): SelectorToken[] {
     }
 
     afterString = false;
+    if (anchorDepth > 0) {
+      if (c === ',') {
+        push('comma', i, i + 1);
+        i++;
+        continue;
+      }
+      if (isDigit(c)) {
+        let j = i + 1;
+        while (j < n && isDigit(text.charAt(j))) {
+          j++;
+        }
+        push('number', i, j);
+        i = j;
+        continue;
+      }
+      if (c === ')') {
+        push('paren', i, i + 1);
+        anchorDepth--;
+        i++;
+        continue;
+      }
+    }
+    if (c === ':') {
+      const relation = RELATIONS.find((r) => text.startsWith(r, i + 1) && !isIdentPart(text.charAt(i + 1 + r.length)));
+      if (relation) {
+        push('pseudo', i, i + 1 + relation.length);
+        i += 1 + relation.length;
+        if (text.charAt(i) === '(') {
+          push('paren', i, i + 1);
+          anchorDepth++;
+          i++;
+        }
+        continue;
+      }
+    }
     if (c === '>') {
       const len = text.charAt(i + 1) === '>' ? 2 : 1;
       push('combinator', i, i + len);

@@ -33,6 +33,7 @@ public static class ProtocolMethods
         new(UixMethods.SelectorGenerate, typeof(SelectorGenerateParams), typeof(SelectorGenerateResult)),
         new(UixMethods.SelectorModel, typeof(SelectorModelParams), typeof(SelectorModelResult)),
         new(UixMethods.SelectorBuild, typeof(SelectorBuildParams), typeof(SelectorBuildResult)),
+        new(UixMethods.SelectorAnchor, typeof(SelectorAnchorParams), typeof(SelectorAnchorResult)),
     ];
 
     public static IReadOnlyList<ProtocolNotification> Notifications { get; } =

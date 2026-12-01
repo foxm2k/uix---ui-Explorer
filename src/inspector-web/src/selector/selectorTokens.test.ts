@@ -56,6 +56,36 @@ describe('tokenizeSelector', () => {
     expect(pieces('b[7')).toContainEqual(['invalid', '7']);
   });
 
+  it('colours spatial pseudo-classes with their nested anchor selector and max distance (S12a)', () => {
+    expect(pieces('edit:right-of(text[name="Vorname:"]):near(> text, 40):nth(1)')).toEqual([
+      ['role', 'edit'],
+      ['pseudo', ':right-of'],
+      ['paren', '('],
+      ['role', 'text'],
+      ['bracket', '['],
+      ['key', 'name'],
+      ['operator', '='],
+      ['string', '"Vorname:"'],
+      ['bracket', ']'],
+      ['paren', ')'],
+      ['pseudo', ':near'],
+      ['paren', '('],
+      ['combinator', '>'],
+      ['role', 'text'],
+      ['comma', ','],
+      ['number', '40'],
+      ['paren', ')'],
+      ['pseudo', ':nth'],
+      ['paren', '('],
+      ['number', '1'],
+      ['paren', ')'],
+    ]);
+    // Lenient while typing: an open anchor still colours, an unknown pseudo-class is invalid.
+    expect(pieces('edit:below(group >> te')).toContainEqual(['role', 'te']);
+    expect(pieces('edit:under(x)')[1]).toEqual(['invalid', ':']);
+    expect(pieces('edit:left-ofx')[1]).toEqual(['invalid', ':']);
+  });
+
   it('recognises the tech prefix, the wildcard, the child combinator and :nth', () => {
     expect(pieces('>> uia::* > listitem:nth(12)')).toEqual([
       ['combinator', '>>'],

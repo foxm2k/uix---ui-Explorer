@@ -48,6 +48,36 @@ public sealed record ModelAttribute
     public double? Threshold { get; init; }
 }
 
+/// <summary>Relation of a spatial anchor (SPEC-PHASE2 §4.1): <c>:right-of</c>, <c>:left-of</c>, <c>:above</c>, <c>:below</c>, <c>:near</c>.</summary>
+public enum SpatialRelation
+{
+    RightOf,
+    LeftOf,
+    Above,
+    Below,
+    Near,
+}
+
+/// <summary>
+/// A spatial anchor of a segment (S12a, capability <c>spatial</c>). <c>selector</c> is the canonical text of the relative anchor
+/// selector (a string, not a nested model: recursive types cannot be inlined into an MCP input schema).
+/// </summary>
+public sealed record ModelAnchor
+{
+    public required SpatialRelation Relation { get; init; }
+
+    /// <summary>Relative selector of the anchor, e.g. <c>text[name="Vorname:"]</c> or <c>&gt; text[aid="Hint"]</c>.</summary>
+    public required string Selector { get; init; }
+
+    /// <summary>Physical pixels (≥ 1); absent = not written (near: 100 px, directions: unlimited).</summary>
+    public int? MaxDistance { get; init; }
+
+    public required bool Included { get; init; }
+
+    /// <summary>The anchor element if known (generator, <c>selector.anchor</c>); never set by a relink.</summary>
+    public string? ElementId { get; init; }
+}
+
 /// <summary>One element of the chain (top-level → target).</summary>
 public sealed record ModelSegment
 {
@@ -64,6 +94,9 @@ public sealed record ModelSegment
     public int? Nth { get; init; }
 
     public required IReadOnlyList<ModelAttribute> Attributes { get; init; }
+
+    /// <summary>Spatial anchors (S12a); absent = none. The included ones apply when the segment is included.</summary>
+    public IReadOnlyList<ModelAnchor>? Anchors { get; init; }
 }
 
 /// <summary>Full Control-View chain of an element with the current selection (SPEC §5.6).</summary>
@@ -108,6 +141,29 @@ public sealed record SelectorModelResult
 public sealed record SelectorBuildParams
 {
     public required SelectorModel Model { get; init; }
+}
+
+/// <summary><c>selector.anchor</c> (S12a): relation and relative selector of an anchor element for a segment element.</summary>
+public sealed record SelectorAnchorParams
+{
+    /// <summary>The element the anchor is for (a segment of the model).</summary>
+    public required string ElementId { get; init; }
+
+    public required string AnchorElementId { get; init; }
+
+    /// <summary>Where the anchor selector is evaluated; absent = the top-level window of <c>elementId</c>.</summary>
+    public string? ContextElementId { get; init; }
+}
+
+public sealed record SelectorAnchorResult
+{
+    public required ModelAnchor Anchor { get; init; }
+
+    /// <summary>The anchor selector matches exactly the anchor in the context (without <c>:nth</c>).</summary>
+    public required bool Unique { get; init; }
+
+    /// <summary>Positions refer to <c>anchor.selector</c>.</summary>
+    public required IReadOnlyList<Diagnostic> Diagnostics { get; init; }
 }
 
 public sealed record SelectorBuildResult

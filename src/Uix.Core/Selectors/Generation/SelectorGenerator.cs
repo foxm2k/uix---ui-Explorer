@@ -15,6 +15,9 @@ public enum GenerationStrategy
     /// <summary>An ancestor with stable attributes was added between anchor and target.</summary>
     IntermediateAnchor,
 
+    /// <summary>A spatial anchor (a unique label next to the target) instead of <c>:nth</c> (SPEC-PHASE2 §5.1 step 4b).</summary>
+    SpatialAnchor,
+
     /// <summary>Last resort: <c>:nth(n)</c>.</summary>
     Nth,
 }
@@ -39,6 +42,8 @@ public sealed record GenerationResult(
 /// <item>Target: attribute sets in priority order (single keys, role only, pairs, triple); only stable values are used.
 /// The candidates under the anchor are fetched <b>once</b> per role and every set is evaluated locally – no desktop scan.</item>
 /// <item>If no set is unique, the nearest ancestor with a stable attribute becomes an intermediate anchor.</item>
+/// <item>Step 4b (SPEC-PHASE2 §5.1): a unique label next to the target becomes a spatial anchor (<c>:right-of</c>, <c>:below</c>, …),
+/// unique if possible, else with <c>:nth(1)</c> when the target is the nearest match.</item>
 /// <item>Last resort: <c>:nth(n)</c> (on the anchor too, if it is ambiguous).</item>
 /// <item>The result is always validated with a full evaluation that stops at the second match.</item>
 /// </list>
@@ -49,6 +54,9 @@ public static class SelectorGenerator
 
     /// <summary>An intermediate-anchor key that matches more contexts than this is too weak to be worth the searches.</summary>
     public const int MaxIntermediateContexts = 10;
+
+    /// <summary>Labels nearest to the target that step 4b tries.</summary>
+    public const int MaxSpatialAnchors = 5;
 
     public static async Task<GenerationResult> GenerateAsync(INode target, DriverRegistry drivers, CancellationToken cancellationToken = default)
     {
@@ -141,6 +149,10 @@ public static class SelectorGenerator
                 {
                     strategy = GenerationStrategy.IntermediateAnchor;
                 }
+                else if (contexts.Count == 1 && Contains(contexts, chain[anchor]) && await TrySpatialAnchorAsync(anchor, evaluations).ConfigureAwait(false))
+                {
+                    strategy = GenerationStrategy.SpatialAnchor;
+                }
                 else if (evaluations.Where(e => e.ContainsTarget && e.Position >= 1).OrderBy(e => e.Count).FirstOrDefault() is { } best)
                 {
                     // Last resort: the most selective set that still finds the target, plus its position.
@@ -199,6 +211,112 @@ public static class SelectorGenerator
             }
 
             return false;
+        }
+
+        /// <summary>
+        /// Step 4b: labels (profile's label roles with a stable label key, unique in the target's context) are tried nearest
+        /// first, each in the relation order <c>right-of, below, left-of, above, near</c>, with the target's role and the
+        /// most selective attribute set that still finds it. The first pair that makes the target unique wins; otherwise
+        /// the first pair where the target is the nearest match, with <c>:nth(1)</c>. One extra search per label role.
+        /// </summary>
+        private async Task<bool> TrySpatialAnchorAsync(int anchor, IReadOnlyList<Evaluation> evaluations)
+        {
+            var target = chain[Target];
+            if (_profile.LabelRoles.Count == 0 || !SpatialGeometry.HasUsableBounds(target))
+            {
+                return false;
+            }
+
+            var context = chain[anchor];
+            var labels = await LabelCandidatesAsync(context, target).ConfigureAwait(false);
+            if (labels.Count == 0)
+            {
+                return false;
+            }
+
+            var keys = evaluations.Where(e => e.ContainsTarget && e.Position >= 1)
+                .OrderBy(e => e.Count).ThenBy(e => e.Keys.Length).Select(e => e.Keys).FirstOrDefault() ?? [];
+            var predicate = Predicate(Target, keys);
+            var candidates = (await CandidatesAsync(context, anchor, Target).ConfigureAwait(false))
+                .Where(c => predicate.Matches(c, _ignored) && SpatialGeometry.HasUsableBounds(c)).ToArray();
+            (Label Label, SpatialRelation Relation)? fallback = null;
+            foreach (var label in labels)
+            {
+                foreach (var relation in SpatialRelations.GeneratorOrder)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (SpatialGeometry.BestDistance(target, [label.Node], relation, null) is null)
+                    {
+                        continue;
+                    }
+
+                    var ranked = candidates
+                        .Select((c, i) => (Node: c, Order: i, Distance: SpatialGeometry.BestDistance(c, [label.Node], relation, null)))
+                        .Where(c => c.Distance is not null)
+                        .OrderBy(c => c.Distance).ThenBy(c => c.Order)
+                        .ToArray();
+                    if (ranked.Length == 1 && ranked[0].Node.Identity == target.Identity)
+                    {
+                        IncludeSpatial(label, relation, keys, nth: null);
+                        return true;
+                    }
+
+                    if (fallback is null && ranked.Length > 1 && ranked[0].Node.Identity == target.Identity)
+                    {
+                        fallback = (label, relation);
+                    }
+                }
+            }
+
+            if (fallback is { } best)
+            {
+                IncludeSpatial(best.Label, best.Relation, keys, nth: 1);
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>Label elements unique in <paramref name="context"/> by a stable label key, nearest to the target first.</summary>
+        private async Task<List<Label>> LabelCandidatesAsync(INode context, INode target)
+        {
+            var labels = new List<Label>();
+            foreach (var role in _profile.LabelRoles)
+            {
+                var segment = new Segment(null, role, [], null, default, default);
+                var nodes = (await driver.FindAsync(context, segment, Combinator.Descendant, _profile.LabelKeys, ct).ConfigureAwait(false)).Candidates
+                    .Where(n => driver.Vocabulary.Comparer.Equals(n.Role, driver.Vocabulary.CanonicalRole(role)))
+                    .ToArray();
+                foreach (var node in nodes)
+                {
+                    if (node.Identity == target.Identity || !SpatialGeometry.HasUsableBounds(node) ||
+                        node.Bounds!.Value.Contains(target.Bounds!.Value) || target.Bounds!.Value.Contains(node.Bounds!.Value))
+                    {
+                        continue;
+                    }
+
+                    foreach (var key in _profile.LabelKeys)
+                    {
+                        var value = node.GetAttribute(key);
+                        if (_profile.IsStable(key, value) && nodes.Count(n => n.GetAttribute(key) == value) == 1)
+                        {
+                            labels.Add(new Label(node, role, key, value!, SpatialGeometry.Gap(target.Bounds!.Value, node.Bounds!.Value)));
+                            break;
+                        }
+                    }
+                }
+            }
+
+            return labels.OrderBy(l => l.Gap).Take(MaxSpatialAnchors).ToList();
+        }
+
+        private void IncludeSpatial(Label label, SpatialRelation relation, string[] keys, int? nth)
+        {
+            var anchorAst = new SelectorAst([new Step(Combinator.Descendant, new Segment(null, label.Role,
+                [new Filter(label.Key, FilterOp.Equals, label.Value, false, default, default, default)], null, default, default))]);
+            var text = SelectorFormatter.FormatAnchor(anchorAst, drivers, driver.Tech);
+            Include(Target, keys, nth);
+            _model = _model.With(Target, s => s with { Anchors = [new ModelAnchor(relation, text, null, Included: true, label.Node)] });
         }
 
         /// <summary>
@@ -296,7 +414,9 @@ public static class SelectorGenerator
             {
                 ct.ThrowIfCancellationRequested();
                 var segment = new Segment(null, _model.Segments[index].Role, [], null, default, default);
-                candidates = (await driver.FindAsync(context, segment, combinator, ct).ConfigureAwait(false)).Candidates;
+                // On-demand keys (UIA: labeledby) only if the element has a value for them: the sets are evaluated locally.
+                var keys = StableKeys(chain[index], _profile.TargetKeys);
+                candidates = (await driver.FindAsync(context, segment, combinator, keys, ct).ConfigureAwait(false)).Candidates;
                 _candidates[cacheKey] = candidates;
             }
 
@@ -383,4 +503,6 @@ public static class SelectorGenerator
 
     /// <param name="Position">1-based position of the target among the matches in its own context (0 = not found there).</param>
     private sealed record Evaluation(string[] Keys, int Count, bool ContainsTarget, int Position);
+
+    private sealed record Label(INode Node, string Role, string Key, string Value, double Gap);
 }

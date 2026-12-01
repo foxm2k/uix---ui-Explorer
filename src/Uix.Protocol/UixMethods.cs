@@ -25,6 +25,7 @@ public static class UixMethods
     public const string SelectorGenerate = "selector.generate";
     public const string SelectorModel = "selector.model";
     public const string SelectorBuild = "selector.build";
+    public const string SelectorAnchor = "selector.anchor";
 
     // Notifications (server -> client)
     public const string PickerHover = "picker.hover";

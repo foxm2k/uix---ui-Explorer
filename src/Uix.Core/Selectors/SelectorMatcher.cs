@@ -13,13 +13,19 @@ public sealed record MatchOptions(TimeSpan RegexTimeout, int? StopAfter = null)
     public static MatchOptions Default { get; } = new(DefaultRegexTimeout);
 }
 
-/// <param name="Matches">Matches of the last segment in document order, de-duplicated.</param>
+/// <param name="Matches">Matches of the last segment in document order, de-duplicated (by distance for anchored segments).</param>
 /// <param name="SegmentCandidates">Number of (de-duplicated) matches after each segment.</param>
 /// <param name="Diagnostics">Runtime findings, e.g. <see cref="DiagnosticCodes.RegexTimeout"/>.</param>
+/// <param name="AnchorCounts">
+/// Per segment, per spatial pseudo-class: elements its anchor selector found, summed over the contexts (SPEC-PHASE2 §4.3);
+/// <c>null</c> or an empty list for segments without anchors. With <see cref="MatchOptions.StopAfter"/> the last segment's
+/// counts cover only the contexts evaluated until the limit was reached.
+/// </param>
 public sealed record MatchResult(
     IReadOnlyList<INode> Matches,
     IReadOnlyList<int> SegmentCandidates,
-    IReadOnlyList<SelectorDiagnostic> Diagnostics);
+    IReadOnlyList<SelectorDiagnostic> Diagnostics,
+    IReadOnlyList<IReadOnlyList<int>>? AnchorCounts = null);
 
 /// <summary>
 /// Evaluates a checked selector left to right (SPEC §5.5): every segment turns the previous matches (contexts) into a new
@@ -44,9 +50,18 @@ public static class SelectorMatcher
 
         var plan = Compile(ast, drivers, options);
         var diagnostics = new List<SelectorDiagnostic>();
-        var counts = new List<int>(plan.Count);
+        var root = await plan[0].Driver.GetRootAsync(cancellationToken).ConfigureAwait(false);
+        var (matches, counts, anchorCounts) = await RunAsync(plan, root, options.StopAfter, diagnostics, cancellationToken).ConfigureAwait(false);
+        return new MatchResult(matches, counts, diagnostics, anchorCounts);
+    }
 
-        IReadOnlyList<INode> contexts = [await plan[0].Driver.GetRootAsync(cancellationToken).ConfigureAwait(false)];
+    /// <summary>Evaluates <paramref name="plan"/> from <paramref name="start"/> (the root, or the context of an anchor).</summary>
+    private static async Task<(IReadOnlyList<INode> Matches, List<int> Counts, List<IReadOnlyList<int>> AnchorCounts)> RunAsync(
+        IReadOnlyList<CompiledStep> plan, INode start, int? stopAfter, List<SelectorDiagnostic> diagnostics, CancellationToken cancellationToken)
+    {
+        var counts = new List<int>(plan.Count);
+        var anchorCounts = new List<IReadOnlyList<int>>(plan.Count);
+        IReadOnlyList<INode> contexts = [start];
         IReadOnlyList<int>? nesting = [-1];
         for (var stepIndex = 0; stepIndex < plan.Count; stepIndex++)
         {
@@ -54,11 +69,16 @@ public static class SelectorMatcher
             if (contexts.Count == 0)
             {
                 counts.Add(0);
+                anchorCounts.Add(new int[step.Anchors.Count]);
                 continue;
             }
 
-            var run = new StepRun(step, stepIndex == plan.Count - 1 ? options.StopAfter : null, diagnostics, cancellationToken);
-            if (step.Combinator == Combinator.Descendant)
+            var run = new StepRun(step, stepIndex == plan.Count - 1 ? stopAfter : null, diagnostics, cancellationToken);
+            if (step.Anchors.Count > 0)
+            {
+                await run.AnchoredAsync(contexts).ConfigureAwait(false);
+            }
+            else if (step.Combinator == Combinator.Descendant)
             {
                 await run.DescendantsAsync(contexts, nesting).ConfigureAwait(false);
             }
@@ -66,6 +86,8 @@ public static class SelectorMatcher
             {
                 await run.ChildrenAsync(contexts, nesting).ConfigureAwait(false);
             }
+
+            anchorCounts.Add(run.AnchorCounts);
 
             if (run.Skipped.Count > 0)
             {
@@ -81,7 +103,7 @@ public static class SelectorMatcher
             nesting = run.NextNesting;
         }
 
-        return new MatchResult(contexts, counts, diagnostics);
+        return (contexts, counts, anchorCounts);
     }
 
     /// <summary>
@@ -103,10 +125,155 @@ public static class SelectorMatcher
 
         public List<string> Skipped { get; } = [];
 
+        /// <summary>Per spatial pseudo-class: anchors found, summed over the contexts.</summary>
+        public int[] AnchorCounts { get; } = new int[step.Anchors.Count];
+
         /// <summary>Nesting of <see cref="Next"/>, <c>null</c> if unknown.</summary>
         public IReadOnlyList<int>? NextNesting => _nestingKnown ? _nesting : null;
 
         private bool Full => Next.Count >= limit;
+
+        /// <summary>
+        /// A segment with spatial anchors (SPEC-PHASE2 §4.3): every context on its own (no merging of nested contexts). Per
+        /// context the anchor selectors run once per pseudo-class; a candidate qualifies if each pseudo-class holds for at least
+        /// one anchor, and the qualifying candidates are ordered by their distance to the first pseudo-class's nearest anchor
+        /// (ties: document order) before <c>:nth</c> picks one. Elements without usable bounds take no part (one
+        /// <see cref="DiagnosticCodes.MissingBounds"/> warning); <see cref="DiagnosticCodes.AmbiguousAnchor"/> and
+        /// <see cref="DiagnosticCodes.AnchorNotFound"/> describe the anchors.
+        /// </summary>
+        public async Task AnchoredAsync(IReadOnlyList<INode> contexts)
+        {
+            var ambiguous = new int[step.Anchors.Count];
+            var missing = new HashSet<string>(StringComparer.Ordinal);
+            var containersKnown = true;
+            for (var c = 0; c < contexts.Count && !Full; c++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var context = contexts[c];
+                var found = await FindAsync(context).ConfigureAwait(false);
+                var anchors = new List<INode>[step.Anchors.Count];
+                for (var p = 0; p < step.Anchors.Count; p++)
+                {
+                    var (hits, _, _) = await RunAsync(step.Anchors[p].Plan, context, null, diagnostics, cancellationToken).ConfigureAwait(false);
+                    AnchorCounts[p] += hits.Count;
+                    ambiguous[p] = Math.Max(ambiguous[p], hits.Count);
+                    anchors[p] = hits.Where(SpatialGeometry.HasUsableBounds).ToList();
+                    missing.UnionWith(hits.Where(h => !SpatialGeometry.HasUsableBounds(h)).Select(h => h.Identity));
+                }
+
+                var scored = new List<(INode Node, double Distance, int Order)>();
+                var inContext = new HashSet<string>(StringComparer.Ordinal);
+                for (var i = 0; i < found.Candidates.Count; i++)
+                {
+                    var candidate = found.Candidates[i];
+                    if (!inContext.Add(candidate.Identity) || !step.Matches(candidate, diagnostics))
+                    {
+                        continue;
+                    }
+
+                    if (!SpatialGeometry.HasUsableBounds(candidate))
+                    {
+                        missing.Add(candidate.Identity);
+                        continue;
+                    }
+
+                    double first = 0;
+                    var qualifies = true;
+                    for (var p = 0; p < step.Anchors.Count && qualifies; p++)
+                    {
+                        var pseudo = step.Anchors[p].Pseudo;
+                        if (SpatialGeometry.BestDistance(candidate, anchors[p], pseudo.Relation, pseudo.MaxDistance) is { } distance)
+                        {
+                            first = p == 0 ? distance : first;
+                        }
+                        else
+                        {
+                            qualifies = false;
+                        }
+                    }
+
+                    if (qualifies)
+                    {
+                        scored.Add((candidate, first, i));
+                    }
+                }
+
+                var position = 0;
+                var emitted = new Dictionary<int, int>(); // candidate index → index in Next
+                foreach (var (node, _, order) in scored.OrderBy(s => s.Distance).ThenBy(s => s.Order))
+                {
+                    if (Full)
+                    {
+                        break;
+                    }
+
+                    position++;
+                    if (step.Segment.Nth is { } nth && position != nth)
+                    {
+                        continue;
+                    }
+
+                    if (_seen.Add(node.Identity))
+                    {
+                        emitted[order] = Next.Count;
+                        Next.Add(node);
+                        _nesting.Add(-1);
+                    }
+
+                    if (step.Segment.Nth is not null)
+                    {
+                        break;
+                    }
+                }
+
+                // Nesting of the emitted matches from the driver's containers ('>>' of one context), so the next '>>' segment
+                // skips matches inside other matches (they are ordered by distance, so a container may come later).
+                if (step.Combinator == Combinator.Descendant && found.Containers is { } containers && containers.Count == found.Candidates.Count)
+                {
+                    foreach (var (candidate, index) in emitted)
+                    {
+                        for (var p = containers[candidate]; p >= 0 && p < candidate; p = containers[p])
+                        {
+                            if (emitted.TryGetValue(p, out var container))
+                            {
+                                _nesting[index] = container;
+                                break;
+                            }
+                        }
+                    }
+                }
+                else if (step.Combinator == Combinator.Descendant && emitted.Count > 1)
+                {
+                    containersKnown = false;
+                }
+            }
+
+            for (var p = 0; p < step.Anchors.Count; p++)
+            {
+                var pseudo = step.Anchors[p].Pseudo;
+                if (AnchorCounts[p] == 0)
+                {
+                    diagnostics.Add(SelectorDiagnostic.Warning(DiagnosticCodes.AnchorNotFound,
+                        $"The anchor '{step.Anchors[p].Text}' was not found, so this segment has no matches.", pseudo.AnchorSpan));
+                }
+                else if (ambiguous[p] > 1)
+                {
+                    diagnostics.Add(SelectorDiagnostic.Warning(DiagnosticCodes.AmbiguousAnchor,
+                        $"The anchor '{step.Anchors[p].Text}' matches {ambiguous[p]} elements; the nearest qualifying one counts. Make it unique.",
+                        pseudo.AnchorSpan));
+                }
+            }
+
+            if (missing.Count > 0)
+            {
+                diagnostics.Add(SelectorDiagnostic.Warning(DiagnosticCodes.MissingBounds,
+                    $"{missing.Count} element(s) without a rectangle or offscreen were left out of the spatial comparison.", step.Segment.Span));
+            }
+
+            // Several contexts may overlap; within one context the nesting comes from the driver's containers (children are
+            // siblings anyway). Without containers a '>>' segment's nesting is unknown (review S12a).
+            _nestingKnown = contexts.Count <= 1 && containersKnown;
+        }
 
         public async Task DescendantsAsync(IReadOnlyList<INode> contexts, IReadOnlyList<int>? nesting)
         {
@@ -375,9 +542,15 @@ public static class SelectorMatcher
             _role = vocabulary.CanonicalRole(Segment.Role);
             _roleComparison = vocabulary.CaseInsensitive ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
             _filters = Segment.Filters.Select(f => new CompiledFilter(f, vocabulary.CanonicalKey(f.Key), options.RegexTimeout)).ToArray();
+            var registry = Segment.Anchors.Count > 0 ? new DriverRegistry([driver], driver.Tech) : null;
+            Anchors = Segment.Anchors.Select(p => new CompiledAnchor(p, CompileAnchor(p, driver, options),
+                p.Anchor is { } a ? SelectorFormatter.FormatAnchor(a, registry, driver.Tech) : p.AnchorText ?? "")).ToArray();
         }
 
         public Segment Segment { get; }
+
+        /// <summary>The spatial pseudo-classes with their compiled anchor selectors (same driver: no tech switch inside).</summary>
+        public IReadOnlyList<CompiledAnchor> Anchors { get; }
 
         public Combinator Combinator { get; }
 
@@ -400,6 +573,26 @@ public static class SelectorMatcher
 
             return true;
         }
+    }
+
+    /// <param name="Text">Anchor text for diagnostics.</param>
+    internal sealed record CompiledAnchor(SpatialPseudo Pseudo, IReadOnlyList<CompiledStep> Plan, string Text);
+
+    private static List<CompiledStep> CompileAnchor(SpatialPseudo pseudo, IDriver driver, MatchOptions options)
+    {
+        var anchor = pseudo.Anchor ?? throw new ArgumentException($"The anchor '{pseudo.AnchorText}' of ':{SpatialRelations.Name(pseudo.Relation)}' does not parse.");
+        var plan = new List<CompiledStep>(anchor.Steps.Count);
+        foreach (var step in anchor.Steps)
+        {
+            if (step.Segment.Tech is { } tech && !string.Equals(tech, driver.Tech, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new NotSupportedException($"Switching from '{driver.Tech}' to '{tech}' is reserved for Phase 3 (SPEC §5.3).");
+            }
+
+            plan.Add(new CompiledStep(step, driver, options));
+        }
+
+        return plan;
     }
 
     private sealed class CompiledFilter

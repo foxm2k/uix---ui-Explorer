@@ -30,6 +30,21 @@ public sealed record SegmentResult
     public required string Text { get; init; }
 
     public required int Candidates { get; init; }
+
+    /// <summary>Per spatial pseudo-class of the segment: the anchors found (S12a, capability <c>spatial</c>); absent without anchors.</summary>
+    public IReadOnlyList<AnchorResult>? Anchors { get; init; }
+}
+
+/// <summary>Anchors found for one spatial pseudo-class of a segment, summed over the segment's contexts (SPEC-PHASE2 §4.3).</summary>
+public sealed record AnchorResult
+{
+    /// <summary>Position of the pseudo-class within its segment (0-based, written order).</summary>
+    public required int Index { get; init; }
+
+    /// <summary>Canonical text of the relative anchor selector.</summary>
+    public required string Text { get; init; }
+
+    public required int Candidates { get; init; }
 }
 
 public sealed record SelectorParseParams

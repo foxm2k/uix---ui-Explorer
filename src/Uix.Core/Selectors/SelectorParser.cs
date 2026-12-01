@@ -31,6 +31,23 @@ public static class SelectorParser
         }
     }
 
+    /// <summary>
+    /// Parses a relative anchor selector on its own (<c>ModelAnchor.selector</c>, SPEC-PHASE2 §5.2): <c>['&gt;' | '&gt;&gt;']
+    /// aseg (combinator aseg)*</c>, without spatial pseudo-classes. Positions refer to <paramref name="text"/>.
+    /// </summary>
+    public static SelectorParseResult ParseAnchor(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        try
+        {
+            return new SelectorParseResult(new Parser(text).ParseStandaloneAnchor(), null);
+        }
+        catch (SyntaxException ex)
+        {
+            return new SelectorParseResult(null, ex.Diagnostic);
+        }
+    }
+
     private sealed class SyntaxException(SelectorDiagnostic diagnostic) : Exception(diagnostic.Message)
     {
         public SelectorDiagnostic Diagnostic { get; } = diagnostic;
@@ -39,6 +56,8 @@ public static class SelectorParser
     private sealed class Parser(string text)
     {
         private int _pos;
+        private bool _inAnchor;
+        private bool _standalone;
 
         private bool AtEnd => _pos >= text.Length;
 
@@ -98,7 +117,8 @@ public static class SelectorParser
                 roleStart = _pos;
                 role = ParseRole();
             }
-            else if (!AtEnd && Current == ':' && _pos + 1 < text.Length && text[_pos + 1] != 'n' && IsIdentStart(text[_pos + 1]))
+            else if (!AtEnd && Current == ':' && _pos + 1 < text.Length && text[_pos + 1] != 'n' && IsIdentStart(text[_pos + 1]) &&
+                     !IsPseudoClass(_pos + 1))
             {
                 // "uia:button": a single colon followed by an identifier is a typo for the tech prefix.
                 throw Error(new TextSpan(_pos, _pos + 1), "Expected '::' after a tech name, or ':nth(' for a position.", "'::'", "':nth('");
@@ -107,13 +127,176 @@ public static class SelectorParser
             var roleSpan = new TextSpan(roleStart, _pos);
             var filters = !AtEnd && Current == '[' ? ParseFilters() : [];
 
+            // Spatial anchors before :nth (SPEC-PHASE2 §4.1); ":nth(1):right-of(…)" fails in the caller (combinator expected).
+            List<SpatialPseudo>? spatial = null;
+            while (!AtEnd && Current == ':' && !Peek(":nth"))
+            {
+                (spatial ??= []).Add(ParseSpatial());
+            }
+
             int? nth = null;
             if (!AtEnd && Current == ':')
             {
                 nth = ParseNth();
             }
 
-            return new Segment(tech, role, filters, nth, new TextSpan(start, _pos), roleSpan, techSpan);
+            return new Segment(tech, role, filters, nth, new TextSpan(start, _pos), roleSpan, techSpan, spatial);
+        }
+
+        public SelectorAst ParseStandaloneAnchor()
+        {
+            SkipWhitespace();
+            _inAnchor = true;
+            _standalone = true;
+            var anchor = ParseAnchorSelector(standalone: true);
+            SkipWhitespace();
+            if (!AtEnd)
+            {
+                throw Unexpected("'>'", "'>>'", EndOfSelector);
+            }
+
+            return anchor;
+        }
+
+        /// <summary><c>':' relation '(' anchor [',' int] ')'</c>; the anchor is a relative selector without spatial pseudo-classes.</summary>
+        private SpatialPseudo ParseSpatial()
+        {
+            var start = _pos;
+            _pos++; // ':'
+            var name = !AtEnd && IsIdentStart(Current) ? ReadIdent() : "";
+            var nameSpan = new TextSpan(start, _pos);
+            if (!SpatialRelations.TryParse(name, out var relation))
+            {
+                throw Error(nameSpan,
+                    $"Unknown pseudo-class ':{name}'. Expected :right-of(…), :left-of(…), :above(…), :below(…), :near(…) or :nth(n).",
+                    "':right-of('", "':left-of('", "':above('", "':below('", "':near('", "':nth('");
+            }
+
+            if (_inAnchor)
+            {
+                throw _standalone
+                    ? Error(nameSpan, "Spatial pseudo-classes cannot be nested inside an anchor.", "'>'", "'>>'", EndOfSelector)
+                    : Error(nameSpan, "Spatial pseudo-classes cannot be nested inside an anchor.", "','", "')'");
+            }
+
+            if (AtEnd || Current != '(')
+            {
+                throw Unexpected("'('");
+            }
+
+            _pos++;
+            SkipWhitespace();
+            var anchorStart = _pos;
+            _inAnchor = true;
+            SelectorAst anchor;
+            try
+            {
+                anchor = ParseAnchorSelector(standalone: false);
+            }
+            finally
+            {
+                _inAnchor = false;
+            }
+
+            var anchorSpan = new TextSpan(anchorStart, anchor.Steps[^1].Segment.Span.End);
+            SkipWhitespace();
+            int? maxDistance = null;
+            if (!AtEnd && Current == ',')
+            {
+                _pos++;
+                SkipWhitespace();
+                maxDistance = ParsePositiveInt("maxDistance", $"maxDistance is in physical pixels and must be between 1 and {int.MaxValue}.");
+                SkipWhitespace();
+            }
+
+            if (AtEnd || Current != ')')
+            {
+                throw Unexpected("','", "')'");
+            }
+
+            _pos++;
+            return new SpatialPseudo(relation, anchor, maxDistance, new TextSpan(start, _pos), anchorSpan);
+        }
+
+        /// <summary>
+        /// <c>['&gt;' | '&gt;&gt;'] aseg (combinator aseg)*</c>, ended by <c>','</c> or <c>')'</c>. Without a prefix the first
+        /// step is <see cref="Combinator.Descendant"/> (like <c>&gt;&gt;</c>).
+        /// </summary>
+        private SelectorAst ParseAnchorSelector(bool standalone)
+        {
+            var first = Combinator.Descendant;
+            if (Peek(">>"))
+            {
+                _pos += 2;
+            }
+            else if (!AtEnd && Current == '>')
+            {
+                first = Combinator.Child;
+                _pos++;
+            }
+
+            SkipWhitespace();
+            var steps = new List<Step> { new(first, ParseSegment()) };
+            while (true)
+            {
+                SkipWhitespace();
+                if (standalone ? AtEnd : !AtEnd && Current is ',' or ')')
+                {
+                    return new SelectorAst(steps);
+                }
+
+                if (AtEnd || Current != '>')
+                {
+                    throw standalone ? Unexpected("'>'", "'>>'", EndOfSelector) : Unexpected("'>'", "'>>'", "','", "')'");
+                }
+
+                var combinator = Combinator.Child;
+                _pos++;
+                if (!AtEnd && Current == '>')
+                {
+                    combinator = Combinator.Descendant;
+                    _pos++;
+                }
+
+                SkipWhitespace();
+                steps.Add(new Step(combinator, ParseSegment()));
+            }
+        }
+
+        private int ParsePositiveInt(string what, string rangeMessage)
+        {
+            var digitsStart = _pos;
+            while (!AtEnd && char.IsAsciiDigit(Current))
+            {
+                _pos++;
+            }
+
+            if (_pos == digitsStart)
+            {
+                throw Unexpected("positive integer");
+            }
+
+            if (!int.TryParse(text.AsSpan(digitsStart, _pos - digitsStart), NumberStyles.None, CultureInfo.InvariantCulture, out var n) || n < 1)
+            {
+                throw Error(new TextSpan(digitsStart, _pos), rangeMessage, what);
+            }
+
+            return n;
+        }
+
+        /// <summary>
+        /// The identifier at <paramref name="at"/> starts a pseudo-class: a known relation, or any identifier followed by
+        /// <c>(</c> (then the error names the relations). Otherwise <c>role:ident</c> is a typo for <c>tech::role</c>.
+        /// </summary>
+        private bool IsPseudoClass(int at)
+        {
+            var end = at;
+            while (end < text.Length && IsIdentPart(text[end]))
+            {
+                end++;
+            }
+
+            return SpatialRelations.TryParse(text[at..end], out _) || (end < text.Length && text[end] == '(');
         }
 
         private string ParseRole()

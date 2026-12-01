@@ -249,8 +249,12 @@ internal sealed class UixToolset
         "desktop; without a leading '>>' the first segment matches top-level windows. A segment is a role or '*', optional " +
         "filters [key op \"value\", …] and an optional :nth(n) (1-based, per context). Roles are lower-case UI Automation " +
         "control types (window, pane, button, edit, document, text, list, listitem, tree, treeitem, menu, menuitem, tab, " +
-        "tabitem, checkbox, radiobutton, combobox, …). Keys: aid (AutomationId), name, class, fw (framework id), process " +
-        "(image name). Operators: = != =~ (.NET regex) *= (contains) ^= (prefix) $= (suffix) ~= (fuzzy: similar text, " +
+        "tabitem, checkbox, radiobutton, combobox, …). Keys: aid (AutomationId), name, labeledby (name of the element's UIA " +
+        "label), class, fw (framework id), process (image name). Spatial anchors before :nth find unnamed fields by a " +
+        "label next to them: :right-of(anchor), :left-of(…), :above(…), :below(…), :near(anchor[, maxPx]) (near: default " +
+        "100 px); the anchor is a selector relative to the segment's context ('>' prefix = direct child), matches are " +
+        "ordered nearest first, e.g. window[aid=\"Login\"] >> edit:right-of(text[name=\"User:\"]) or " +
+        "edit:below(text[name=\"Comment\"]):nth(1). Operators: = != =~ (.NET regex) *= (contains) ^= (prefix) $= (suffix) ~= (fuzzy: similar text, " +
         "tolerates typos and umlaut variants; not the same as =~). After a ~= string an optional threshold 0-1 (default " +
         "0.8, at most 3 decimals) sets how similar the value must be: [name~=\"Speichern\" 0.7]. A trailing ' i' makes the " +
         "comparison case-insensitive (after the threshold: [name~=\"rechnung\" 0.7 i]). Strings escape only \\\" and \\\\. " +
@@ -381,7 +385,8 @@ internal sealed class UixToolset
         if (result.Segments.Count > 0)
         {
             text.Append("Candidates per segment: ")
-                .AppendLine(string.Join(" | ", result.Segments.Select(s => string.Create(CultureInfo.InvariantCulture, $"{s.Text} -> {s.Candidates}"))));
+                .AppendLine(string.Join(" | ", result.Segments.Select(s => string.Create(CultureInfo.InvariantCulture, $"{s.Text} -> {s.Candidates}") +
+                    string.Concat((s.Anchors ?? []).Select(a => string.Create(CultureInfo.InvariantCulture, $" (anchor {a.Index + 1}: {a.Text} -> {a.Candidates})"))))));
         }
 
         if (result.Matches.Count > 0)

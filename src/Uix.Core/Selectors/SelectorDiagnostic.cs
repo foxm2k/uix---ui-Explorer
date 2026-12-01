@@ -50,4 +50,13 @@ public static class DiagnosticCodes
 
     /// <summary>The value of a <c>~=</c> filter looks like a regular expression; probably <c>=~</c> was meant (warning).</summary>
     public const string FuzzyLooksLikeRegex = "FuzzyLooksLikeRegex";
+
+    /// <summary>An anchor selector found more than one element in a context; the nearest qualifying one counts (warning).</summary>
+    public const string AmbiguousAnchor = "AmbiguousAnchor";
+
+    /// <summary>An anchor selector found nothing in any context; its segment has no matches (warning).</summary>
+    public const string AnchorNotFound = "AnchorNotFound";
+
+    /// <summary>Elements without a rectangle or offscreen were left out of a spatial comparison (warning).</summary>
+    public const string MissingBounds = "MissingBounds";
 }

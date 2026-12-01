@@ -267,9 +267,14 @@ internal sealed class FakeElementService : IElementService
             return cached;
         }
 
-        var window = new FakeNode("window", ("aid", "FakeWindow"), ("name", "Fake App"), ("process", "fake.exe")) { Tag = Window };
+        // Same rectangles as the NodeSummary tags (S12a anchors): buttons stacked vertically, 100 px apart.
+        var window = new FakeNode("window", ("aid", "FakeWindow"), ("name", "Fake App"), ("process", "fake.exe")) { Tag = Window }.At(0, 0, 800, 600);
         window.Add(Enumerable.Range(0, ChildCount)
-            .Select(i => new FakeNode("button", ("aid", $"el{i}"), ("name", $"Element {i}{NamePadding}"), ("process", "fake.exe")) { Tag = Button(i) })
+            .Select(i => new FakeNode("button", ("aid", $"el{i}"), ("name", $"Element {i}{NamePadding}"), ("process", "fake.exe"))
+            {
+                Tag = Button(i),
+                IsOffscreen = Offscreen.Contains(i),
+            }.At(0, i * 100, 80, 100))
             .ToArray());
         var desktop = new FakeNode("pane", ("name", "Desktop 1"), ("class", "#32769")) { Tag = Desktop }.Add(window);
         var driver = new FakeDriver(desktop) { BeforeFind = (node, ct) => BeforeFind?.Invoke(node, ct) ?? Task.CompletedTask };

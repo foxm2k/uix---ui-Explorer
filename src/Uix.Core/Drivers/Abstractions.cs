@@ -19,6 +19,12 @@ public interface INode
 
     /// <summary>Value of a canonical attribute key; <c>null</c> = absent (compared as the empty string).</summary>
     string? GetAttribute(string key);
+
+    /// <summary>Snapshot rectangle in physical screen pixels; <c>null</c> = the element has none (SPEC-PHASE2 §4.3).</summary>
+    NodeBounds? Bounds { get; }
+
+    /// <summary>The element is not visible on screen (e.g. scrolled away or in a minimised window).</summary>
+    bool IsOffscreen { get; }
 }
 
 /// <summary>A technology driver (SPEC §5.2: the driver gives roles and keys their meaning).</summary>
@@ -51,6 +57,15 @@ public interface IDriver
     /// of the tree that did not respond (e.g. a hung application) are left out and named in <see cref="FindResult.Skipped"/>.
     /// </summary>
     ValueTask<FindResult> FindAsync(INode context, Segment segment, Combinator combinator, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Like <see cref="FindAsync(INode, Segment, Combinator, CancellationToken)"/>, but the candidates also carry the
+    /// attributes in <paramref name="keys"/> that the driver only reads on demand (UIA: <c>labeledby</c>, one extra round
+    /// trip per labelled element). The plain overload reads on-demand keys only for the segment's own filters. Used by the
+    /// generator, which evaluates attribute sets locally on role-only candidates.
+    /// </summary>
+    ValueTask<FindResult> FindAsync(INode context, Segment segment, Combinator combinator, IReadOnlyCollection<string> keys, CancellationToken cancellationToken) =>
+        FindAsync(context, segment, combinator, cancellationToken);
 }
 
 /// <param name="Candidates">In document order; may be a superset of the matches.</param>

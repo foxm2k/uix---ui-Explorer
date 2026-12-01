@@ -6,7 +6,11 @@ using Uix.Protocol.Dtos;
 using CoreFilterOp = Uix.Core.Selectors.FilterOp;
 using CoreModel = Uix.Core.Selectors.Model.SelectorModel;
 using CoreModelAttribute = Uix.Core.Selectors.Model.ModelAttribute;
+using CoreModelAnchor = Uix.Core.Selectors.Model.ModelAnchor;
 using CoreModelSegment = Uix.Core.Selectors.Model.ModelSegment;
+using CoreSpatialRelation = Uix.Core.Selectors.SpatialRelation;
+using SpatialRelation = Uix.Protocol.Dtos.SpatialRelation;
+using ModelAnchor = Uix.Protocol.Dtos.ModelAnchor;
 using FilterOp = Uix.Protocol.Dtos.FilterOp;
 using ModelAttribute = Uix.Protocol.Dtos.ModelAttribute;
 using ModelSegment = Uix.Protocol.Dtos.ModelSegment;
@@ -98,6 +102,37 @@ public sealed partial class SelectorService
         };
     }
 
+    /// <summary><c>selector.anchor</c>: relation and relative anchor selector of <paramref name="anchorElementId"/> for <paramref name="elementId"/>.</summary>
+    /// <exception cref="SelectorTargetException">No usable rectangles, containment, anchor outside the context.</exception>
+    /// <exception cref="SelectorTimeoutException">Reading paths or searching took longer than <paramref name="timeout"/>.</exception>
+    public async Task<SelectorAnchorResult> AnchorAsync(
+        string elementId, string anchorElementId, string? contextElementId, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        budget.CancelAfter(timeout);
+        try
+        {
+            var target = await elements.ResolveNodeAsync(elementId, budget.Token).ConfigureAwait(false);
+            var anchor = await elements.ResolveNodeAsync(anchorElementId, budget.Token).ConfigureAwait(false);
+            var context = contextElementId is null ? null : await elements.ResolveNodeAsync(contextElementId, budget.Token).ConfigureAwait(false);
+            var result = await SpatialAnchorGenerator.GenerateAsync(target, anchor, context, elements.Drivers, budget.Token).ConfigureAwait(false);
+            return new SelectorAnchorResult
+            {
+                Anchor = ToDto(result.Anchor),
+                Unique = result.Unique,
+                Diagnostics = result.Diagnostics.Select(ToDto).ToArray(),
+            };
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new SelectorTimeoutException($"Determining the anchor took longer than {timeout.TotalMilliseconds:0} ms.");
+        }
+        catch (SpatialAnchorException ex)
+        {
+            throw new SelectorTargetException(ex.Message);
+        }
+    }
+
     public SelectorBuildResult Build(SelectorModel model)
     {
         var result = SelectorModelBuilder.Build(FromDto(model), elements.Drivers);
@@ -136,6 +171,7 @@ public sealed partial class SelectorService
                 Volatile = a.Volatile ? true : null,
                 Threshold = a.Op == CoreFilterOp.Fuzzy ? a.Threshold : null,
             }).ToArray(),
+            Anchors = s.Anchors is { Count: > 0 } anchors ? anchors.Select(ToDto).ToArray() : null,
         }).ToArray(),
     };
 
@@ -144,7 +180,38 @@ public sealed partial class SelectorService
         s.Tech,
         s.Role,
         s.Nth,
-        s.Attributes.Select(a => new CoreModelAttribute(a.Key, FromDto(a.Op), a.Value, a.Included, a.CaseInsensitive, a.Volatile ?? false, a.Threshold)).ToArray())).ToArray());
+        s.Attributes.Select(a => new CoreModelAttribute(a.Key, FromDto(a.Op), a.Value, a.Included, a.CaseInsensitive, a.Volatile ?? false, a.Threshold)).ToArray(),
+        s.Anchors?.Select(a => new CoreModelAnchor(FromDto(a.Relation), a.Selector, a.MaxDistance, a.Included)).ToArray())).ToArray());
+
+    /// <summary>An anchor element gets an <c>elementId</c> (registered like the segments).</summary>
+    private ModelAnchor ToDto(CoreModelAnchor anchor) => new()
+    {
+        Relation = ToDto(anchor.Relation),
+        Selector = anchor.Selector,
+        MaxDistance = anchor.MaxDistance,
+        Included = anchor.Included,
+        ElementId = anchor.Element is { } element ? elements.Register(element).ElementId : null,
+    };
+
+    internal static SpatialRelation ToDto(CoreSpatialRelation relation) => relation switch
+    {
+        CoreSpatialRelation.RightOf => SpatialRelation.RightOf,
+        CoreSpatialRelation.LeftOf => SpatialRelation.LeftOf,
+        CoreSpatialRelation.Above => SpatialRelation.Above,
+        CoreSpatialRelation.Below => SpatialRelation.Below,
+        CoreSpatialRelation.Near => SpatialRelation.Near,
+        _ => throw new ArgumentOutOfRangeException(nameof(relation), relation, null),
+    };
+
+    internal static CoreSpatialRelation FromDto(SpatialRelation relation) => relation switch
+    {
+        SpatialRelation.RightOf => CoreSpatialRelation.RightOf,
+        SpatialRelation.LeftOf => CoreSpatialRelation.LeftOf,
+        SpatialRelation.Above => CoreSpatialRelation.Above,
+        SpatialRelation.Below => CoreSpatialRelation.Below,
+        SpatialRelation.Near => CoreSpatialRelation.Near,
+        _ => throw new ArgumentOutOfRangeException(nameof(relation), relation, null),
+    };
 
     internal static FilterOp ToDto(CoreFilterOp op) => op switch
     {

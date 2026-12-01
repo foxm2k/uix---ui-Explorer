@@ -36,6 +36,18 @@ public sealed class FakeNode : INode
 
     public string? GetAttribute(string key) => _attributes.GetValueOrDefault(key);
 
+    /// <summary>Snapshot rectangle (physical pixels); <c>null</c> = none (S12a anchors).</summary>
+    public NodeBounds? Bounds { get; set; }
+
+    public bool IsOffscreen { get; set; }
+
+    /// <summary>Sets <see cref="Bounds"/> fluently.</summary>
+    public FakeNode At(int x, int y, int width, int height)
+    {
+        Bounds = new NodeBounds(x, y, width, height);
+        return this;
+    }
+
     public FakeNode Add(params FakeNode[] children)
     {
         foreach (var child in children)
@@ -73,14 +85,16 @@ public sealed class FakeDriver(FakeNode root, string tech = "uia", DriverVocabul
     /// <summary>Like the UIA profile, without the UWP frame rule (that one lives in the UIA driver and is tested there).</summary>
     public static GeneratorProfile UiaLikeGeneration { get; } = new()
     {
-        TargetKeys = ["aid", "name", "class"],
+        TargetKeys = ["aid", "name", "labeledby", "class"],
         AnchorBaseKeys = ["process"],
         AnchorKeys = ["aid", "class", "name"],
+        LabelRoles = ["text"],
+        LabelKeys = ["aid", "name"],
     };
 
     public static DriverVocabulary UiaLikeVocabulary { get; } = new(
         ["window", "pane", "button", "edit", "document", "text", "list", "listitem", "tree", "treeitem", "checkbox", "group", "menu", "menuitem", "image"],
-        ["aid", "name", "class", "fw", "process"],
+        ["aid", "name", "labeledby", "class", "fw", "process"],
         caseInsensitive: true);
 
     public string Tech { get; } = tech;
@@ -243,6 +257,34 @@ public static class FakeTree
                         new FakeNode("button", ("aid", "num8Button"), ("name", "Acht"), ("class", "Button"), ("process", "CalculatorApp.exe"))))));
         }
 
+        return desktop;
+    }
+
+    /// <summary>
+    /// S12a: a window with a form (mirrors the WPF TestApp's "Formular" group): unnamed edits next to static labels, one edit
+    /// with <c>labeledby</c>, a comment box below its label and a check box near a hint. Rectangles in physical pixels.
+    /// </summary>
+    public static FakeNode WithForm()
+    {
+        var desktop = Desktop();
+        var window = new FakeNode("window", ("aid", "FormWindow"), ("name", "Formular"), ("process", "form.exe"), ("class", "Window")).At(0, 0, 800, 600);
+        window.Add(
+            new FakeNode("group", ("aid", "PersonGroup"), ("name", "Person")).At(10, 10, 500, 200).Add(
+                new FakeNode("text", ("name", "Vorname:")).At(20, 20, 80, 20),
+                new FakeNode("edit", ("class", "TextBox")).At(110, 20, 200, 20),
+                new FakeNode("text", ("name", "Nachname:")).At(20, 50, 80, 20),
+                new FakeNode("edit", ("class", "TextBox")).At(110, 50, 200, 20),
+                new FakeNode("text", ("name", "IBAN:")).At(20, 80, 80, 20),
+                new FakeNode("edit", ("class", "TextBox")).At(110, 80, 300, 20),
+                new FakeNode("button", ("name", "Prüfen"), ("class", "Button")).At(420, 80, 60, 20),
+                new FakeNode("text", ("name", "Benutzername:")).At(20, 110, 80, 20),
+                new FakeNode("edit", ("labeledby", "Benutzername:"), ("class", "TextBox")).At(110, 110, 200, 20)),
+            new FakeNode("group", ("aid", "CommentGroup"), ("name", "Kommentar")).At(10, 250, 500, 200).Add(
+                new FakeNode("text", ("name", "Kommentar:")).At(20, 260, 100, 20),
+                new FakeNode("edit", ("class", "TextBox")).At(20, 285, 400, 100),
+                new FakeNode("text", ("aid", "ProxyHint"), ("name", "Hinweis")).At(430, 285, 60, 20),
+                new FakeNode("checkbox", ("class", "CheckBox")).At(430, 310, 20, 20)));
+        desktop.Add(window);
         return desktop;
     }
 

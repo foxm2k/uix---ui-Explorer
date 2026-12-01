@@ -55,11 +55,13 @@ public sealed partial class SelectorService(IElementService elements, HighlightS
 
         var ast = analysis.Ast!;
         var segmentTexts = SelectorFormatter.FormatSegments(ast, elements.Drivers);
+        var anchorTexts = ast.Steps.Select(s => s.Segment.Anchors
+            .Select(p => p.Anchor is { } a ? SelectorFormatter.FormatAnchor(a, elements.Drivers) : p.AnchorText ?? "").ToArray()).ToArray();
         var diagnostics = analysis.Diagnostics.ToList();
         if (!analysis.Ok)
         {
             // Semantic errors (unknown key, unsupported tech, invalid regex): nothing is evaluated.
-            return Result(0, [], segmentTexts.Select(_ => 0).ToArray(), diagnostics, null);
+            return Result(0, [], segmentTexts.Select(_ => 0).ToArray(), null, diagnostics, null);
         }
 
         MatchResult match;
@@ -94,15 +96,27 @@ public sealed partial class SelectorService(IElementService elements, HighlightS
             }
         }
 
-        return Result(match.Matches.Count, matches, match.SegmentCandidates, diagnostics, highlightId);
+        return Result(match.Matches.Count, matches, match.SegmentCandidates, match.AnchorCounts, diagnostics, highlightId);
 
         SelectorValidateResult Result(int count, IReadOnlyList<NodeSummary> nodes, IReadOnlyList<int> candidates,
-            List<CoreDiagnostic> findings, string? id) => new()
+            IReadOnlyList<IReadOnlyList<int>>? anchorCounts, List<CoreDiagnostic> findings, string? id) => new()
         {
             Count = count,
             Truncated = count > nodes.Count,
             DurationMs = (int)Math.Min(int.MaxValue, watch.ElapsedMilliseconds),
-            Segments = segmentTexts.Select((s, i) => new SegmentResult { Index = i, Text = s, Candidates = candidates[i] }).ToArray(),
+            Segments = segmentTexts.Select((s, i) => new SegmentResult
+            {
+                Index = i,
+                Text = s,
+                Candidates = candidates[i],
+                // Only segments with spatial anchors report them (v1 results stay unchanged, SPEC-PHASE2 §2).
+                Anchors = anchorTexts[i].Length == 0 ? null : anchorTexts[i].Select((t, p) => new AnchorResult
+                {
+                    Index = p,
+                    Text = t,
+                    Candidates = anchorCounts is { } counts && i < counts.Count && p < counts[i].Count ? counts[i][p] : 0,
+                }).ToArray(),
+            }).ToArray(),
             Matches = nodes,
             Diagnostics = findings.OrderBy(d => d.Span.Start).Select(ToDto).ToArray(),
             HighlightId = id,

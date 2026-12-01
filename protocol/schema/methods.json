@@ -85,6 +85,11 @@
       "name": "selector.build",
       "params": "SelectorBuildParams",
       "result": "SelectorBuildResult"
+    },
+    {
+      "name": "selector.anchor",
+      "params": "SelectorAnchorParams",
+      "result": "SelectorAnchorResult"
     }
   ],
   "notifications": [

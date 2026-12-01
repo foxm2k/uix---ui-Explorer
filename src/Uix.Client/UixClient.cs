@@ -119,6 +119,9 @@ public sealed class UixClient : IAsyncDisposable
     public Task<SelectorBuildResult> SelectorBuildAsync(SelectorModel model, CancellationToken cancellationToken = default) =>
         InvokeAsync<SelectorBuildResult>(UixMethods.SelectorBuild, new SelectorBuildParams { Model = model }, cancellationToken);
 
+    public Task<SelectorAnchorResult> SelectorAnchorAsync(SelectorAnchorParams request, CancellationToken cancellationToken = default) =>
+        InvokeAsync<SelectorAnchorResult>(UixMethods.SelectorAnchor, request, cancellationToken);
+
     public Task<HighlightShowResult> HighlightShowAsync(HighlightShowParams request, CancellationToken cancellationToken = default) =>
         InvokeAsync<HighlightShowResult>(UixMethods.HighlightShow, request, cancellationToken);
 

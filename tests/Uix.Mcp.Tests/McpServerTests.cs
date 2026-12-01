@@ -143,6 +143,20 @@ public sealed class McpServerTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Spatial_anchors_are_explained_and_counted_through_the_tool()
+    {
+        var client = await StartAsync();
+        var tools = await client.ListToolsAsync(Ct);
+        var description = tools.Single(t => t.GetProperty("name").GetString() == "uix_selector_validate").GetProperty("description").GetString()!;
+        Assert.Contains(":right-of(anchor)", description);
+        Assert.Contains("labeledby", description);
+
+        var result = await client.CallToolAsync("uix_selector_validate", new JsonObject { ["text"] = "window >> button:below(button[aid=\"el1\"])" }, ct: Ct);
+        Assert.False(result.IsError);
+        Assert.Contains("(anchor 1: button[aid=\"el1\"] -> 1)", result.Text);
+    }
+
+    [Fact]
     public async Task Fuzzy_selectors_work_through_the_tool_and_regex_lookalikes_are_flagged()
     {
         var client = await StartAsync();

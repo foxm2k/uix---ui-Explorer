@@ -108,7 +108,8 @@ public sealed class SelectorGeneratorDesktopTests : IDisposable
         Assert.EndsWith(">> group[aid=\"RightGroup\"] > button[name=\"Übernehmen\"]", right.Text);
 
         var third = await _selectors.GenerateAsync(elements.Where(e => e is { Role: "button", Name: "Löschen" }).ElementAt(2).ElementId, TimeSpan.FromSeconds(5), Ct);
-        Assert.EndsWith(">> button[name=\"Löschen\"]:nth(3)", third.Text);
+        // S12a step 4b: a unique label next to the target comes before the last resort :nth(n) (SPEC-PHASE2 §5.1).
+        Assert.EndsWith(">> button[name=\"Löschen\"]:below(text[name=\"Links\"])", third.Text);
         Assert.All(new[] { generated, right, third }, g => Assert.True(g.Unique));
     }
 
@@ -125,6 +126,46 @@ public sealed class SelectorGeneratorDesktopTests : IDisposable
         var validated = await _selectors.ValidateAsync(before.Text, TimeSpan.FromSeconds(5), 10, false, Ct);
         Assert.Equal(1, validated.Count);
         Assert.Equal(restarted.ProcessId, validated.Matches[0].Pid);
+    }
+
+    [Fact]
+    public async Task Unnamed_form_fields_get_labeledby_or_a_spatial_anchor_instead_of_nth()
+    {
+        // AK-A1: the five edits of the TestApp form have no aid and no name.
+        var edits = (await ElementsOfAsync(_wpf)).Where(e => e is { Role: "edit", AutomationId: null, Name: null }).ToList();
+        Assert.Equal(5, edits.Count);
+        var texts = new List<string>();
+        foreach (var edit in edits)
+        {
+            var (ok, text, _) = await CheckAsync(edit);
+            Assert.True(ok, text);
+            Assert.DoesNotContain(":nth(", text);
+            texts.Add(text[text.IndexOf(" >> ", StringComparison.Ordinal)..text.IndexOf(" (unique", StringComparison.Ordinal)]);
+        }
+
+        Assert.Equal(
+            [
+                " >> edit:right-of(text[name=\"Vorname:\"])",
+                " >> edit:right-of(text[name=\"Nachname:\"])",
+                " >> edit:right-of(text[name=\"IBAN:\"])",
+                " >> edit[labeledby=\"Benutzername:\"]",
+                " >> edit:below(text[name=\"Kommentar:\"])",
+            ],
+            texts);
+    }
+
+    [Fact]
+    public async Task Anchor_relation_and_selector_with_the_real_driver()
+    {
+        var elements = await ElementsOfAsync(_wpf);
+        var label = elements.Single(e => e is { Role: "text", Name: "IBAN:" });
+        var check = elements.Single(e => e is { Role: "button", Name: "Prüfen" });
+        var edit = elements.Where(e => e is { Role: "edit", AutomationId: null, Name: null }).ElementAt(2);
+
+        var rightOf = await _selectors.AnchorAsync(edit.ElementId, label.ElementId, null, TimeSpan.FromSeconds(5), Ct);
+        Assert.Equal((SpatialRelation.RightOf, "text[name=\"IBAN:\"]", true), (rightOf.Anchor.Relation, rightOf.Anchor.Selector, rightOf.Unique));
+        var leftOf = await _selectors.AnchorAsync(edit.ElementId, check.ElementId, null, TimeSpan.FromSeconds(5), Ct);
+        Assert.Equal((SpatialRelation.LeftOf, "button[name=\"Prüfen\"]"), (leftOf.Anchor.Relation, leftOf.Anchor.Selector));
     }
 
     [Fact]

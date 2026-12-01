@@ -76,6 +76,27 @@ public sealed class UiaSelectorDesktopTests : IDisposable
     }
 
     [Fact]
+    public async Task Spatial_anchors_and_labeledby_find_the_unnamed_form_fields()
+    {
+        // AK-A1 (SPEC-PHASE2 \10) on the real UIA tree: the TestApp form has edits without aid/name next to static labels.
+        var vorname = Assert.Single(await NodesAsync($"{Wpf} >> edit:right-of(text[name=\"Vorname:\"])"));
+        var nachname = Assert.Single(await NodesAsync($"{Wpf} >> edit:right-of(text[name=\"Nachname:\"])"));
+        var iban = Assert.Single(await NodesAsync($"{Wpf} >> edit:right-of(text[name=\"IBAN:\"]):left-of(button[name=\"Prüfen\"])"));
+        var comment = Assert.Single(await NodesAsync($"{Wpf} >> edit:below(text[name=\"Kommentar:\"])"));
+        Assert.Equal(4, new[] { vorname, nachname, iban, comment }.Select(n => n.Identity).Distinct().Count());
+        Assert.All(new[] { vorname, nachname, iban, comment }, n => Assert.Null(n.Element.Info.Name));
+        Assert.True(vorname.Bounds!.Value.Top < nachname.Bounds!.Value.Top, "snapshot rectangles come with the search");
+
+        // labeledby: the edit's name stays empty, its label is only reachable via UIA LabeledBy.
+        var labelled = Assert.Single(await NodesAsync($"{Wpf} >> edit[labeledby=\"Benutzername:\"]"));
+        Assert.Equal(("Benutzername:", (string?)null), (labelled.GetAttribute("labeledby"), labelled.Element.Info.Name));
+
+        // Searches that do not filter labeledby never read labels (one extra round trip per labelled element).
+        Assert.All(await NodesAsync($"{Wpf} >> edit"), n => Assert.Null(n.Element.Info.LabeledBy));
+        Assert.Null((await NodesAsync($"{Wpf} >> edit:below(text[name=\"Benutzername:\"]):nth(1)")).Single().Element.Info.LabeledBy);
+    }
+
+    [Fact]
     public async Task Child_combinator_uses_the_control_view()
     {
         // The StackPanel and DockPanel are not control elements: the buttons are control-view children of the window.
@@ -169,7 +190,7 @@ public sealed class UiaSelectorDesktopTests : IDisposable
         Assert.True(UiaVocabulary.Instance.IsKnownRole("listitem"));
         Assert.True(UiaVocabulary.Instance.IsKnownRole("SplitButton"));
         Assert.False(UiaVocabulary.Instance.IsKnownRole("fancybutton"));
-        Assert.Equal(["aid", "name", "class", "fw", "process"], UiaVocabulary.Instance.Keys);
+        Assert.Equal(["aid", "name", "labeledby", "class", "fw", "process"], UiaVocabulary.Instance.Keys);
         Assert.True(UiaRoles.TryGetControlType("TreeItem", out var treeItem));
         Assert.Equal("treeitem", UiaRoles.FromControlType(treeItem));
         Assert.False(UiaRoles.TryGetControlType("unknown", out _));

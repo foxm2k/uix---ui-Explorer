@@ -3,6 +3,10 @@ using Uix.Platform.Windows;
 namespace Uix.Driver.Uia;
 
 /// <summary>Snapshot of the properties the daemon reports for an element.</summary>
+/// <param name="LabeledBy">
+/// Name of the element's UIA <c>LabeledBy</c> label (S12a). Read only on demand (one extra round trip per labelled element):
+/// for searches that filter <c>labeledby</c>, element paths of the selector engine and the generator; <c>null</c> otherwise.
+/// </param>
 public sealed record UiaElementInfo(
     string Role,
     string? Name,
@@ -12,7 +16,8 @@ public sealed record UiaElementInfo(
     int ProcessId,
     string? ProcessName,
     ScreenRect? Bounds,
-    bool IsOffscreen);
+    bool IsOffscreen,
+    string? LabeledBy = null);
 
 /// <summary>
 /// The driver's native reference to an element: the FlaUI element plus the worker lane its calls go to (its process,

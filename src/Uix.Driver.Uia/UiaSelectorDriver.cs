@@ -16,10 +16,15 @@ public sealed class UiaNode(LocatedElement element) : INode
 
     public string Identity => Element.IdentityKey;
 
+    public NodeBounds? Bounds => Element.Info.Bounds is { } r ? new NodeBounds(r.X, r.Y, r.Width, r.Height) : null;
+
+    public bool IsOffscreen => Element.Info.IsOffscreen;
+
     public string? GetAttribute(string key) => key switch
     {
         UiaVocabulary.AutomationId => Element.Info.AutomationId,
         UiaVocabulary.Name => Element.Info.Name,
+        UiaVocabulary.LabeledBy => Element.Info.LabeledBy,
         UiaVocabulary.ClassName => Element.Info.ClassName,
         UiaVocabulary.FrameworkId => Element.Info.FrameworkId,
         UiaVocabulary.Process => Element.Info.ProcessName,
@@ -27,37 +32,44 @@ public sealed class UiaNode(LocatedElement element) : INode
     };
 }
 
-/// <summary>UIA vocabulary v1 (SPEC §5.2): roles = lower-case ControlType names, keys <c>aid, name, class, fw, process</c>.</summary>
+/// <summary>
+/// UIA vocabulary (SPEC §5.2): roles = lower-case ControlType names, keys <c>aid, name, labeledby, class, fw, process</c>
+/// (<c>labeledby</c> from S12a: the name of the element's UIA <c>LabeledBy</c> label, SPEC-PHASE2 §4.4).
+/// </summary>
 public static partial class UiaVocabulary
 {
     public const string AutomationId = "aid";
     public const string Name = "name";
+    public const string LabeledBy = "labeledby";
     public const string ClassName = "class";
     public const string FrameworkId = "fw";
     public const string Process = "process";
 
     public static DriverVocabulary Instance { get; } = new(
         Enum.GetValues<ControlType>().Select(UiaRoles.FromControlType),
-        [AutomationId, Name, ClassName, FrameworkId, Process],
+        [AutomationId, Name, LabeledBy, ClassName, FrameworkId, Process],
         caseInsensitive: true);
 
     /// <summary>Process of every UWP frame window (the app content runs in its own process below it).</summary>
     public const string UwpFrameHost = "ApplicationFrameHost.exe";
 
     /// <summary>
-    /// Generator rules (SPEC §5.5): target keys <c>aid → name → class</c>; anchor = top-level window with <c>process</c>
+    /// Generator rules (SPEC §5.5, SPEC-PHASE2 §5.1): target keys <c>aid → name → labeledby → class</c>; spatial anchors are
+    /// <c>text</c> elements identified by <c>aid</c> or <c>name</c>; anchor = top-level window with <c>process</c>
     /// plus <c>aid</c> or <c>class</c> (else <c>name</c>). UWP: the top-level window belongs to ApplicationFrameHost.exe,
     /// so the anchor is the app's content window below it (first window of another process); the frame keeps only its
     /// <c>class</c>.
     /// </summary>
     public static GeneratorProfile Generation { get; } = new()
     {
-        TargetKeys = [AutomationId, Name, ClassName],
+        TargetKeys = [AutomationId, Name, LabeledBy, ClassName],
         AnchorBaseKeys = [Process],
         AnchorKeys = [AutomationId, ClassName, Name],
         FrameKeys = [ClassName],
         FindAnchor = FindUwpAnchor,
         IsVolatile = IsVolatileValue,
+        LabelRoles = ["text"],
+        LabelKeys = [AutomationId, Name],
     };
 
     /// <summary>
@@ -121,8 +133,11 @@ public sealed class UiaSelectorDriver(UiaDriver driver, TimeSpan? callTimeout = 
     public async ValueTask<IReadOnlyList<INode>> GetPathAsync(INode node, CancellationToken cancellationToken)
     {
         var uia = node as UiaNode ?? throw new ArgumentException($"Not a UIA node: {node?.GetType().Name ?? "null"}.", nameof(node));
-        var path = await driver.GetPathAsync(uia.Element.NativeElement, UiaTreeView.Control, callTimeout, cancellationToken).ConfigureAwait(false);
-        return path.Select(e => (INode)new UiaNode(e)).ToArray();
+        // With labels: the path feeds the model (all keys with a value) and the generator.
+        var path = await driver.GetPathAsync(uia.Element.NativeElement, UiaTreeView.Control, callTimeout, cancellationToken, withLabels: true).ConfigureAwait(false);
+        // Top-level windows never carry a label in searches (they come from the Win32 enumeration), so the model must not
+        // offer one either: a window[labeledby=…] segment could never match.
+        return path.Select((e, i) => (INode)new UiaNode(i == 1 && e.Info.LabeledBy is not null ? e with { Info = e.Info with { LabeledBy = null } } : e)).ToArray();
     }
 
     public IEnumerable<SelectorDiagnostic> Check(Segment segment) => Vocabulary.Check(segment, Tech);
@@ -134,12 +149,23 @@ public sealed class UiaSelectorDriver(UiaDriver driver, TimeSpan? callTimeout = 
         return root;
     }
 
-    public async ValueTask<FindResult> FindAsync(INode context, Segment segment, Combinator combinator, CancellationToken cancellationToken)
+    public ValueTask<FindResult> FindAsync(INode context, Segment segment, Combinator combinator, CancellationToken cancellationToken) =>
+        FindAsync(context, segment, combinator, [], cancellationToken);
+
+    /// <summary>
+    /// <paramref name="keys"/>: <c>labeledby</c> there (or as a filter of the segment) reads every candidate's label name
+    /// (one extra round trip per labelled element, SPEC-PHASE2 §4.4). Top-level windows never carry labels.
+    /// </summary>
+    public async ValueTask<FindResult> FindAsync(
+        INode context, Segment segment, Combinator combinator, IReadOnlyCollection<string> keys, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(segment);
+        ArgumentNullException.ThrowIfNull(keys);
         var node = context as UiaNode ?? throw new ArgumentException($"Not a UIA node: {context.GetType().Name}.", nameof(context));
         var skipped = new List<string>();
+        var withLabels = keys.Contains(UiaVocabulary.LabeledBy, StringComparer.OrdinalIgnoreCase) ||
+                         segment.Filters.Any(f => UiaVocabulary.Instance.CanonicalKey(f.Key) == UiaVocabulary.LabeledBy);
 
         var isRoot = node.Identity == _rootIdentity;
         if (combinator == Combinator.Child)
@@ -147,11 +173,11 @@ public sealed class UiaSelectorDriver(UiaDriver driver, TimeSpan? callTimeout = 
             var children = isRoot
                 ? await TopLevelWindowsAsync(skipped, cancellationToken).ConfigureAwait(false)
                 : await SearchAsync(node.Element, () => driver.GetChildrenAsync(
-                    node.Element.NativeElement, UiaTreeView.Control, callTimeout, cancellationToken, checkIntegrity: false), skipped).ConfigureAwait(false);
+                    node.Element.NativeElement, UiaTreeView.Control, callTimeout, cancellationToken, checkIntegrity: false, withLabels), skipped).ConfigureAwait(false);
             return new FindResult(children, skipped);
         }
 
-        var criteria = CriteriaFor(segment);
+        var criteria = CriteriaFor(segment) with { WithLabels = withLabels };
         if (!isRoot)
         {
             var (hits, containers) = await SearchTreeAsync(node.Element, criteria, optional: false, skipped, cancellationToken).ConfigureAwait(false);
@@ -265,4 +291,5 @@ public sealed class UiaSelectorDriver(UiaDriver driver, TimeSpan? callTimeout = 
 
 /// <param name="ControlType">Only elements of this type; <c>null</c> = any.</param>
 /// <param name="Exact">Case-sensitive equality on <c>aid</c>, <c>name</c>, <c>class</c> or <c>fw</c>.</param>
-public sealed record UiaSearchCriteria(ControlType? ControlType, IReadOnlyList<(string Key, string Value)> Exact);
+/// <param name="WithLabels">Also read the name of every hit's <c>LabeledBy</c> label (never delegated to UIA).</param>
+public sealed record UiaSearchCriteria(ControlType? ControlType, IReadOnlyList<(string Key, string Value)> Exact, bool WithLabels = false);

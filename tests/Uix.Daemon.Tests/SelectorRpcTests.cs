@@ -99,6 +99,38 @@ public sealed class SelectorRpcTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Validate_orders_anchored_matches_by_distance_and_reports_anchor_counts()
+    {
+        _elements.ChildCount = 5;
+        await using var client = await ConnectAsync();
+        var result = await client.SelectorValidateAsync(new SelectorValidateParams { Text = "window >> button:below(button[aid=\"el1\"])" }, Ct);
+        Assert.Equal(["e:102", "e:103", "e:104"], result.Matches.Select(m => m.ElementId)); // nearest first
+        Assert.Null(result.Segments[0].Anchors); // segments without anchors report none (v1 shape)
+        var anchor = Assert.Single(result.Segments[1].Anchors!);
+        Assert.Equal((0, "button[aid=\"el1\"]", 1), (anchor.Index, anchor.Text, anchor.Candidates));
+        Assert.Empty(result.Diagnostics);
+
+        var nth = await client.SelectorValidateAsync(new SelectorValidateParams { Text = "window >> button:above(button[aid=\"el3\"]):nth(1)" }, Ct);
+        Assert.Equal(["e:102"], nth.Matches.Select(m => m.ElementId));
+
+        var missing = await client.SelectorValidateAsync(new SelectorValidateParams { Text = "window >> button:below(button[aid=\"nope\"])" }, Ct);
+        Assert.Equal(0, missing.Count);
+        Assert.Equal("AnchorNotFound", Assert.Single(missing.Diagnostics).Code);
+        Assert.Equal(0, missing.Segments[1].Anchors![0].Candidates);
+    }
+
+    [Fact]
+    public async Task Spatial_syntax_errors_are_SelectorSyntax_with_positions()
+    {
+        await using var client = await ConnectAsync();
+        var parsed = await client.SelectorParseAsync("button:nth(1):below(text)", Ct);
+        Assert.False(parsed.Ok);
+        Assert.Equal(13, Assert.Single(parsed.Diagnostics).Start);
+        var canonical = await client.SelectorParseAsync("BUTTON:near( > TEXT ,40 )", Ct);
+        Assert.Equal("button:near(> text, 40)", canonical.Canonical);
+    }
+
+    [Fact]
     public async Task Validate_counts_matches_per_segment_and_registers_them()
     {
         _elements.ChildCount = 7;

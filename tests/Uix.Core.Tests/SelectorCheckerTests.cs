@@ -37,7 +37,7 @@ public class SelectorCheckerTests
         var diagnostic = Assert.Single(Check(text));
         Assert.Equal((DiagnosticSeverity.Error, DiagnosticCodes.UnknownKey), (diagnostic.Severity, diagnostic.Code));
         Assert.Equal("label", text[diagnostic.Span.Start..diagnostic.Span.End]);
-        Assert.Contains("aid, name, class, fw, process", diagnostic.Message);
+        Assert.Contains("aid, name, labeledby, class, fw, process", diagnostic.Message);
     }
 
     [Fact]

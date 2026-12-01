@@ -125,6 +125,30 @@ public sealed class CliSelectorDesktopTests : IDisposable
     }
 
     [Fact]
+    public void Spatial_anchors_print_their_anchor_counts_and_generate_finds_the_label()
+    {
+        var result = Run("validate", $"{Wpf} >> edit:right-of(text[name=\"Vorname:\"])", "--json");
+        Assert.Equal(0, result.Exit);
+        using var doc = JsonDocument.Parse(result.Out);
+        Assert.Equal(1, doc.RootElement.GetProperty("count").GetInt32());
+        var anchor = doc.RootElement.GetProperty("segments")[1].GetProperty("anchors")[0];
+        Assert.Equal(("text[name=\"Vorname:\"]", 1), (anchor.GetProperty("text").GetString(), anchor.GetProperty("candidates").GetInt32()));
+
+        var text = Run("validate", $"{Wpf} >> edit:right-of(text[name=\"Vorname:\"])");
+        Assert.Contains("    anchor 1: text[name=\"Vorname:\"] → 1", text.Out);
+
+        // AK-A1 through the CLI: uix generate gives the unnamed field its label as anchor.
+        var id = doc.RootElement.GetProperty("matches")[0].GetProperty("elementId").GetString()!;
+        var generated = Run("generate", id);
+        Assert.Equal(0, generated.Exit);
+        Assert.Contains(">> edit:right-of(text[name=\"Vorname:\"])", generated.Out);
+
+        var missing = Run("validate", $"{Wpf} >> edit:right-of(text[name=\"Gibt es nicht\"])");
+        Assert.Equal(2, missing.Exit);
+        Assert.Contains("warning AnchorNotFound", missing.Err);
+    }
+
+    [Fact]
     public void Expensive_regex_is_cut_off_and_the_daemon_stays_responsive()
     {
         var sw = Stopwatch.StartNew();

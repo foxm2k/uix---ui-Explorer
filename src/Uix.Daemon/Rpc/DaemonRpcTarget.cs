@@ -235,6 +235,20 @@ internal sealed class DaemonRpcTarget(ClientSession session, DaemonServer server
             request.ElementId, request.Text, TimeSpan.FromMilliseconds(ProtocolLimits.GenerateTimeoutMs), cancellationToken)));
     }
 
+    [JsonRpcMethod(UixMethods.SelectorAnchor, UseSingleObjectParameterDeserialization = true)]
+    public Task<SelectorAnchorResult> SelectorAnchorAsync(SelectorAnchorParams request, CancellationToken cancellationToken = default)
+    {
+        RequireElementId(request.ElementId);
+        RequireElementId(request.AnchorElementId);
+        if (request.ContextElementId is { } context)
+        {
+            RequireElementId(context);
+        }
+
+        return GuardAsync(UixMethods.SelectorAnchor, () => GuardTargetAsync(() => server.Selectors.AnchorAsync(
+            request.ElementId, request.AnchorElementId, request.ContextElementId, TimeSpan.FromMilliseconds(ProtocolLimits.GenerateTimeoutMs), cancellationToken)));
+    }
+
     [JsonRpcMethod(UixMethods.SelectorBuild, UseSingleObjectParameterDeserialization = true)]
     public SelectorBuildResult SelectorBuild(SelectorBuildParams request)
     {
@@ -254,6 +268,11 @@ internal sealed class DaemonRpcTarget(ClientSession session, DaemonServer server
             if (segment.Nth is < 1)
             {
                 throw InvalidParams("nth is 1-based and must be at least 1.");
+            }
+
+            if (segment.Anchors is { } anchors && anchors.Any(a => a is null || a.Selector is null || a.MaxDistance is < 1))
+            {
+                throw InvalidParams("model.segments[].anchors must not contain null entries; every anchor needs a selector and maxDistance ≥ 1.");
             }
 
             // SPEC-PHASE2 §5.2: only meaningful for "fuzzy" (ignored otherwise), then 0 < t ≤ 1 with at most 3 decimals.

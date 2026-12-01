@@ -17,8 +17,14 @@ public static class SelectorChecker
         ArgumentNullException.ThrowIfNull(ast);
         ArgumentNullException.ThrowIfNull(drivers);
         var diagnostics = new List<SelectorDiagnostic>();
-        var inherited = drivers.DefaultTech;
-        foreach (var step in ast.Steps)
+        CheckSteps(ast.Steps, drivers, drivers.DefaultTech, diagnostics);
+        return diagnostics.OrderBy(d => d.Span.Start).ThenBy(d => d.Span.End).ToArray();
+    }
+
+    /// <summary>Checks the steps of a selector or of an anchor (whose first segment inherits the tech of its carrier).</summary>
+    private static void CheckSteps(IReadOnlyList<Step> steps, DriverRegistry drivers, string inherited, List<SelectorDiagnostic> diagnostics)
+    {
+        foreach (var step in steps)
         {
             var segment = step.Segment;
             var tech = segment.Tech ?? inherited;
@@ -54,9 +60,14 @@ public static class SelectorChecker
             }
 
             inherited = drivers.TryGet(tech, out _) ? tech.ToLowerInvariant() : inherited;
+            foreach (var pseudo in segment.Anchors)
+            {
+                if (pseudo.Anchor is { } anchor)
+                {
+                    CheckSteps(anchor.Steps, drivers, inherited, diagnostics);
+                }
+            }
         }
-
-        return diagnostics.OrderBy(d => d.Span.Start).ThenBy(d => d.Span.End).ToArray();
     }
 
     /// <summary>SPEC-PHASE2 §4.2: starts with <c>^</c>, ends with <c>$</c> or contains a typical regex construct.</summary>

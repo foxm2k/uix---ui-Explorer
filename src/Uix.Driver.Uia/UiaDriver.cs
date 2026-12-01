@@ -104,13 +104,15 @@ public sealed class UiaDriver : IDisposable
     /// <c>true</c> (tree browsing): an element of a higher-integrity process raises <see cref="ElementAccessDeniedException"/>
     /// instead of returning an empty or partial list. Selector searches pass <c>false</c> and accept what UIA returns.
     /// </param>
+    /// <param name="withLabels">Also read every child's <c>LabeledBy</c> name (selector searches that filter <c>labeledby</c>).</param>
     public Task<IReadOnlyList<LocatedElement>> GetChildrenAsync(
-        object element, UiaTreeView view, TimeSpan? timeout = null, CancellationToken cancellationToken = default, bool checkIntegrity = true)
+        object element, UiaTreeView view, TimeSpan? timeout = null, CancellationToken cancellationToken = default, bool checkIntegrity = true,
+        bool withLabels = false)
     {
         var handle = Unwrap(element);
         return RunAsync<IReadOnlyList<LocatedElement>>(handle.Lane, ctx =>
         {
-            using (ctx.ChildrenCache(view).Activate())
+            using (ctx.ChildrenCache(view, withLabels).Activate())
             {
                 var updated = UiaContext.Refresh(handle.Element);
                 var props = updated.Properties;
@@ -123,7 +125,7 @@ public sealed class UiaDriver : IDisposable
                 var result = new List<LocatedElement>(children.Length);
                 foreach (var child in children)
                 {
-                    var located = Describe(ctx, child);
+                    var located = Describe(ctx, child, withLabels);
                     if (!IsExcluded(located))
                     {
                         result.Add(located);
@@ -260,7 +262,7 @@ public sealed class UiaDriver : IDisposable
                 while (stack.Count > 0)
                 {
                     var (hit, container) = stack.Pop();
-                    var located = Describe(ctx, hit);
+                    var located = Describe(ctx, hit, criteria.WithLabels);
                     var index = -1;
                     if (!IsExcluded(located))
                     {
@@ -288,12 +290,14 @@ public sealed class UiaDriver : IDisposable
 
     /// <summary>Path from the desktop root down to and including <paramref name="element"/> in <paramref name="view"/>.</summary>
     /// <exception cref="ElementStaleException">The element no longer exists.</exception>
-    public Task<IReadOnlyList<LocatedElement>> GetPathAsync(object element, UiaTreeView view, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    /// <param name="withLabels">Also read the <c>LabeledBy</c> names along the path (selector engine: model and generator).</param>
+    public Task<IReadOnlyList<LocatedElement>> GetPathAsync(
+        object element, UiaTreeView view, TimeSpan? timeout = null, CancellationToken cancellationToken = default, bool withLabels = false)
     {
         var handle = Unwrap(element);
         return RunAsync<IReadOnlyList<LocatedElement>>(handle.Lane, ctx =>
         {
-            using (ctx.ElementCache.Activate())
+            using ((withLabels ? ctx.ElementCacheWithLabels : ctx.ElementCache).Activate())
             {
                 var walker = ctx.Walker(view);
                 var path = new List<LocatedElement>();
@@ -304,7 +308,7 @@ public sealed class UiaDriver : IDisposable
                         throw new InvalidOperationException($"The element is nested deeper than {MaxDepth} levels (cyclic provider?).");
                     }
 
-                    path.Add(Describe(ctx, current));
+                    path.Add(Describe(ctx, current, withLabels));
                 }
 
                 path.Reverse();
@@ -419,8 +423,30 @@ public sealed class UiaDriver : IDisposable
         return ctx.ControlViewWalker.GetParent(element) ?? element;
     }
 
-    /// <summary>Must be called inside an active cache scope that contains the summary properties.</summary>
-    private static LocatedElement Describe(UiaContext ctx, AutomationElement element)
+    /// <summary>
+    /// Name of the element's <c>LabeledBy</c> label. The reference comes from the active cache; the label itself is not
+    /// part of it, so its name is read live: one extra round trip per labelled element. A vanished label counts as none.
+    /// </summary>
+    private static string? ReadLabel(AutomationElement element)
+    {
+        try
+        {
+            if (!element.Properties.LabeledBy.TryGetValue(out var label) || label is null)
+            {
+                return null;
+            }
+
+            using var live = FlaUI.Core.CacheRequest.ForceNoCache();
+            return NullIfEmpty(label.Properties.Name.ValueOrDefault);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null; // not supported or gone: like an absent label
+        }
+    }
+
+    /// <summary>Must be called inside an active cache scope that contains the summary properties (and LabeledBy if <paramref name="withLabels"/>).</summary>
+    private static LocatedElement Describe(UiaContext ctx, AutomationElement element, bool withLabels = false)
     {
         var props = element.Properties;
         var pid = props.ProcessId.ValueOrDefault;
@@ -434,7 +460,8 @@ public sealed class UiaDriver : IDisposable
             ProcessId: pid,
             ProcessName: ctx.GetProcessName(pid),
             Bounds: bounds.IsEmpty ? null : new ScreenRect(bounds.X, bounds.Y, bounds.Width, bounds.Height),
-            IsOffscreen: props.IsOffscreen.ValueOrDefault);
+            IsOffscreen: props.IsOffscreen.ValueOrDefault,
+            LabeledBy: withLabels ? ReadLabel(element) : null);
 
         var runtimeId = props.RuntimeId.ValueOrDefault;
         var identity = runtimeId is { Length: > 0 }

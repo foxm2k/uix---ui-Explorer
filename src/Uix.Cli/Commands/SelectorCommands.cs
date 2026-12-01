@@ -64,6 +64,11 @@ internal static class SelectorCommands
                 foreach (var segment in result.Segments)
                 {
                     Console.Out.WriteLine($"  {CliOutput.Truncate(segment.Text, 70).PadRight(width)}  → {segment.Candidates}");
+                    foreach (var anchor in segment.Anchors ?? [])
+                    {
+                        // S12a: anchors found per spatial pseudo-class (summed over the contexts).
+                        Console.Out.WriteLine($"    anchor {anchor.Index + 1}: {CliOutput.Truncate(anchor.Text, 60)} → {anchor.Candidates}");
+                    }
                 }
 
                 foreach (var node in result.Matches)

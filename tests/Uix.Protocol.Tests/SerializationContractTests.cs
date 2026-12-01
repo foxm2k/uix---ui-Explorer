@@ -219,6 +219,22 @@ public class SerializationContractTests
     }
 
     [Fact]
+    public void Spatial_anchor_shapes_are_additive()
+    {
+        // S12a (SPEC-PHASE2 §5.2/§6): absent anchors are not written, so v1 results keep their shape.
+        Assert.Equal(["rightOf", "leftOf", "above", "below", "near"], Enum.GetValues<SpatialRelation>().Select(v => Json(v).Trim('"')));
+        Assert.Equal("""{"index":0,"text":"button","candidates":3}""", Json(new SegmentResult { Index = 0, Text = "button", Candidates = 3 }));
+        Assert.Equal("""{"index":1,"text":"edit:right-of(text)","candidates":1,"anchors":[{"index":0,"text":"text","candidates":2}]}""",
+            Json(new SegmentResult { Index = 1, Text = "edit:right-of(text)", Candidates = 1, Anchors = [new AnchorResult { Index = 0, Text = "text", Candidates = 2 }] }));
+        Assert.Equal("""{"relation":"near","selector":"text","maxDistance":40,"included":true,"elementId":"e:7"}""",
+            Json(new ModelAnchor { Relation = SpatialRelation.Near, Selector = "text", MaxDistance = 40, Included = true, ElementId = "e:7" }));
+        Assert.Equal("""{"elementId":"e:2","included":true,"tech":"uia","role":"edit","attributes":[]}""",
+            Json(new ModelSegment { ElementId = "e:2", Included = true, Tech = "uia", Role = "edit", Attributes = [] }));
+        Assert.Equal("""{"elementId":"e:1","anchorElementId":"e:2"}""", Json(new SelectorAnchorParams { ElementId = "e:1", AnchorElementId = "e:2" }));
+        Assert.Throws<JsonException>(() => Parse<ModelAnchor>("""{"relation":"under","selector":"x","included":true}"""));
+    }
+
+    [Fact]
     public void Fuzzy_attribute_carries_an_optional_threshold()
     {
         // S11 (SPEC-PHASE2 §5.2): additive; absent threshold = 0.8 and is not written.

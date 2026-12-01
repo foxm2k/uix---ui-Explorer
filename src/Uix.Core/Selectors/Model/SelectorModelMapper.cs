@@ -72,14 +72,15 @@ public static class SelectorModelMapper
                 continue;
             }
 
-            model = model.With(mapping[k], s => Apply(s, segment, driver.Vocabulary, diagnostics));
+            model = model.With(mapping[k], s => Apply(s, segment, driver, diagnostics));
         }
 
         return (model, diagnostics.OrderBy(d => d.Span.Start).ToArray());
     }
 
-    private static ModelSegment Apply(ModelSegment target, Segment segment, DriverVocabulary vocabulary, List<SelectorDiagnostic> diagnostics)
+    private static ModelSegment Apply(ModelSegment target, Segment segment, IDriver driver, List<SelectorDiagnostic> diagnostics)
     {
+        var vocabulary = driver.Vocabulary;
         var attributes = target.Attributes.ToList();
         var used = new HashSet<string>(StringComparer.Ordinal);
         foreach (var filter in segment.Filters)
@@ -107,7 +108,11 @@ public static class SelectorModelMapper
             }
         }
 
-        return target with { Included = true, Nth = segment.Nth, Attributes = attributes };
+        // Spatial anchors are taken over structurally (SPEC-PHASE2 §5.2): unchecked, without element; Validate shows whether they fit.
+        var registry = new DriverRegistry([driver], driver.Tech);
+        var anchors = segment.Anchors.Select(p => new ModelAnchor(p.Relation,
+            p.Anchor is { } a ? SelectorFormatter.FormatAnchor(a, registry, driver.Tech) : p.AnchorText ?? "", p.MaxDistance, Included: true)).ToArray();
+        return target with { Included = true, Nth = segment.Nth, Attributes = attributes, Anchors = anchors.Length > 0 ? anchors : null };
     }
 
     /// <summary>

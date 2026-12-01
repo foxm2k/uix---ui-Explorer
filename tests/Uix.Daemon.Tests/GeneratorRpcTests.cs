@@ -129,6 +129,67 @@ public sealed class GeneratorRpcTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Anchor_returns_the_relation_and_a_unique_anchor_selector()
+    {
+        await using var client = await ConnectAsync();
+        var result = await client.SelectorAnchorAsync(new SelectorAnchorParams { ElementId = "e:102", AnchorElementId = "e:101" }, Ct);
+        Assert.Equal((SpatialRelation.Below, "button[aid=\"el1\"]", (int?)null, true, "e:101"),
+            (result.Anchor.Relation, result.Anchor.Selector, result.Anchor.MaxDistance, result.Anchor.Included, result.Anchor.ElementId));
+        Assert.True(result.Unique);
+        Assert.Empty(result.Diagnostics);
+
+        var above = await client.SelectorAnchorAsync(new SelectorAnchorParams { ElementId = "e:100", AnchorElementId = "e:103", ContextElementId = "e:2" }, Ct);
+        Assert.Equal(SpatialRelation.Above, above.Anchor.Relation);
+
+        // Anchor into the model, build: the text gets the pseudo-class.
+        var model = (await Generate(client, "e:102")).Model;
+        var anchored = new SelectorModel
+        {
+            Segments = [model.Segments[0], model.Segments[1] with { Attributes = model.Segments[1].Attributes.Select(a => a with { Included = false }).ToArray(), Anchors = [result.Anchor] }],
+        };
+        var built = await Build(client, anchored);
+        Assert.Equal($"{Anchor} > button:below(button[aid=\"el1\"])", built.Text);
+        Assert.Empty(built.Diagnostics);
+        Assert.Equal("e:102", (await client.SelectorValidateAsync(new SelectorValidateParams { Text = built.Text + ":nth(1)" }, Ct)).Matches[0].ElementId);
+    }
+
+    [Fact]
+    public async Task Anchor_errors_map_to_protocol_codes()
+    {
+        await using var client = await ConnectAsync();
+        var same = await Assert.ThrowsAsync<UixRpcException>(() =>
+            client.SelectorAnchorAsync(new SelectorAnchorParams { ElementId = "e:102", AnchorElementId = "e:102" }, Ct));
+        Assert.Equal(UixErrorCodes.InvalidParams, same.Code);
+        var container = await Assert.ThrowsAsync<UixRpcException>(() =>
+            client.SelectorAnchorAsync(new SelectorAnchorParams { ElementId = "e:102", AnchorElementId = "e:2" }, Ct));
+        Assert.Equal(UixErrorCodes.InvalidParams, container.Code);
+        var stale = await Assert.ThrowsAsync<UixRpcException>(() =>
+            client.SelectorAnchorAsync(new SelectorAnchorParams { ElementId = "e:102", AnchorElementId = "e:999" }, Ct));
+        Assert.Equal(UixErrorCodes.ElementStale, stale.Code);
+        var badId = await Assert.ThrowsAsync<UixRpcException>(() =>
+            client.SelectorAnchorAsync(new SelectorAnchorParams { ElementId = "e:102", AnchorElementId = "nope" }, Ct));
+        Assert.Equal(UixErrorCodes.InvalidParams, badId.Code);
+    }
+
+    [Fact]
+    public async Task Relink_takes_anchors_over_structurally_and_omits_them_otherwise()
+    {
+        await using var client = await ConnectAsync();
+        var plain = await client.InvokeAsync<SelectorModelResult>(UixMethods.SelectorModel,
+            new SelectorModelParams { ElementId = "e:103", Text = ">> button[aid=\"el3\"]" }, Ct);
+        Assert.All(plain.Model.Segments, s => Assert.Null(s.Anchors));
+
+        var result = await client.InvokeAsync<SelectorModelResult>(UixMethods.SelectorModel,
+            new SelectorModelParams { ElementId = "e:103", Text = ">> button:below(button[aid=\"el9\"]):near(> button, 250):nth(1)" }, Ct);
+        Assert.Empty(result.Diagnostics);
+        var anchors = result.Model.Segments[1].Anchors!;
+        Assert.Equal([(SpatialRelation.Below, "button[aid=\"el9\"]", (int?)null), (SpatialRelation.Near, "> button", 250)],
+            anchors.Select(a => (a.Relation, a.Selector, a.MaxDistance)));
+        Assert.All(anchors, a => Assert.Null(a.ElementId)); // structural: never checked against the element
+        Assert.Equal(">> button:below(button[aid=\"el9\"]):near(> button, 250):nth(1)", (await Build(client, result.Model)).Text);
+    }
+
+    [Fact]
     public async Task Model_with_broken_or_foreign_text_reports_diagnostics()
     {
         await using var client = await ConnectAsync();
@@ -197,6 +258,9 @@ public sealed class GeneratorRpcTests : IAsyncDisposable
     [InlineData("""{"model":{"segments":[{"elementId":"e:2","included":true,"tech":"uia","role":"window","attributes":[{"key":"aid","op":"fuzzy","value":"x","included":true,"caseInsensitive":false,"threshold":0}]}]}}""")]
     [InlineData("""{"model":{"segments":[{"elementId":"e:2","included":true,"tech":"uia","role":"window","attributes":[{"key":"aid","op":"fuzzy","value":"x","included":true,"caseInsensitive":false,"threshold":1.5}]}]}}""")]
     [InlineData("""{"model":{"segments":[{"elementId":"e:2","included":true,"tech":"uia","role":"window","attributes":[{"key":"aid","op":"fuzzy","value":"x","included":true,"caseInsensitive":false,"threshold":0.1234}]}]}}""")]
+    [InlineData("""{"model":{"segments":[{"elementId":"e:2","included":true,"tech":"uia","role":"window","attributes":[],"anchors":[null]}]}}""")]
+    [InlineData("""{"model":{"segments":[{"elementId":"e:2","included":true,"tech":"uia","role":"window","attributes":[],"anchors":[{"relation":"near","selector":"text","maxDistance":0,"included":true}]}]}}""")]
+    [InlineData("""{"model":{"segments":[{"elementId":"e:2","included":true,"tech":"uia","role":"window","attributes":[],"anchors":[{"relation":"under","selector":"text","included":true}]}]}}""")]
     [InlineData("""{"model":{"segments":[null]}}""")]
     [InlineData("""{"model":{}}""")]
     [InlineData("""{}""")]

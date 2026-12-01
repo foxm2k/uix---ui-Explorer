@@ -3,6 +3,26 @@
   "$id": "urn:uix:protocol:v1",
   "title": "Uix protocol v1",
   "$defs": {
+    "AnchorResult": {
+      "title": "AnchorResult",
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        },
+        "candidates": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "index",
+        "text",
+        "candidates"
+      ]
+    },
     "Diagnostic": {
       "title": "Diagnostic",
       "type": "object",
@@ -313,6 +333,38 @@
         }
       }
     },
+    "ModelAnchor": {
+      "title": "ModelAnchor",
+      "type": "object",
+      "properties": {
+        "relation": {
+          "$ref": "#/$defs/SpatialRelation"
+        },
+        "selector": {
+          "type": "string"
+        },
+        "maxDistance": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "included": {
+          "type": "boolean"
+        },
+        "elementId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "relation",
+        "selector",
+        "included"
+      ]
+    },
     "ModelAttribute": {
       "title": "ModelAttribute",
       "type": "object",
@@ -379,6 +431,15 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/ModelAttribute"
+          }
+        },
+        "anchors": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/ModelAnchor"
           }
         }
       },
@@ -627,12 +688,66 @@
         },
         "candidates": {
           "type": "integer"
+        },
+        "anchors": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/AnchorResult"
+          }
         }
       },
       "required": [
         "index",
         "text",
         "candidates"
+      ]
+    },
+    "SelectorAnchorParams": {
+      "title": "SelectorAnchorParams",
+      "type": "object",
+      "properties": {
+        "elementId": {
+          "type": "string"
+        },
+        "anchorElementId": {
+          "type": "string"
+        },
+        "contextElementId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "elementId",
+        "anchorElementId"
+      ]
+    },
+    "SelectorAnchorResult": {
+      "title": "SelectorAnchorResult",
+      "type": "object",
+      "properties": {
+        "anchor": {
+          "$ref": "#/$defs/ModelAnchor"
+        },
+        "unique": {
+          "type": "boolean"
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          }
+        }
+      },
+      "required": [
+        "anchor",
+        "unique",
+        "diagnostics"
       ]
     },
     "SelectorBuildParams": {
@@ -897,6 +1012,16 @@
     "ShutdownParams": {
       "title": "ShutdownParams",
       "type": "object"
+    },
+    "SpatialRelation": {
+      "title": "SpatialRelation",
+      "enum": [
+        "rightOf",
+        "leftOf",
+        "above",
+        "below",
+        "near"
+      ]
     },
     "TreeAncestorsParams": {
       "title": "TreeAncestorsParams",
