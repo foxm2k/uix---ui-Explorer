@@ -1,11 +1,13 @@
 import type {
   Diagnostic,
   FilterOp,
+  ModelAnchor,
   ModelAttribute,
   ModelSegment,
   SelectorGenerateResult,
   SelectorModel,
   SelectorValidateResult,
+  SpatialRelation,
 } from '../generated/protocol.ts';
 import { describeElementError, type UixRequest } from '../inspector/requests.ts';
 import { isRpcError, selectorSyntaxData } from '../rpc/errors.ts';
@@ -58,6 +60,15 @@ export type ValidateState =
  */
 export type SyncStatus = 'synced' | 'building' | 'outOfSync' | 'relinking';
 
+/**
+ * Outcome of "Pick anchor" (S12b) for a segment: `selector.anchor` is running, the anchor was added (with the daemon's
+ * notes, e.g. that its selector needed `:nth`), or it could not be added (the model stays as it was).
+ */
+export type AnchorPickState =
+  | { status: 'resolving'; segment: number; anchorLabel: string }
+  | { status: 'added'; segment: number; anchorLabel: string; unique: boolean; diagnostics: readonly Diagnostic[] }
+  | { status: 'failed'; segment: number; anchorLabel: string; message: string };
+
 export interface ModelState {
   target: EditorTarget;
   model: SelectorModel;
@@ -71,6 +82,8 @@ export interface ModelState {
   diagnostics: readonly Diagnostic[];
   /** Why the panel is out of sync, or what went wrong (shown in the panel). */
   problem: string | undefined;
+  /** The last "Pick anchor" of this model (S12b); absent before the first one. */
+  anchorPick?: AnchorPickState | undefined;
 }
 
 export interface SelectorEditorState {
@@ -96,6 +109,12 @@ const initialState: SelectorEditorState = {
   generating: undefined,
   generateError: undefined,
 };
+
+function notEditableMessage(sync: SyncStatus): string {
+  return sync === 'relinking'
+    ? 'The panel is being relinked to the text; pick the anchor again when it is done.'
+    : 'The panel is out of sync with the text; relink first, then pick the anchor again.';
+}
 
 function hasErrors(diagnostics: readonly Diagnostic[]): boolean {
   return diagnostics.some((d) => d.severity === 'error');
@@ -164,6 +183,7 @@ export class SelectorEditor {
   private buildAbort: AbortController | undefined;
   private relinkAbort: AbortController | undefined;
   private generateAbort: AbortController | undefined;
+  private anchorAbort: AbortController | undefined;
   private pendingBuild: Promise<void> | undefined;
 
   constructor(request: UixRequest) {
@@ -191,9 +211,11 @@ export class SelectorEditor {
     if (model && model.sync !== 'outOfSync') {
       this.buildAbort?.abort();
       this.relinkAbort?.abort();
-      this.buildAbort = this.relinkAbort = undefined;
-      // Build/relink diagnostics refer to the old text; the editor's own diagnostics follow the new one.
-      model = { ...model, sync: 'outOfSync', diagnostics: [], problem: undefined };
+      this.anchorAbort?.abort();
+      this.buildAbort = this.relinkAbort = this.anchorAbort = undefined;
+      // Build/relink diagnostics refer to the old text; the editor's own diagnostics follow the new one. A running
+      // "Pick anchor" is dropped: the panel no longer describes the text.
+      model = { ...model, sync: 'outOfSync', diagnostics: [], problem: undefined, anchorPick: undefined };
     }
     this.state = { ...this.state, text, revision: this.state.revision + 1, model };
     this.scheduleParse();
@@ -356,6 +378,137 @@ export class SelectorEditor {
     this.editAttribute(index, key, (a) => ({ ...a, caseInsensitive, included: true }), true);
   }
 
+  // ---------- spatial anchors (S12b) ----------
+
+  /** Anchor checkbox; using an anchor uses its segment. */
+  setAnchorIncluded(index: number, anchor: number, included: boolean): void {
+    this.editAnchor(index, anchor, (a) => ({ ...a, included }), included);
+  }
+
+  setAnchorRelation(index: number, anchor: number, relation: SpatialRelation): void {
+    this.editAnchor(index, anchor, (a) => ({ ...a, relation, included: true }), true);
+  }
+
+  /** The relative anchor selector as typed; `selector.build` checks it and reports errors at their position in the text. */
+  setAnchorSelector(index: number, anchor: number, selector: string): void {
+    this.editAnchor(index, anchor, (a) => ({ ...a, selector, included: true }), true);
+  }
+
+  /** `maxDistance` in physical pixels (an integer ≥ 1), or `undefined` for none (`near`: 100 px). Other values are ignored. */
+  setAnchorMaxDistance(index: number, anchor: number, maxDistance: number | undefined): void {
+    if (maxDistance !== undefined && !(Number.isInteger(maxDistance) && maxDistance >= 1)) {
+      return;
+    }
+    if (this.state.model?.model.segments[index]?.anchors?.[anchor]?.maxDistance === maxDistance) {
+      return;
+    }
+    this.editAnchor(index, anchor, (a) => {
+      const next: ModelAnchor = { ...a, included: true };
+      delete next.maxDistance;
+      return maxDistance === undefined ? next : { ...next, maxDistance };
+    }, true);
+  }
+
+  /** Removes an anchor; without anchors the segment has no `anchors` field (the v1 form). */
+  removeAnchor(index: number, anchor: number): void {
+    const anchors = this.state.model?.model.segments[index]?.anchors;
+    if (!anchors || anchor < 0 || anchor >= anchors.length) {
+      return;
+    }
+    this.editSegment(index, (s) => {
+      const rest = (s.anchors ?? []).filter((_, i) => i !== anchor);
+      const next = { ...s };
+      delete next.anchors;
+      return rest.length > 0 ? { ...next, anchors: rest } : next;
+    });
+  }
+
+  /**
+   * "Pick anchor" is possible for this segment: the panel describes the text and the segment exists. Not for the first
+   * segment (the top-level window): its context is the desktop, and every element inside it is contained in it.
+   */
+  canPickAnchor(index: number): boolean {
+    return index > 0 && this.panelEditable && this.state.model?.model.segments[index] !== undefined;
+  }
+
+  /**
+   * After "Pick anchor" (S12b): `selector.anchor` for the segment's element and the picked anchor, in the context of the
+   * previous used segment (SPEC-PHASE2 §8), then the anchor goes into the segment and the text is rebuilt. The answer
+   * counts only while the panel still describes the same element and segment; on failure the model stays as it was.
+   */
+  async addAnchor(index: number, segmentElementId: string, anchorElementId: string, anchorLabel: string): Promise<void> {
+    const model = this.state.model;
+    const segment = model?.model.segments[index];
+    if (!model || segment?.elementId !== segmentElementId) {
+      return; // another model was loaded meanwhile: the anchor belongs to nothing shown
+    }
+    this.anchorAbort?.abort();
+    this.anchorAbort = undefined;
+    if (!this.panelEditable) {
+      this.set({ model: { ...model, anchorPick: { status: 'failed', segment: index, anchorLabel, message: notEditableMessage(model.sync) } } });
+      return;
+    }
+    const context = model.model.segments.slice(0, index).findLast((s) => s.included)?.elementId;
+    const abort = new AbortController();
+    this.anchorAbort = abort;
+    this.set({ model: { ...model, anchorPick: { status: 'resolving', segment: index, anchorLabel } } });
+    try {
+      const result = await this.request(
+        'selector.anchor',
+        { elementId: segmentElementId, anchorElementId, ...(context === undefined ? {} : { contextElementId: context }) },
+        { signal: abort.signal },
+      );
+      const current = this.state.model;
+      const target = current?.model.segments[index];
+      if (this.anchorAbort !== abort || !current || !target || current.target.elementId !== model.target.elementId || target.elementId !== segmentElementId) {
+        return;
+      }
+      if (current.sync !== 'synced' && current.sync !== 'building') {
+        // E.g. a panel build failed meanwhile (review S12b): never leave the pick "resolving".
+        this.set({ model: { ...current, anchorPick: { status: 'failed', segment: index, anchorLabel, message: notEditableMessage(current.sync) } } });
+        return;
+      }
+      const added: AnchorPickState = { status: 'added', segment: index, anchorLabel, unique: result.unique, diagnostics: result.diagnostics };
+      const anchors = target.anchors ?? [];
+      const same = anchors.findIndex((a) => a.relation === result.anchor.relation && a.selector === result.anchor.selector && a.maxDistance === result.anchor.maxDistance);
+      if (same >= 0 && anchors[same]?.included === true) {
+        this.set({ model: { ...current, anchorPick: { status: 'failed', segment: index, anchorLabel, message: 'This anchor is already part of the segment.' } } });
+        return;
+      }
+      // The same anchor, but unused: use it again instead of adding a duplicate.
+      this.editSegment(
+        index,
+        (s) => ({
+          ...s,
+          included: true,
+          anchors: same >= 0 ? (s.anchors ?? []).map((a, i) => (i === same ? { ...a, included: true } : a)) : [...(s.anchors ?? []), result.anchor],
+        }),
+        added,
+      );
+    } catch (error) {
+      if (this.anchorAbort !== abort || isRpcError(error, 'RequestCancelled')) {
+        return;
+      }
+      const current = this.state.model;
+      if (current) {
+        const described = describeElementError(error);
+        this.set({ model: { ...current, anchorPick: { status: 'failed', segment: index, anchorLabel, message: described.hint ?? described.message } } });
+      }
+    } finally {
+      if (this.anchorAbort === abort) {
+        this.anchorAbort = undefined;
+      }
+    }
+  }
+
+  /** Hides the outcome of the last "Pick anchor". */
+  dismissAnchorPick(): void {
+    const model = this.state.model;
+    if (model?.anchorPick && model.anchorPick.status !== 'resolving') {
+      this.set({ model: { ...model, anchorPick: undefined } });
+    }
+  }
+
   /** "Neu verknüpfen": maps the edited text onto the target's ancestor chain (`selector.model`, best effort, SPEC §5.6). */
   async relink(): Promise<void> {
     const model = this.state.model;
@@ -366,9 +519,11 @@ export class SelectorEditor {
     const revision = this.state.revision;
     this.buildAbort?.abort();
     this.relinkAbort?.abort();
+    this.anchorAbort?.abort();
+    this.anchorAbort = undefined;
     const abort = new AbortController();
     this.relinkAbort = abort;
-    this.set({ model: { ...model, sync: 'relinking', problem: undefined } });
+    this.set({ model: { ...model, sync: 'relinking', problem: undefined, anchorPick: undefined } });
     try {
       const result = await this.request('selector.model', { elementId: model.target.elementId, text }, { signal: abort.signal });
       const current = this.state.model;
@@ -437,19 +592,36 @@ export class SelectorEditor {
 
   // ---------- internals ----------
 
-  private editSegment(index: number, change: (segment: ModelSegment) => ModelSegment): void {
+  /** A panel change: the model changes at once, the text follows via `selector.build`. Ends the outcome of an older anchor pick. */
+  private editSegment(index: number, change: (segment: ModelSegment) => ModelSegment, anchorPick?: AnchorPickState): void {
     const model = this.state.model;
     const segment = model?.model.segments[index];
     if (!model || !segment || !this.panelEditable) {
       return;
     }
+    if (model.anchorPick?.status === 'resolving') {
+      this.anchorAbort?.abort(); // the panel changed under the pending anchor: it would land on a different model
+      this.anchorAbort = undefined;
+    }
     const segments = model.model.segments.map((s, i) => (i === index ? change(s) : s));
     this.state = {
       ...this.state,
-      model: { ...model, model: { segments }, selected: index, sync: 'building', unique: undefined, alternatives: [], problem: undefined },
+      model: { ...model, model: { segments }, selected: index, sync: 'building', unique: undefined, alternatives: [], problem: undefined, anchorPick },
     };
     this.emit();
     void this.rebuild();
+  }
+
+  private editAnchor(index: number, anchor: number, change: (anchor: ModelAnchor) => ModelAnchor, includeSegment: boolean): void {
+    const anchors = this.state.model?.model.segments[index]?.anchors;
+    if (!anchors || anchor < 0 || anchor >= anchors.length) {
+      return;
+    }
+    this.editSegment(index, (s) => ({
+      ...s,
+      included: includeSegment ? true : s.included,
+      anchors: (s.anchors ?? []).map((a, i) => (i === anchor ? change(a) : a)),
+    }));
   }
 
   private editAttribute(index: number, key: string, change: (attribute: ModelAttribute) => ModelAttribute, includeSegment: boolean): void {
@@ -518,7 +690,11 @@ export class SelectorEditor {
       const current = this.state.model;
       if (current) {
         const described = describeElementError(error);
-        this.set({ model: { ...current, sync: 'outOfSync', problem: `The selector could not be built: ${described.message}` } });
+        // A pending "Pick anchor" would land on a panel that no longer describes the text: drop it (review S12b).
+        this.anchorAbort?.abort();
+        this.anchorAbort = undefined;
+        const anchorPick = current.anchorPick?.status === 'resolving' ? undefined : current.anchorPick;
+        this.set({ model: { ...current, sync: 'outOfSync', problem: `The selector could not be built: ${described.message}`, anchorPick } });
       }
     } finally {
       if (this.buildAbort === abort) {
@@ -617,10 +793,10 @@ export class SelectorEditor {
     clearTimeout(this.parseTimer);
     this.parseTimer = undefined;
     this.cancelAutoValidate();
-    for (const abort of [this.parseAbort, this.validateAbort, this.buildAbort, this.relinkAbort, this.generateAbort]) {
+    for (const abort of [this.parseAbort, this.validateAbort, this.buildAbort, this.relinkAbort, this.generateAbort, this.anchorAbort]) {
       abort?.abort();
     }
-    this.parseAbort = this.validateAbort = this.buildAbort = this.relinkAbort = this.generateAbort = undefined;
+    this.parseAbort = this.validateAbort = this.buildAbort = this.relinkAbort = this.generateAbort = this.anchorAbort = undefined;
   }
 
   private set(patch: Partial<SelectorEditorState>): void {

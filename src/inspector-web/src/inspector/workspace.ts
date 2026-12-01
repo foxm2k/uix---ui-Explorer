@@ -1,5 +1,6 @@
 import type { NodeSummary, PickerPickedNotification, TreeView } from '../generated/protocol.ts';
 import { PickController, type Subscribe } from '../picker/pickController.ts';
+import { segmentLabel } from '../selector/display.ts';
 import { PropertyLoader } from '../properties/propertyLoader.ts';
 import { ScreenshotLoader } from '../screenshot/screenshotLoader.ts';
 import { SelectorEditor, shownValidation } from '../selector/selectorEditor.ts';
@@ -51,6 +52,10 @@ export class Workspace {
       onPicked: (pick) => {
         void this.applyPick(pick);
       },
+      onAnchorPicked: (pick, purpose) => {
+        // The target stays: no tree reveal, no properties; only the segment gets the anchor (S12b).
+        void this.editor.addAnchor(purpose.segment, purpose.segmentElementId, pick.node.elementId, nodeLabel(pick.node));
+      },
       onFinished: () => {
         connection.activateHost();
       },
@@ -78,6 +83,25 @@ export class Workspace {
   /** The daemon understands the fuzzy operator `~=` (capability `fuzzy`, S11); the attribute panel offers it only then. */
   get fuzzySupported(): boolean {
     return this.connection.capabilities?.().includes('fuzzy') ?? false;
+  }
+
+  /** The daemon evaluates spatial anchors and offers `selector.anchor` (capability `spatial`, S12a); the panel shows anchors then. */
+  get spatialSupported(): boolean {
+    return this.connection.capabilities?.().includes('spatial') ?? false;
+  }
+
+  /**
+   * "Pick anchor" for a segment of the selector model (S12b): runs the normal picker, but the picked element becomes a
+   * spatial anchor of that segment (`selector.anchor` → model → `selector.build`); Esc, Cancel or a click into the
+   * Inspector leave editor and panel unchanged.
+   */
+  async startAnchorPick(index: number): Promise<void> {
+    const segment = this.editor.getState().model?.model.segments[index];
+    if (!segment || !this.editor.canPickAnchor(index) || this.pick.isActive) {
+      return;
+    }
+    this.setNotice(undefined);
+    await this.pick.start({ segment: index, segmentElementId: segment.elementId, targetLabel: segmentLabel(segment) });
   }
 
   /**

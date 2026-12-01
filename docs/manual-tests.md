@@ -283,3 +283,24 @@ Treiber (`UiaSelectorDesktopTests`), AK-A1/AK3 im Generator-Audit (`SelectorGene
   Anker-Rolle/Filter, `40` als Zahl eingefärbt; eine unbekannte Relation (`:under(`) zeigt die Fehlermeldung mit den fünf Namen
 - [ ] S12a-05 **Claude Code:** Prompt „Finde in der Uix-TestApp das Eingabefeld rechts vom Label ‚Nachname:‘“ → Claude nutzt
   `edit:right-of(text[name="Nachname:"])` (aus der Kurzreferenz) und findet genau ein Feld
+
+## S12b – Anker im Inspector
+
+Automatisiert abgesichert (Vitest gegen den Fake-Daemon, `InspectorDesktopTests.Pick_anchor_adds_a_spatial_anchor_and_validates`):
+Anker-Anzeige, Panel-Edits über `selector.build`, Anker-Pick mit `selector.anchor` (Esc, Abbrechen, Klick ins Inspector-Fenster,
+Fehlerfall), Anker-Zählung und Warnungen im Validate-Ergebnis, „out of sync“/Relink mit Ankern, `labeledby` im Panel. Offen bleibt nur
+das Sichtbare mit echten Hooks:
+
+- [ ] S12b-01 **Anker-Pick echt:** Inspector starten, in der WPF-TestApp das Feld neben „Vorname:“ picken (Selektor endet schon auf
+  `:right-of(…)`), im Attribut-Panel am letzten Segment „Pick anchor“ → Statusleiste zeigt deutlich „Picking anchor for edit …“
+  (Akzentstreifen), das Panel den Hinweis-Banner; Klick auf das Label „Nachname:“ → ein zweiter Anker zu `text[name="Nachname:"]`
+  erscheint (Relation je nach Layout, z. B. `:near`), der Text aktualisiert sich ohne spürbare Verzögerung (AK-A2), die Validierung folgt
+- [ ] S12b-02 **Abbruch:** „Pick anchor“, dann `Esc` bzw. Klick ins Inspector-Fenster → Meldung „… The selector is unchanged.“, Editor,
+  Panel und Baum-Auswahl bleiben wie vorher; danach wirkt ein normales „Pick“ wieder als neues Ziel
+- [ ] S12b-03 **Panel-Optik:** Anker-Tabelle (Checkbox, Relation `:right-of`…`:near`, Anker-Text, `Max px` mit Platzhalter `100` bei
+  `:near` bzw. `any`, Papierkorb) in hellem und dunklem Theme lesbar; ein halb getippter Anker-Text zeigt die Build-Diagnose mit Position
+- [ ] S12b-04 **Validate-Anzeige:** `window[process="Uix.TestApp.Wpf.exe"] >> edit:near(text[name="Links"])` o. ä. validieren → unter dem
+  Segment „anchor 1: … → n“ mit Hinweis „ambiguous“/„not found“, die Warnungen `AmbiguousAnchor`/`AnchorNotFound`/`MissingBounds` mit
+  verständlichem Zusatztext
+- [ ] S12b-05 **`labeledby`:** Feld neben „Benutzername:“ picken → Segment heißt „edit Benutzername:“, `labeledby` steht als normales
+  Attribut im Panel und lässt sich an-/abhaken und umschreiben

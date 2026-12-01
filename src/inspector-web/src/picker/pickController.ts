@@ -7,15 +7,30 @@ import type {
 import { describeElementError, type UixRequest } from '../inspector/requests.ts';
 import { isRpcError } from '../rpc/errors.ts';
 
+/**
+ * "Pick anchor" (S12b): the pick chooses a spatial anchor for a segment of the selector model instead of a new target;
+ * the picked element goes to `onAnchorPicked`, editor and tree stay as they are.
+ */
+export interface AnchorPickPurpose {
+  /** Index of the segment in the selector model. */
+  segment: number;
+  /** The segment's element (`selector.anchor` target); the anchor is dropped if the model changed meanwhile. */
+  segmentElementId: string;
+  /** For the status line: "Picking anchor for …". */
+  targetLabel: string;
+}
+
 export type PickState =
   | { status: 'idle'; message: string | undefined }
-  | { status: 'starting' }
+  | { status: 'starting'; anchorFor?: AnchorPickPurpose }
   | {
       status: 'picking';
       hover: NodeSummary | undefined;
       cancelling: boolean;
       /** F2 pause (S8): `Date.now()` value when picking resumes; clicks reach the application until then. */
       pausedUntil?: number;
+      /** Set while picking an anchor (S12b). */
+      anchorFor?: AnchorPickPurpose;
     };
 
 export type Subscribe = <K extends keyof UixNotificationMap>(
@@ -30,6 +45,8 @@ export interface PickControllerOptions {
   hostProcessIds: () => readonly number[];
   /** A real pick: reveal it in the tree, load properties, show the selector. */
   onPicked: (pick: PickerPickedNotification) => void;
+  /** A real pick of an anchor (`start(anchorFor)`, S12b): add it to the segment; the target stays. */
+  onAnchorPicked?: (pick: PickerPickedNotification, purpose: AnchorPickPurpose) => void;
   /** The pick ended (picked, cancelled or failed): e.g. bring the Inspector window back to the front. */
   onFinished?: () => void;
 }
@@ -43,6 +60,15 @@ const cancelMessages: Record<PickerCancelReason, string> = {
   user: 'Pick cancelled (Esc).',
   request: 'Pick cancelled.',
   shutdown: 'Pick ended: the daemon is shutting down.',
+};
+
+/** While picking an anchor, an end without a pick says that nothing changed (S12b). */
+const UNCHANGED = ' The selector is unchanged.';
+
+const anchorCancelMessages: Record<PickerCancelReason, string> = {
+  user: `Anchor pick cancelled (Esc).${UNCHANGED}`,
+  request: `Anchor pick cancelled.${UNCHANGED}`,
+  shutdown: `Anchor pick ended: the daemon is shutting down.${UNCHANGED}`,
 };
 
 /**
@@ -75,7 +101,7 @@ export class PickController {
       }),
       options.onNotification('picker.cancelled', (n) => {
         if (this.state.status !== 'idle') {
-          this.finish(cancelMessages[n.reason]);
+          this.finish((this.anchorFor ? anchorCancelMessages : cancelMessages)[n.reason]);
         }
       }),
     ];
@@ -94,22 +120,29 @@ export class PickController {
     return this.state.status !== 'idle';
   }
 
-  async start(): Promise<void> {
+  /** The anchor pick in progress (S12b), if any. */
+  get anchorFor(): AnchorPickPurpose | undefined {
+    return this.state.status === 'idle' ? undefined : this.state.anchorFor;
+  }
+
+  /** Starts a pick; with `anchorFor` the picked element becomes an anchor of that segment (S12b) instead of the new target. */
+  async start(anchorFor?: AnchorPickPurpose): Promise<void> {
     if (this.state.status !== 'idle') {
       return;
     }
-    this.setState({ status: 'starting' });
+    const purpose = anchorFor === undefined ? {} : { anchorFor };
+    this.setState({ status: 'starting', ...purpose });
     try {
       await this.options.request('picker.start', {});
       // A notification may already have ended the pick while the response was on its way.
       if (this.getState().status === 'starting') {
-        this.setState({ status: 'picking', hover: undefined, cancelling: false });
+        this.setState({ status: 'picking', hover: undefined, cancelling: false, ...purpose });
       }
     } catch (error) {
       const message = isRpcError(error, 'PickerBusy')
         ? 'Another client is picking right now. Try again when it is done.'
         : `Pick could not start: ${describeElementError(error).message}`;
-      this.setState({ status: 'idle', message });
+      this.setState({ status: 'idle', message: anchorFor ? `${message}${UNCHANGED}` : message });
     }
   }
 
@@ -129,7 +162,7 @@ export class PickController {
     setTimeout(() => {
       const state = this.getState();
       if (state.status === 'picking' && state.cancelling) {
-        this.finish(cancelMessages.request);
+        this.finish((state.anchorFor ? anchorCancelMessages : cancelMessages).request);
       }
     }, CANCEL_CONFIRM_TIMEOUT_MS);
   }
@@ -154,12 +187,17 @@ export class PickController {
     if (this.state.status === 'idle') {
       return; // not ours (another session's pick never reaches us, but stay defensive)
     }
+    const anchorFor = this.state.anchorFor;
     if (this.options.hostProcessIds().includes(pick.node.pid)) {
-      this.finish('Pick cancelled (clicked into the Inspector).');
+      this.finish(anchorFor ? `Anchor pick cancelled (clicked into the Inspector).${UNCHANGED}` : 'Pick cancelled (clicked into the Inspector).');
       return;
     }
     this.finish(undefined);
-    this.options.onPicked(pick);
+    if (anchorFor) {
+      this.options.onAnchorPicked?.(pick, anchorFor);
+    } else {
+      this.options.onPicked(pick);
+    }
   }
 
   private onPaused(durationMs: number): void {

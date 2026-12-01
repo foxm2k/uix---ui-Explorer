@@ -1,16 +1,19 @@
 import { Link2, LoaderCircle, RotateCcw, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import type { ModelAttribute, ModelSegment } from '../generated/protocol.ts';
+import type { Workspace } from '../inspector/workspace.ts';
 import type { ModelState, SelectorEditor } from '../selector/selectorEditor.ts';
 import { DEFAULT_FUZZY_THRESHOLD, operatorChoices, parseThreshold } from '../selector/display.ts';
+import { AnchorSection } from './AnchorSection.tsx';
 import { DiagnosticList } from './DiagnosticList.tsx';
 import { useStoreState } from './useStore.ts';
 
 /**
  * Attribute panel (F8): ancestor chain as segments, attributes of the chosen segment; changes rebuild the text live.
- * `fuzzySupported`: the daemon reports the `fuzzy` capability, so `~=` is offered (S11).
+ * With the `fuzzy` capability `~=` is offered (S11), with `spatial` the segment's anchors and "Pick anchor" (S12b).
  */
-export function AttributePanel({ editor, fuzzySupported = false }: { editor: SelectorEditor; fuzzySupported?: boolean }) {
+export function AttributePanel({ workspace }: { workspace: Workspace }) {
+  const editor = workspace.editor;
   const state = useStoreState(editor);
   const model = state.model;
   return (
@@ -21,7 +24,7 @@ export function AttributePanel({ editor, fuzzySupported = false }: { editor: Sel
         {model && <SyncBadge model={model} />}
       </div>
       {model ? (
-        <AttributeEditor editor={editor} model={model} textEmpty={state.text.trim() === ''} fuzzySupported={fuzzySupported} />
+        <AttributeEditor workspace={workspace} model={model} textEmpty={state.text.trim() === ''} />
       ) : (
         <p className="muted">Pick an element, or select one in the tree and use “Generate selector”.</p>
       )}
@@ -50,7 +53,8 @@ function SyncBadge({ model }: { model: ModelState }) {
   }
 }
 
-function AttributeEditor({ editor, model, textEmpty, fuzzySupported }: { editor: SelectorEditor; model: ModelState; textEmpty: boolean; fuzzySupported: boolean }) {
+function AttributeEditor({ workspace, model, textEmpty }: { workspace: Workspace; model: ModelState; textEmpty: boolean }) {
+  const editor = workspace.editor;
   const editable = model.sync === 'synced' || model.sync === 'building';
   const segments = model.model.segments;
   const selected = segments[model.selected];
@@ -91,8 +95,14 @@ function AttributeEditor({ editor, model, textEmpty, fuzzySupported }: { editor:
             <SegmentRow key={`${segment.elementId}|${String(index)}`} editor={editor} segment={segment} index={index} selected={index === model.selected} />
           ))}
         </ol>
-        {selected && <SegmentDetails editor={editor} segment={selected} index={model.selected} count={segments.length} fuzzySupported={fuzzySupported} />}
+        {selected && (
+          <SegmentDetails editor={editor} segment={selected} index={model.selected} count={segments.length} fuzzySupported={workspace.fuzzySupported} />
+        )}
       </fieldset>
+      {/* Outside the fieldset: its outcome message and "Cancel anchor pick" stay usable while out of sync (review S12b). */}
+      {selected && (workspace.spatialSupported || (selected.anchors?.length ?? 0) > 0) && (
+        <AnchorSection workspace={workspace} model={model} segment={selected} index={model.selected} spatialSupported={workspace.spatialSupported} />
+      )}
     </>
   );
 }
@@ -103,7 +113,9 @@ function summarize(segment: ModelSegment): string {
 }
 
 function SegmentRow({ editor, segment, index, selected }: { editor: SelectorEditor; segment: ModelSegment; index: number; selected: boolean }) {
-  const name = segment.attributes.find((a) => a.key === 'name')?.value ?? segment.attributes.find((a) => a.key === 'aid')?.value;
+  // labeledby (S12a) names an unnamed field by its label.
+  const name = ['name', 'labeledby', 'aid'].map((key) => segment.attributes.find((a) => a.key === key && a.value !== '')?.value).find((v) => v !== undefined);
+  const anchors = segment.anchors?.filter((a) => a.included).length ?? 0;
   return (
     <li className={`segment${selected ? ' selected' : ''}${segment.included ? '' : ' unused'}`}>
       <input
@@ -125,6 +137,7 @@ function SegmentRow({ editor, segment, index, selected }: { editor: SelectorEdit
       >
         <span className="role">{segment.role}</span>
         {name && <span className="segment-name">{name}</span>}
+        {anchors > 0 && <span className="muted small">{anchors === 1 ? '1 anchor' : `${String(anchors)} anchors`}</span>}
         {segment.nth !== undefined && <span className="muted small">:nth({segment.nth})</span>}
         {summarize(segment) && <span className="muted small">[{summarize(segment)}]</span>}
       </button>

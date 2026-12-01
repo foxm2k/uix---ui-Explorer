@@ -374,12 +374,102 @@ public sealed class InspectorDesktopTests
         }
     }
 
-    /// <summary>Selects an option of the panel's operator <c>&lt;select&gt;</c> through UIA (expand, select the item).</summary>
-    private static void SelectOperator(Window window, string key, string symbol)
+    /// <summary>
+    /// S12b (AK-A2): "Pick anchor" on the picked element's segment runs the picker in anchor mode (status line), the
+    /// picked element becomes an anchor through <c>selector.anchor</c> and the text is rebuilt; the validation shows the
+    /// anchor count. Relation and checkbox rewrite the text, Remove drops the anchor; Esc and picking the element itself
+    /// leave the selector unchanged. Only the Inspector window is operated via UIA; the picker runs on the fake platform
+    /// (buttons stacked vertically, 100 px each).
+    /// </summary>
+    [Fact]
+    public async Task Pick_anchor_adds_a_spatial_anchor_and_validates()
     {
-        var combo = (window.FindFirstDescendant(cf => cf.ByControlType(FlaUI.Core.Definitions.ControlType.ComboBox).And(cf.ByName($"Operator for {key}")))
-                     ?? throw new InvalidOperationException($"operator of '{key}' not found")).AsComboBox();
-        combo.Select(symbol);
+        Assert.True(File.Exists(InspectorExe), $"Inspector not built: {InspectorExe}");
+        await using var daemon = new TestDaemon();
+        using var process = Process.Start(new ProcessStartInfo(InspectorExe, ["--pipe", daemon.PipeName]) { UseShellExecute = false })!;
+        using var automation = new UIA3Automation();
+        try
+        {
+            var window = await WaitForAsync(() => FindWindow(automation, process.Id), TimeSpan.FromSeconds(30), "Inspector window");
+            await WaitForTextAsync(window, "Desktop 1", "tree root", substring: true);
+
+            // The target: button 2.
+            Invoke(await WaitForButtonAsync(window, "Pick"));
+            await Wait.UntilAsync(() => daemon.Server.Picker.IsActive, TimeSpan.FromSeconds(10), "picker.start");
+            daemon.Platform.Input!.Move(5, 250);
+            await WaitForTextAsync(window, "button · Element 2", "hover status");
+            daemon.Platform.Input.Click(5, 250);
+            const string target = "window[aid=\"FakeWindow\", process=\"fake.exe\"] > button[aid=\"el2\"]";
+            await WaitForEditorTextAsync(window, target);
+            await WaitForTextAsync(window, "in sync", "panel sync badge");
+            await WaitForTextAsync(window, "No anchors.", "empty anchor section (capability spatial)", substring: true);
+
+            // Pick anchor: anchor mode in the status line, the picked button 1 becomes ':below' (button 2 is under it).
+            Invoke(await WaitForButtonAsync(window, "Pick anchor"));
+            await Wait.UntilAsync(() => daemon.Server.Picker.IsActive, TimeSpan.FromSeconds(10), "picker.start for the anchor");
+            await WaitForTextAsync(window, "Picking anchor for button · Element 2", "anchor mode in the status line");
+            daemon.Platform.Input!.Move(5, 150);
+            await WaitForTextAsync(window, "button · Element 1", "hover status while picking the anchor");
+            var stopwatch = Stopwatch.StartNew();
+            daemon.Platform.Input.Click(5, 150);
+            const string anchored = target + ":below(button[aid=\"el1\"])";
+            await WaitForEditorTextAsync(window, anchored);
+            stopwatch.Stop();
+            await WaitForTextAsync(window, "Anchor button · Element 1 added.", "anchor outcome");
+            await WaitForTextAsync(window, "anchor 1: button[aid=\"el1\"] → 1", "anchor count of the validation");
+            await WaitForTextAsync(window, "1 match", "validation with the anchor", substring: true);
+            Assert.False(daemon.Server.Picker.IsActive);
+            Assert.True(stopwatch.ElapsedMilliseconds < 10_000, $"anchor text after {stopwatch.ElapsedMilliseconds} ms");
+
+            // Panel edits: relation, checkbox, remove – each rewrites the text through selector.build.
+            SelectOption(window, "Relation of anchor 1", ":above");
+            await WaitForEditorTextAsync(window, target + ":above(button[aid=\"el1\"])");
+            await WaitForTextAsync(window, "0 matches", "button 2 is not above button 1", substring: true);
+            SelectOption(window, "Relation of anchor 1", ":below");
+            await WaitForEditorTextAsync(window, anchored);
+            Checkbox(window, "Use anchor 1").Toggle();
+            await WaitForEditorTextAsync(window, target);
+            Checkbox(window, "Use anchor 1").Toggle();
+            await WaitForEditorTextAsync(window, anchored);
+            Invoke(await WaitForButtonAsync(window, "Remove anchor 1"));
+            await WaitForEditorTextAsync(window, target);
+            await WaitForTextAsync(window, "No anchors.", "anchor removed", substring: true);
+
+            // Esc while picking the anchor: nothing changes.
+            Invoke(await WaitForButtonAsync(window, "Pick anchor"));
+            await Wait.UntilAsync(() => daemon.Server.Picker.IsActive, TimeSpan.FromSeconds(10), "picker.start for the anchor (Esc)");
+            await WaitForTextAsync(window, "Picking anchor for button · Element 2", "anchor mode before Esc");
+            daemon.Platform.Input!.Escape();
+            await WaitForTextAsync(window, "Anchor pick cancelled (Esc). The selector is unchanged.", "Esc message");
+            Assert.Equal(target, EditorTextNormalized(window));
+
+            // The element itself as anchor: the daemon refuses, the panel explains, the text stays.
+            Invoke(await WaitForButtonAsync(window, "Pick anchor"));
+            await Wait.UntilAsync(() => daemon.Server.Picker.IsActive, TimeSpan.FromSeconds(10), "picker.start for the anchor (error)");
+            daemon.Platform.Input!.Move(5, 250);
+            await WaitForTextAsync(window, "button · Element 2", "hover over the target itself");
+            daemon.Platform.Input.Click(5, 250);
+            await WaitForTextAsync(window, "The anchor button · Element 2 could not be added", "failed anchor", substring: true);
+            Assert.Equal(target, EditorTextNormalized(window));
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+    }
+
+    /// <summary>Selects an option of the panel's operator <c>&lt;select&gt;</c> through UIA (expand, select the item).</summary>
+    private static void SelectOperator(Window window, string key, string symbol) => SelectOption(window, $"Operator for {key}", symbol);
+
+    /// <summary>Selects an option of a <c>&lt;select&gt;</c> (by its accessible name) through UIA.</summary>
+    private static void SelectOption(Window window, string name, string option)
+    {
+        var combo = (window.FindFirstDescendant(cf => cf.ByControlType(FlaUI.Core.Definitions.ControlType.ComboBox).And(cf.ByName(name)))
+                     ?? throw new InvalidOperationException($"select '{name}' not found")).AsComboBox();
+        combo.Select(option);
         combo.Collapse();
     }
 
@@ -411,6 +501,9 @@ public sealed class InspectorDesktopTests
         return editor.Patterns.Text.Pattern.DocumentRange.GetText(-1);
     }
 
+    private static string EditorTextNormalized(Window window) =>
+        EditorText(window).Replace("\r", "", StringComparison.Ordinal).Replace("\n", "", StringComparison.Ordinal);
+
     private static async Task WaitForEditorTextAsync(Window window, string expected)
     {
         var last = "";
@@ -418,7 +511,7 @@ public sealed class InspectorDesktopTests
         {
             await WaitForAsync(() =>
             {
-                last = EditorText(window).Replace("\r", "", StringComparison.Ordinal).Replace("\n", "", StringComparison.Ordinal);
+                last = EditorTextNormalized(window);
                 return last == expected ? last : null;
             }, TimeSpan.FromSeconds(20), $"editor text '{expected}'");
         }

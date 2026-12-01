@@ -4,6 +4,7 @@ import type { UixRequest } from '../inspector/requests.ts';
 import { RpcError } from '../rpc/errors.ts';
 import type { RequestOptions } from '../rpc/jsonRpcClient.ts';
 import {
+  fakeSelectorAnchor,
   fakeSelectorBuild,
   fakeSelectorGenerate,
   fakeSelectorModel,
@@ -12,11 +13,22 @@ import {
   type FakeSelectorTree,
 } from './fakeSelectors.ts';
 
+export interface FakeRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface FakeElement {
   id: string;
   role: string;
   name?: string;
   aid?: string;
+  /** UIA key `labeledby` (S12a): name of the label element. */
+  labeledBy?: string;
+  /** Screen rectangle for spatial anchors (S12a); absent = no rectangle (offscreen). */
+  rect?: FakeRect;
   pid?: number;
   children?: FakeElement[];
   /** Present only in the raw view (e.g. a pane the control view skips). */
@@ -280,6 +292,14 @@ export class FakeDaemon {
         this.check(method, id);
         result = fakeSelectorModel(this.selectorTree, id, typeof p.text === 'string' ? p.text : undefined);
         break;
+      case 'selector.anchor': {
+        const target = this.check(method, id);
+        const anchorId = typeof p.anchorElementId === 'string' ? p.anchorElementId : '';
+        const anchor = this.check(method, anchorId);
+        const context = typeof p.contextElementId === 'string' ? this.check(method, p.contextElementId) : undefined;
+        result = fakeSelectorAnchor(this.selectorTree, target, anchor, context);
+        break;
+      }
       case 'selector.build':
         result = fakeSelectorBuild((params as UixMethodMap['selector.build']['params']).model);
         break;
@@ -335,6 +355,49 @@ export function sampleTree(listItems = 3): FakeElement {
         ],
       },
       { id: 'e:5', role: 'window', name: 'Other App', pid: 300 },
+    ],
+  };
+}
+
+/**
+ * A form for spatial anchors (S12a/S12b): labels next to and above unnamed edits, an edit with only `labeledby`, two
+ * labels with the same name (ambiguous anchor) and an edit without a rectangle.
+ *
+ *   Vorname:   [e:31        ]
+ *   Nachname:  [e:33        ]
+ *   Kommentar:
+ *   [e:35                   ]
+ *              [e:36 (labeledby Benutzername:)]
+ *   Hinweis                       Hinweis
+ */
+export function formTree(): FakeElement {
+  const at = (x: number, y: number, width: number, height: number): FakeRect => ({ x, y, width, height });
+  return {
+    id: 'e:1',
+    role: 'pane',
+    name: 'Desktop 1',
+    pid: 4,
+    children: [
+      {
+        id: 'e:2',
+        role: 'window',
+        name: 'Form',
+        aid: 'FormWindow',
+        pid: 200,
+        rect: at(0, 0, 600, 400),
+        children: [
+          { id: 'e:30', role: 'text', name: 'Vorname:', pid: 200, rect: at(10, 10, 80, 20) },
+          { id: 'e:31', role: 'edit', pid: 200, rect: at(100, 10, 200, 20) },
+          { id: 'e:32', role: 'text', name: 'Nachname:', pid: 200, rect: at(10, 40, 80, 20) },
+          { id: 'e:33', role: 'edit', pid: 200, rect: at(100, 40, 200, 20) },
+          { id: 'e:34', role: 'text', name: 'Kommentar:', pid: 200, rect: at(10, 80, 80, 20) },
+          { id: 'e:35', role: 'edit', pid: 200, rect: at(10, 110, 290, 60) },
+          { id: 'e:36', role: 'edit', labeledBy: 'Benutzername:', pid: 200, rect: at(100, 200, 200, 20) },
+          { id: 'e:37', role: 'text', name: 'Hinweis', pid: 200, rect: at(10, 300, 80, 20) },
+          { id: 'e:38', role: 'text', name: 'Hinweis', pid: 200, rect: at(400, 300, 80, 20) },
+          { id: 'e:39', role: 'edit', pid: 200 },
+        ],
+      },
     ],
   };
 }

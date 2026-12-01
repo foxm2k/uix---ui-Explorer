@@ -347,7 +347,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S10 Element-Screenshots** | Bildschirm-Aufnahme in `Uix.Platform.Windows` (BitBlt mit `CAPTUREBLT`, `StretchBlt`/`HALFTONE`), eigener PNG-Encoder (`ZLibStream`, CRC-32), Overlays per `WDA_EXCLUDEFROMCAPTURE` ausgeschlossen, `element.screenshot` + `NotCapturable`, `uix screenshot`, MCP-Tool `uix_element_screenshot` (`ImageContent`), Vorschau im Inspector | Encoder-/Clipping-Unit-Tests, Desktop-Farbflächen- und Overlay-Ausschluss-Test, CLI-Test, MCP-Test, Vitest; AK-S1…S3 |
 | ✅ | **S11 Fuzzy Matching** | `~=` mit Schwellwert in Parser/Formatter/Checker/Matcher (test-first gegen `FakeTree`), OSA-Score mit Band, `FilterOp.fuzzy` + `threshold` im Modell, Tokenizer und Attribut-Panel, MCP-Syntaxreferenz | Core-, Contract-, Vitest- und Inspector-Desktop-Tests; AK-F1, AK-F2 |
 | ✅ | **S12a Anker: Engine, Protokoll, CLI, Generator** | `INode`-Rechteck, Anker-Pseudos in Parser/Matcher (Abstandssortierung, Warnungen), UIA-Key `labeledby`, Generator-Schritt 4b, `selector.anchor`, `SegmentResult.anchors`, `uix validate`-Ausgabe, Tokenizer, Formular in den TestApps | Core-Tests (`FakeTree` mit Rechtecken), Driver-/CLI-Desktop-Tests, AK3-Audit; AK-A1 |
-| ⬜ | **S12b Anker: Inspector** | Anker im Attribut-Panel, „Pick anchor“ über `selector.anchor`, Anker-Zählung im Validate-Ergebnis | Vitest gegen `fakeDaemon`, Inspector-Desktop-Test mit Fake-Picker; AK-A2 |
+| ✅ | **S12b Anker: Inspector** | Anker im Attribut-Panel, „Pick anchor“ über `selector.anchor`, Anker-Zählung im Validate-Ergebnis | Vitest gegen `fakeDaemon`, Inspector-Desktop-Test mit Fake-Picker; AK-A2 |
 | ⬜ | **S13 Python-Client** | `python/` (`uix-client`, Import `uix`), Codegen in `tools/SchemaExport`, `ctypes`-Overlapped-Pipe, Autostart, typisierte Exceptions, `$/cancelRequest`, `wait_for`/`wait_for_gone`, opt-in `uix.pytest` | `unittest` gegen `TestDaemon` und TestApp (aus .NET-Tests gestartet), Contract-Test der generierten Typen; AK-P1, AK-P2 |
 
 ### Plan Phase 2 (Stand 2026-11-29)
@@ -356,6 +356,36 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 - **Leitplanken:** `protocolVersion` bleibt 1, neue Funktionen als Capabilities (`screenshot`, `fuzzy`, `spatial`); Clients tolerieren
   unbekannte Enum-Werte und Diagnose-Codes. Fuzzy und Anker liegen treiberneutral in `Uix.Core` (Invarianten 1/2); `labeledby` ist
   UIA-Vokabular. Der manuelle Endtest des Users findet gesammelt am Ende von Phase 2 statt (zusammen mit dem offenen Endtest von Phase 1).
+
+### Übergabe (Stand nach S12b · 2026-12-01)
+- **Stand:** S12b (Anker im Inspector) ist fertig und committet; damit sind S10–S12 umgesetzt, offen ist nur **S13 Python-Client**
+  (`docs/SPEC-PHASE2.md` §9, AK-P1/AK-P2). **S12a-Nachprüfung bei entsperrter Sitzung:** voller sequenzieller Desktop-/CLI-Lauf
+  119 Tests, 118 grün, 0 übersprungen; rot nur der bekannte Hänger-Timing-Test (`UiaSelectorDesktopTests.A_hung_app_is_skipped…`,
+  8,3 s statt < 2 s im Modul-Lauf, siehe Offen S12a (3)). Alle sperrbedingten Fehler aus S12a (Hit-Test/Picker, Overlay, Screenshot,
+  `uix at`) sind damit grün. Tests nach S12b: .NET Unit/Contract 761, Web (Vitest) 242, Inspector-Desktop 7 (neu:
+  `Pick_anchor_adds_a_spatial_anchor_and_validates`), voller sequenzieller Desktop-/CLI-Lauf nach S12b 120 Tests, 119 grün, rot nur
+  derselbe Hänger-Timing-Test; `dotnet build`/`npm run lint` warnungsfrei,
+  `tools/SchemaExport --check` aktuell. Kein Protokoll-Delta (S12b nutzt nur `selector.anchor`/`build`/`validate` aus S12a).
+  Review per Sub-Agent gegen `CLAUDE.md`/`SPEC-PHASE2.md`: keine Blocker; behoben (mit Regressionstests): (1) scheiterte ein Panel-Build,
+  während `selector.anchor` lief, blieb „Adding the anchor …“ für immer stehen – jetzt bricht der Build-Fehler den Anker-Pick ab, und
+  eine Antwort bei nicht synchronem Panel wird als Fehler gemeldet; (2) Test für einen Panel-Edit während `selector.anchor`;
+  (3) Ergebnis-Meldung und „Cancel anchor pick“ liegen außerhalb des gesperrten Fieldsets (bei „out of sync“ bedienbar);
+  (4) ein erneut gepickter, abgehakter Anker wird wieder eingeschaltet statt als Duplikat abgelehnt; (5) kein „Pick anchor“ am
+  Fenster-Segment (Kontext Desktop, jedes Element liegt im Fenster); (6) eigene Meldung während eines Relinks; (7) Fake-`near` setzt
+  `maxDistance` nur über 100 px (wie der Daemon); eindeutige ARIA-Namen der Anker-Listen in Panel und Validate.
+- **Entscheidungen S12b:** (a) **Pick-Zweck im `PickController`** statt eines zweiten Pickers: `start(anchorFor)`, Zustand
+  `anchorFor` für Statusleiste/Banner, eigene Abbruchmeldungen „… The selector is unchanged.“, Anker-Picks gehen an `onAnchorPicked`
+  (kein `applyPick`, kein Reveal). (b) **`addAnchor` im `SelectorEditor`** mit eigenem Abbruch; Text-Edit, Relink, Load und
+  Verbindungsabbruch brechen ihn ab, ein Panel-Edit während `selector.anchor` ebenfalls (der Anker käme sonst auf ein anderes Modell).
+  (c) **Anker sofort ins Modell**, Text per einem `selector.build` ohne Entprellung (AK-A2); Validierung wie gehabt entprellt.
+  (d) **Anker-Sektion** auch ohne Capability sichtbar, wenn das Segment schon Anker hat (Relink), dann ohne „Pick anchor“ – analog zu
+  `~=` in S11. (e) Fake-Daemon: rekursiver Parser über die Tokenizer-Tokens, Geometrie wie SPEC-PHASE2 §4.3, `formTree()`;
+  `TestDaemon` meldet `spatial`. (f) `useSyncExternalStore` bekommt den Getter auch als Server-Snapshot (nur für Render-Tests mit
+  `renderToStaticMarkup`). (g) Zusammengesetzte Status-/Ergebnistexte sind je ein Textknoten (exakte UIA-Namen in Desktop-Tests).
+- **Offen nach S12b:** (1) Manuell: `docs/manual-tests.md` S12b-01…05 (echter Picker, Optik, DPI). (2) Flaky Hänger-Timing-Tests wie
+  nach S12a (3). (3) AK-A2 „≤ 100 ms“ ist strukturell abgesichert (kein Timer zwischen Anker und Build, Vitest); im E2E-Test nur grob
+  messbar (Picker, Generator und UIA-Polling liegen dazwischen). **Als Nächstes:** S13 Python-Client (`python/`, Codegen in
+  `tools/SchemaExport`, `ctypes`-Overlapped-Pipe, `wait_for`, opt-in `uix.pytest`; `docs/SPEC-PHASE2.md` §9, AK-P1/AK-P2).
 
 ### Übergabe (Stand nach S12a · 2026-12-01)
 - **Stand:** S12a (räumliche Anker, `labeledby`, Generator-Schritt 4b, `selector.anchor`) ist fertig und committet. Tests: .NET
@@ -581,9 +611,9 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 ```
  main.tsx ─ ConnectionManager ─ bindWorkspace ─► Workspace ─┬ TreeStore        (src/tree)       Baum, Filter, Reveal
                                                            ├ PropertyLoader   (src/properties) element.properties mit Abbruch
-                                                           ├ PickController   (src/picker)     picker.* + Host-Erkennung
-                                                           └ SelectorEditor   (src/selector)   Text, Diagnosen, Validate, Modell ↔ Text
- App ─ Toolbar · TreePane (TanStack Virtual) · DetailsPane (SelectorPanel + CodeMirror, AttributePanel, Properties) · StatusBar
+                                                           ├ PickController   (src/picker)     picker.* + Host-Erkennung, Zweck Ziel/Anker
+                                                           └ SelectorEditor   (src/selector)   Text, Diagnosen, Validate, Modell ↔ Text, Anker
+ App ─ Toolbar · TreePane (TanStack Virtual) · DetailsPane (SelectorPanel + CodeMirror, AttributePanel + AnchorSection, Properties) · StatusBar
 ```
 - **Prinzip:** Zustand und Abläufe stecken in React-freien Klassen mit `subscribe`/`getVersion` bzw. `getState`
   (`useSyncExternalStore`); sie bekommen nur eine `UixRequest`-Funktion und ein `onNotification`. Getestet werden sie gegen
@@ -620,6 +650,12 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   behalten, bis die Antwort für den aktuellen Text da ist). Jeder Request hat einen eigenen `AbortController`; eine Antwort zählt nur,
   wenn ihr Controller noch der aktuelle ist (und bei Build/Relink, wenn kein Edit dazwischenkam). Ein Verbindungsabbruch verwirft
   Modell und Ergebnisse, der Text bleibt. Der Frontend-Code formatiert nie selbst Selektoren (nur `selector.generate/build`).
+- **Anker (ab S12b):** `Workspace.startAnchorPick(segment)` startet `PickController.start(anchorFor)`; ein Pick mit Zweck „Anker“
+  geht an `onAnchorPicked` → `SelectorEditor.addAnchor` (`selector.anchor` mit eigenem `AbortController`, Kontext = letztes verwendetes
+  Segment davor) statt an `applyPick`. Die Antwort zählt nur bei unverändertem Ziel/Segment und synchronem Panel; Ergebnis (`resolving`/
+  `added`/`failed`) steht in `ModelState.anchorPick`. Anker-Edits (`setAnchorIncluded/Relation/Selector/MaxDistance`, `removeAnchor`)
+  laufen wie Attribut-Edits über `editSegment` → `selector.build` (Sequenzierung wie S7). Ansichten: `AnchorSection.tsx` (Panel),
+  Statusleiste im Anker-Modus, `SegmentResults` mit `SegmentResult.anchors`, Hinweise per `diagnosticHint`.
 - **CodeMirror-Anbindung** (`editorExtensions.ts`): `bindSelectorEditor` verbindet View und Controller in beide Richtungen; Edits →
   `setText`, Controller-Text → Transaktion mit Annotation `externalChange` (kein Echo), Diagnosen → `setDiagnostics` (nur bei
   Änderung). Meldet der Controller sich aus dem Update-Listener heraus, wird der Rück-Dispatch per Microtask

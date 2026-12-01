@@ -1,5 +1,5 @@
 # SPEC – Uix Phase 2 (Screenshots, Fuzzy, Anker, Python-Client)
-Status: v0.4 · 2026-12-01 · S10, S11 und S12a umgesetzt · verbindlich für Phase 2, ergänzt `SPEC.md` (v0.7). Bei Widerspruch gilt für Phase-2-Themen dieses Dokument;
+Status: v0.5 · 2026-12-01 · S10, S11, S12a und S12b umgesetzt · verbindlich für Phase 2, ergänzt `SPEC.md` (v0.7). Bei Widerspruch gilt für Phase-2-Themen dieses Dokument;
 alles, was hier nicht geändert wird, gilt unverändert aus `SPEC.md`. Am Ende von Phase 2 wird der Inhalt in `SPEC.md` übernommen.
 
 ## 1. Umfang
@@ -275,6 +275,22 @@ SpatialRelation    = "rightOf" | "leftOf" | "above" | "below" | "near"
   Picker starten → `selector.anchor { elementId: Segment-Element, anchorElementId: gepickt, contextElementId: voriges verwendetes
   Segment }` → Anker ins Modell → `selector.build` → entprellte Validierung (wie AK7). Validate zeigt die Anker-Zählung pro Segment.
   Der Text entsteht weiter nur über `selector.build`.
+- **Umsetzung (S12b):** Die Anker-Sektion steht unter den Attributen des gewählten Segments, wenn der Daemon `spatial` meldet oder das
+  Segment schon Anker hat (z. B. nach „Relink“; ohne Capability ist „Pick anchor“ dann gesperrt). Pro Anker: Checkbox, Relation
+  (`:right-of` … `:near`; eine unbekannte Relation eines neueren Daemons bleibt als Eintrag stehen), Anker-Text (freier Text, Fehler
+  meldet `selector.build` mit Position im Gesamttext), `maxDistance` (ganze Pixel ≥ 1, leer = keine bzw. 100 px bei `:near`; halb getippte
+  Werte bleiben im Feld) und Entfernen (ohne Anker entfällt `anchors`, v1-Form). Jede Änderung nimmt Anker und Segment in Gebrauch.
+  „Pick anchor“ startet den normalen Picker mit Zweck „Anker“ (`PickController.start(anchorFor)`): Statusleiste „Picking anchor for …“ mit
+  Akzentstreifen, Banner im Panel, eigener Abbrechen-Knopf; `Esc`, Abbrechen, Daemon-Ende und ein Klick ins Inspector-Fenster melden
+  „… The selector is unchanged.“ und lassen Editor, Panel und Baum unverändert. Ein gepickter Anker ist **kein** neues Ziel (kein
+  Laden, kein Aufklappen im Baum, keine Properties). `contextElementId` = das letzte verwendete Segment vor dem Anker-Segment (fehlt es,
+  wählt der Daemon das Top-Level-Fenster). Die Antwort zählt nur, wenn noch dasselbe Modell, Segment und Element angezeigt wird;
+  ein Edit im Text oder ein Relink bricht `selector.anchor` ab (`$/cancelRequest`). Der Anker wird sofort ins Modell übernommen
+  (ein `selector.build` ohne Entprellung, AK-A2), Diagnosen von `selector.anchor` (z. B. `AmbiguousAnchor`, `:nth` ergänzt) und Fehler
+  (z. B. „The anchor is the element itself.“) erscheinen in der Anker-Sektion; derselbe Anker wird nicht doppelt eingefügt (ein
+  abgehakter wird wieder eingeschaltet). Am ersten Segment (Top-Level-Fenster, Kontext Desktop) gibt es kein „Pick anchor“. Validate
+  listet unter jedem Segment `anchor n: <Text> → <Anzahl>` (0 = „not found“, > 1 = „ambiguous“); `AnchorNotFound`, `AmbiguousAnchor` und
+  `MissingBounds` bekommen in der Diagnoseliste einen Handlungshinweis. Segmente ohne `name` heißen in der Segmentliste nach `labeledby`.
 
 ## 9. Python-Client `uix-client` (S13)
 ### 9.1 Paket

@@ -179,7 +179,7 @@ function ValidationView({ workspace, state }: { workspace: Workspace; state: Sel
   );
 }
 
-function SegmentResults({ state }: { state: SelectorEditorState }) {
+export function SegmentResults({ state }: { state: SelectorEditorState }) {
   const shown = shownValidation(state);
   if (!shown || shown.result.segments.length === 0) {
     return null;
@@ -198,7 +198,20 @@ function SegmentResults({ state }: { state: SelectorEditorState }) {
         {shown.result.segments.map((segment) => (
           <tr key={segment.index} className={segment.index === breaking ? 'breaks' : segment.index > breaking && breaking >= 0 ? 'after-break' : ''}>
             <td className="muted">{segment.index + 1}</td>
-            <td className="segment-text">{segment.text}</td>
+            <td className="segment-text">
+              {segment.text}
+              {segment.anchors && segment.anchors.length > 0 && (
+                <ul className="anchor-results" aria-label={`Anchor matches of segment ${String(segment.index + 1)}`}>
+                  {segment.anchors.map((anchor) => (
+                    <li key={anchor.index} className={anchor.candidates === 0 ? 'anchor-missing' : anchor.candidates > 1 ? 'anchor-ambiguous' : undefined}>
+                      <span className="anchor-result">{`anchor ${String(anchor.index + 1)}: ${anchor.text} → ${String(anchor.candidates)}`}</span>
+                      {anchor.candidates === 0 && <span className="badge badge-warn">not found</span>}
+                      {anchor.candidates > 1 && <span className="badge badge-warn">ambiguous</span>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </td>
             <td className="segment-count">
               {segment.candidates}
               {segment.index === breaking && <span className="small"> – the selector breaks here</span>}

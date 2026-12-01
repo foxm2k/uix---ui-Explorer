@@ -1,4 +1,4 @@
-import type { FilterOp } from '../generated/protocol.ts';
+import type { FilterOp, ModelSegment, SpatialRelation } from '../generated/protocol.ts';
 
 export interface OperatorChoice {
   op: FilterOp;
@@ -52,4 +52,62 @@ export function describePosition(text: string, offset: number): string {
   const lines = before.split('\n');
   const column = (lines.at(-1)?.length ?? 0) + 1;
   return text.includes('\n') ? `${String(lines.length)}:${String(column)}` : `col ${String(column)}`;
+}
+
+export interface RelationChoice {
+  relation: SpatialRelation;
+  /** The pseudo-class as written in the selector. */
+  symbol: string;
+  title: string;
+}
+
+/** Spatial relations of the anchor pseudo-classes (SPEC-PHASE2 §4.3) as the panel offers them. */
+export const RELATIONS: readonly RelationChoice[] = [
+  { relation: 'rightOf', symbol: ':right-of', title: 'to the right of the anchor (overlapping vertically), nearest first' },
+  { relation: 'leftOf', symbol: ':left-of', title: 'to the left of the anchor (overlapping vertically), nearest first' },
+  { relation: 'below', symbol: ':below', title: 'below the anchor (overlapping horizontally), nearest first' },
+  { relation: 'above', symbol: ':above', title: 'above the anchor (overlapping horizontally), nearest first' },
+  { relation: 'near', symbol: ':near', title: `within the maximum distance of the anchor (default ${String(100)} px), nearest first` },
+];
+
+/** Distance of `:near` without `maxDistance` (SPEC-PHASE2 §4.3); placeholder of the empty field. */
+export const DEFAULT_NEAR_DISTANCE = 100;
+
+/** Relations for one anchor; a relation of a newer daemon stays as an extra entry (like `operatorChoices`). */
+export function relationChoices(current: SpatialRelation): readonly RelationChoice[] {
+  return RELATIONS.some((r) => r.relation === current) ? RELATIONS : [...RELATIONS, { relation: current, symbol: current, title: 'relation of a newer daemon' }];
+}
+
+/** Text of the max-distance field → model: `undefined` when empty, `'invalid'` unless a whole number ≥ 1. */
+export function parseMaxDistance(text: string): number | undefined | 'invalid' {
+  const trimmed = text.trim();
+  if (trimmed === '') {
+    return undefined;
+  }
+  if (!/^\d+$/.test(trimmed)) {
+    return 'invalid';
+  }
+  const value = Number(trimmed);
+  return Number.isSafeInteger(value) && value >= 1 ? value : 'invalid';
+}
+
+/** `role · name` of a model segment (name, else labeledby, else aid) for labels such as "Picking anchor for …". */
+export function segmentLabel(segment: Pick<ModelSegment, 'role' | 'attributes'>): string {
+  const value = (key: string): string | undefined => segment.attributes.find((a) => a.key === key && a.value !== '')?.value;
+  const name = value('name') ?? value('labeledby') ?? value('aid');
+  return name === undefined ? segment.role : `${segment.role} · ${name}`;
+}
+
+/** What to do about a diagnostic, for codes that need more than the daemon's message (spatial anchors, S12b). */
+export function diagnosticHint(code: string): string | undefined {
+  switch (code) {
+    case 'AnchorNotFound':
+      return 'Check the anchor selector (it is evaluated inside the previous segment), pick the anchor again, or remove it.';
+    case 'AmbiguousAnchor':
+      return 'Several elements match the anchor; the nearest one counts. Add an attribute to the anchor selector to make it unique.';
+    case 'MissingBounds':
+      return 'Elements without a rectangle (e.g. scrolled out of view or hidden) cannot be compared spatially.';
+    default:
+      return undefined;
+  }
 }

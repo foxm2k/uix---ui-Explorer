@@ -2,26 +2,37 @@
 // imitation of the daemon's semantics on the FakeElement tree, so the editor logic can be tested without the real engine.
 // (Product code never formats selectors itself – only the daemon does, via selector.build.)
 import type {
+  AnchorResult,
   Diagnostic,
   FilterOp,
+  ModelAnchor,
   ModelAttribute,
   ModelSegment,
   SegmentResult,
+  SelectorAnchorResult,
   SelectorBuildResult,
   SelectorGenerateResult,
   SelectorModel,
   SelectorModelResult,
   SelectorParseResult,
   SelectorValidateResult,
+  SpatialRelation,
 } from '../generated/protocol.ts';
 import { RpcError } from '../rpc/errors.ts';
 import { tokenizeSelector } from '../selector/selectorTokens.ts';
-import { summary, type FakeElement } from './fakeDaemon.ts';
+import { summary, type FakeElement, type FakeRect } from './fakeDaemon.ts';
 
-const KNOWN_KEYS = ['aid', 'name', 'class', 'fw', 'process'];
+const KNOWN_KEYS = ['aid', 'name', 'labeledby', 'class', 'fw', 'process'];
 
 const OP_TEXT: Record<FilterOp, string> = { eq: '=', ne: '!=', regex: '=~', contains: '*=', prefix: '^=', suffix: '$=', fuzzy: '~=' };
 const OP_BY_TEXT = new Map(Object.entries(OP_TEXT).map(([op, text]) => [text, op as FilterOp]));
+
+/** Spatial pseudo-classes (SPEC-PHASE2 §4.1) ↔ model relations. */
+export const RELATION_TEXT: Record<SpatialRelation, string> = { rightOf: 'right-of', leftOf: 'left-of', above: 'above', below: 'below', near: 'near' };
+const RELATION_BY_TEXT = new Map(Object.entries(RELATION_TEXT).map(([relation, text]) => [`:${text}`, relation as SpatialRelation]));
+
+/** `near` without maxDistance (SPEC-PHASE2 §4.3). */
+const DEFAULT_NEAR = 100;
 
 export interface FakeSelectorTree {
   root: FakeElement;
@@ -37,17 +48,34 @@ interface FakeFilter {
   threshold?: number;
 }
 
+interface FakeSpatial {
+  relation: SpatialRelation;
+  anchor: FakeSelector;
+  /** The anchor selector as written (between the parentheses, without the max distance). */
+  anchorText: string;
+  anchorFrom: number;
+  anchorTo: number;
+  maxDistance: number | undefined;
+}
+
 interface FakeSegment {
   combinator: '>' | '>>' | undefined;
   role: string;
   filters: FakeFilter[];
+  spatial: FakeSpatial[];
   nth: number | undefined;
   text: string;
   from: number;
   to: number;
 }
 
-type Parsed = { ok: true; leadingDescendant: boolean; segments: FakeSegment[] } | { ok: false; diagnostic: Diagnostic };
+interface FakeSelector {
+  /** Leading combinator: '>>' (top level, or default of an anchor) or '>' (anchor only: children of the context). */
+  leading: '>' | '>>' | undefined;
+  segments: FakeSegment[];
+}
+
+type Parsed = ({ ok: true } & FakeSelector) | { ok: false; diagnostic: Diagnostic };
 
 function error(code: string, message: string, start: number, end: number): Diagnostic {
   return { severity: 'error', code, message, start, end };
@@ -61,70 +89,98 @@ function unescape(raw: string): string {
   return raw.replace(/\\(["\\])/g, '$1');
 }
 
+class FakeSyntaxError extends Error {
+  readonly diagnostic: Diagnostic;
+  constructor(diagnostic: Diagnostic) {
+    super(diagnostic.message);
+    this.diagnostic = diagnostic;
+  }
+}
+
 /** Parses with the editor's tokenizer; anything the tokenizer marks invalid or leaves open is a syntax error. */
 export function fakeParse(text: string): Parsed {
   const tokens = tokenizeSelector(text).filter((t) => t.type !== 'escape');
   if (tokens.length === 0) {
     return { ok: false, diagnostic: error('SyntaxError', 'Expected a role.', 0, 0) };
   }
-  const segments: FakeSegment[] = [];
-  let leadingDescendant = false;
-  let combinator: '>' | '>>' | undefined;
-  let k = 0;
-  if (tokens[0]?.type === 'combinator') {
-    if (text.slice(tokens[0].from, tokens[0].to) !== '>>') {
-      return { ok: false, diagnostic: error('SyntaxError', "Expected '>>' or a role.", 0, 1) };
+  try {
+    const cursor = { k: 0 };
+    const selector = parseSelector(text, tokens, cursor, false);
+    return { ok: true, ...selector };
+  } catch (e) {
+    if (e instanceof FakeSyntaxError) {
+      return { ok: false, diagnostic: e.diagnostic };
     }
-    leadingDescendant = true;
-    k = 1;
+    throw e;
   }
-  while (k < tokens.length) {
-    const roleToken = tokens[k];
-    if (roleToken?.type === 'tech') {
-      k += 2; // tech + '::'
+}
+
+type Token = ReturnType<typeof tokenizeSelector>[number];
+
+function fail(message: string, token: Token | undefined, text: string): never {
+  const at = token?.from ?? text.length;
+  throw new FakeSyntaxError(error('SyntaxError', message, at, token?.to ?? at));
+}
+
+/** A selector, or (`inAnchor`) the relative anchor selector of a spatial pseudo-class, which ends before `,` or `)`. */
+function parseSelector(text: string, tokens: Token[], cursor: { k: number }, inAnchor: boolean): FakeSelector {
+  const segments: FakeSegment[] = [];
+  let leading: '>' | '>>' | undefined;
+  let combinator: '>' | '>>' | undefined;
+  const first = tokens[cursor.k];
+  if (first?.type === 'combinator') {
+    leading = text.slice(first.from, first.to) as '>' | '>>';
+    if (!inAnchor && leading !== '>>') {
+      fail("Expected '>>' or a role.", first, text);
     }
-    const role = tokens[k];
+    cursor.k++;
+  }
+  for (;;) {
+    const techToken = tokens[cursor.k];
+    if (techToken?.type === 'tech') {
+      cursor.k += 2; // tech + '::'
+    }
+    const role = tokens[cursor.k];
     if (!role || (role.type !== 'role' && role.type !== 'wildcard')) {
-      const at = role?.from ?? text.length;
-      return { ok: false, diagnostic: error('SyntaxError', 'Expected a role.', at, role?.to ?? at) };
+      fail('Expected a role.', role, text);
     }
     const segment: FakeSegment = {
       combinator,
       role: text.slice(role.from, role.to),
       filters: [],
+      spatial: [],
       nth: undefined,
       text: '',
-      from: roleToken?.from ?? role.from,
+      from: techToken?.type === 'tech' ? techToken.from : role.from,
       to: role.to,
     };
-    k++;
-    if (tokens[k]?.type === 'bracket' && text.charAt(tokens[k]?.from ?? 0) === '[') {
-      k++;
+    cursor.k++;
+    if (tokens[cursor.k]?.type === 'bracket' && text.charAt(tokens[cursor.k]?.from ?? 0) === '[') {
+      cursor.k++;
       for (;;) {
-        const [key, op, value] = [tokens[k], tokens[k + 1], tokens[k + 2]];
+        const [key, op, value] = [tokens[cursor.k], tokens[cursor.k + 1], tokens[cursor.k + 2]];
         if (key?.type !== 'key' || op?.type !== 'operator' || value?.type !== 'string' || text.charAt(value.to - 1) !== '"' || value.to - value.from < 2) {
           const bad = [key, op, value].find((t) => t === undefined || t.type === 'invalid') ?? key;
-          const at = bad?.from ?? text.length;
-          return { ok: false, diagnostic: error('SyntaxError', 'Expected key, operator and string.', at, bad?.to ?? at) };
+          fail('Expected key, operator and string.', bad, text);
         }
-        k += 3;
+        cursor.k += 3;
         const opValue = OP_BY_TEXT.get(text.slice(op.from, op.to)) ?? 'eq';
         let threshold: number | undefined;
-        const number = tokens[k];
+        const number = tokens[cursor.k];
         if (number?.type === 'number') {
           threshold = Number(text.slice(number.from, number.to));
           if (opValue !== 'fuzzy') {
-            return { ok: false, diagnostic: error('SyntaxError', "A threshold is only allowed after '~='.", number.from, number.to) };
+            fail("A threshold is only allowed after '~='.", number, text);
           }
           if (!(threshold > 0 && threshold <= 1)) {
-            return { ok: false, diagnostic: error('SyntaxError', 'The threshold must be greater than 0 and at most 1.', number.from, number.to) };
+            fail('The threshold must be greater than 0 and at most 1.', number, text);
           }
-          k++;
+          cursor.k++;
         }
         let ci = false;
-        if (tokens[k]?.type === 'flag') {
+        if (tokens[cursor.k]?.type === 'flag') {
           ci = true;
-          k++;
+          cursor.k++;
         }
         segment.filters.push({
           key: text.slice(key.from, key.to).toLowerCase(),
@@ -133,56 +189,99 @@ export function fakeParse(text: string): Parsed {
           ci,
           ...(threshold === undefined ? {} : { threshold }),
         });
-        const next = tokens[k];
+        const next = tokens[cursor.k];
         if (next?.type === 'comma') {
-          k++;
+          cursor.k++;
           continue;
         }
         if (next?.type === 'bracket') {
           segment.to = next.to;
-          k++;
+          cursor.k++;
           break;
         }
-        const at = next?.from ?? text.length;
-        return { ok: false, diagnostic: error('SyntaxError', "Expected ',' or ']'.", at, next?.to ?? at) };
+        fail("Expected ',' or ']'.", next, text);
       }
     }
-    if (tokens[k]?.type === 'pseudo') {
-      const [open, number, close] = [tokens[k + 1], tokens[k + 2], tokens[k + 3]];
+    // Spatial pseudo-classes (before :nth), then :nth.
+    for (;;) {
+      const pseudo = tokens[cursor.k];
+      if (pseudo?.type !== 'pseudo') {
+        break;
+      }
+      const name = text.slice(pseudo.from, pseudo.to);
+      const relation = RELATION_BY_TEXT.get(name);
+      if (relation !== undefined) {
+        if (inAnchor) {
+          fail('Spatial pseudo-classes are not allowed inside an anchor.', pseudo, text);
+        }
+        if (segment.nth !== undefined) {
+          fail('Expected a combinator or the end.', pseudo, text);
+        }
+        const open = tokens[cursor.k + 1];
+        if (open?.type !== 'paren') {
+          fail(`Expected '(' after ${name}.`, open, text);
+        }
+        cursor.k += 2;
+        const anchorStart = tokens[cursor.k];
+        const anchor = parseSelector(text, tokens, cursor, true);
+        const anchorEnd = tokens[cursor.k - 1] as Token;
+        let maxDistance: number | undefined;
+        if (tokens[cursor.k]?.type === 'comma') {
+          const number = tokens[cursor.k + 1];
+          if (number?.type !== 'number' || Number(text.slice(number.from, number.to)) < 1) {
+            fail('Expected a maximum distance ≥ 1.', number, text);
+          }
+          maxDistance = Number(text.slice(number.from, number.to));
+          cursor.k += 2;
+        }
+        const close = tokens[cursor.k];
+        if (close?.type !== 'paren' || text.charAt(close.from) !== ')') {
+          fail("Expected ')'.", close, text);
+        }
+        cursor.k++;
+        const anchorFrom = anchorStart?.from ?? close.from;
+        segment.spatial.push({ relation, anchor, anchorText: text.slice(anchorFrom, anchorEnd.to), anchorFrom, anchorTo: anchorEnd.to, maxDistance });
+        segment.to = close.to;
+        continue;
+      }
+      const [open, number, close] = [tokens[cursor.k + 1], tokens[cursor.k + 2], tokens[cursor.k + 3]];
       if (open?.type !== 'paren' || number?.type !== 'number' || close?.type !== 'paren') {
         const at = number?.from ?? text.length;
-        return { ok: false, diagnostic: error('SyntaxError', 'Expected :nth(<number>).', at, at) };
+        throw new FakeSyntaxError(error('SyntaxError', 'Expected :nth(<number>).', at, at));
       }
       segment.nth = Number(text.slice(number.from, number.to));
       segment.to = close.to;
-      k += 4;
+      cursor.k += 4;
     }
     segment.text = text.slice(segment.from, segment.to);
     segments.push(segment);
-    const next = tokens[k];
-    if (next === undefined) {
+    const next = tokens[cursor.k];
+    if (next === undefined || (inAnchor && (next.type === 'comma' || (next.type === 'paren' && text.charAt(next.from) === ')')))) {
       break;
     }
     if (next.type !== 'combinator') {
-      return { ok: false, diagnostic: error('SyntaxError', "Expected '>' or '>>'.", next.from, next.to) };
+      fail(inAnchor ? "Expected '>', '>>', ',' or ')'." : "Expected '>' or '>>'.", next, text);
     }
     combinator = text.slice(next.from, next.to) as '>' | '>>';
-    k++;
-    if (k >= tokens.length) {
-      return { ok: false, diagnostic: error('SyntaxError', 'Expected a role.', text.length, text.length) };
+    cursor.k++;
+    if (cursor.k >= tokens.length) {
+      throw new FakeSyntaxError(error('SyntaxError', 'Expected a role.', text.length, text.length));
     }
   }
-  return { ok: true, leadingDescendant, segments };
+  return { leading, segments };
 }
 
-function semanticDiagnostics(text: string, parsed: Parsed & { ok: true }): Diagnostic[] {
+function semanticDiagnostics(text: string, selector: FakeSelector): Diagnostic[] {
   const result: Diagnostic[] = [];
-  for (const segment of parsed.segments) {
+  for (const segment of selector.segments) {
     for (const filter of segment.filters) {
       if (!KNOWN_KEYS.includes(filter.key)) {
         const at = text.indexOf(filter.key, segment.from);
         result.push(error('UnknownKey', `Unknown key '${filter.key}'.`, at, at + filter.key.length));
       }
+    }
+    for (const spatial of segment.spatial) {
+      result.push(...semanticDiagnostics(text, spatial.anchor));
     }
   }
   return result;
@@ -203,6 +302,8 @@ function attributeValue(element: FakeElement, key: string): string {
       return element.aid ?? '';
     case 'name':
       return element.name ?? '';
+    case 'labeledby':
+      return element.labeledBy ?? '';
     default:
       return '';
   }
@@ -272,6 +373,144 @@ function descendants(element: FakeElement): FakeElement[] {
   return controlChildren(element).flatMap((child) => [child, ...descendants(child)]);
 }
 
+// ---------- geometry (SPEC-PHASE2 §4.3, simplified: the same rules, no DPI or offscreen handling) ----------
+
+const TOLERANCE = 2;
+
+function contains(a: FakeRect, b: FakeRect): boolean {
+  return a.x <= b.x && a.y <= b.y && a.x + a.width >= b.x + b.width && a.y + a.height >= b.y + b.height;
+}
+
+function gap(c: FakeRect, a: FakeRect): number {
+  const dx = Math.max(0, a.x - (c.x + c.width), c.x - (a.x + a.width));
+  const dy = Math.max(0, a.y - (c.y + c.height), c.y - (a.y + a.height));
+  return Math.sqrt(dx * dx + dy * dy);
+}
+
+/** Distance of candidate `c` to anchor `a` under `relation`, or `undefined` if the relation does not hold. */
+function spatialDistance(relation: SpatialRelation, c: FakeRect, a: FakeRect, maxDistance: number | undefined): number | undefined {
+  if (contains(c, a) || contains(a, c)) {
+    return undefined;
+  }
+  const vertical = c.y < a.y + a.height && a.y < c.y + c.height;
+  const horizontal = c.x < a.x + a.width && a.x < c.x + c.width;
+  let distance: number | undefined;
+  switch (relation) {
+    case 'rightOf':
+      distance = c.x >= a.x + a.width - TOLERANCE && vertical ? Math.max(0, c.x - (a.x + a.width)) : undefined;
+      break;
+    case 'leftOf':
+      distance = c.x + c.width <= a.x + TOLERANCE && vertical ? Math.max(0, a.x - (c.x + c.width)) : undefined;
+      break;
+    case 'below':
+      distance = c.y >= a.y + a.height - TOLERANCE && horizontal ? Math.max(0, c.y - (a.y + a.height)) : undefined;
+      break;
+    case 'above':
+      distance = c.y + c.height <= a.y + TOLERANCE && horizontal ? Math.max(0, a.y - (c.y + c.height)) : undefined;
+      break;
+    case 'near':
+      distance = gap(c, a);
+      return distance <= (maxDistance ?? DEFAULT_NEAR) ? distance : undefined;
+  }
+  return distance !== undefined && (maxDistance === undefined || distance <= maxDistance) ? distance : undefined;
+}
+
+interface Evaluation {
+  segments: SegmentResult[];
+  diagnostics: Diagnostic[];
+}
+
+/**
+ * Evaluates `selector` from `start` (the first segment searches descendants if `firstDescendant`). Spatial segments are
+ * evaluated per context: anchors relative to the context, candidates ordered by distance to the first pseudo-class.
+ */
+function evaluate(selector: FakeSelector, start: FakeElement[], firstDescendant: boolean, report: Evaluation | undefined): FakeElement[] {
+  let contexts = start;
+  selector.segments.forEach((segment, index) => {
+    const descendant = index === 0 ? firstDescendant : segment.combinator === '>>';
+    const next: FakeElement[] = [];
+    const seen = new Set<string>();
+    const anchorCounts = segment.spatial.map(() => 0);
+    const ambiguous = segment.spatial.map(() => 0);
+    let missing = 0;
+    for (const context of contexts) {
+      let found = (descendant ? descendants(context) : controlChildren(context)).filter((e) => segmentMatches(e, segment));
+      if (segment.spatial.length > 0) {
+        const anchorsPerPseudo = segment.spatial.map((spatial, p) => {
+          const anchors = evaluate(spatial.anchor, [context], spatial.anchor.leading !== '>', undefined);
+          anchorCounts[p] = (anchorCounts[p] ?? 0) + anchors.length;
+          ambiguous[p] = Math.max(ambiguous[p] ?? 0, anchors.length);
+          return anchors;
+        });
+        const withRect = found.filter((e) => e.rect !== undefined);
+        missing += found.length - withRect.length;
+        const scored: { element: FakeElement; distance: number; order: number }[] = [];
+        withRect.forEach((element, order) => {
+          let first: number | undefined;
+          const all = segment.spatial.every((spatial, p) => {
+            let best: number | undefined;
+            for (const anchor of anchorsPerPseudo[p] ?? []) {
+              if (anchor.id === element.id || anchor.rect === undefined || element.rect === undefined) {
+                continue;
+              }
+              const d = spatialDistance(spatial.relation, element.rect, anchor.rect, spatial.maxDistance);
+              if (d !== undefined && (best === undefined || d < best)) {
+                best = d;
+              }
+            }
+            if (p === 0) {
+              first = best;
+            }
+            return best !== undefined;
+          });
+          if (all && first !== undefined) {
+            scored.push({ element, distance: first, order });
+          }
+        });
+        scored.sort((x, y) => x.distance - y.distance || x.order - y.order);
+        found = scored.map((s) => s.element);
+      }
+      if (segment.nth !== undefined) {
+        const pick = found[segment.nth - 1];
+        found = pick ? [pick] : [];
+      }
+      for (const element of found) {
+        if (!seen.has(element.id)) {
+          seen.add(element.id);
+          next.push(element);
+        }
+      }
+    }
+    contexts = next;
+    if (report) {
+      const anchors: AnchorResult[] = segment.spatial.map((spatial, p) => ({ index: p, text: spatial.anchorText, candidates: anchorCounts[p] ?? 0 }));
+      report.segments.push({ index, text: segment.text, candidates: next.length, ...(anchors.length > 0 ? { anchors } : {}) });
+      segment.spatial.forEach((spatial, p) => {
+        if ((anchorCounts[p] ?? 0) === 0) {
+          report.diagnostics.push(
+            warning('AnchorNotFound', `The anchor '${spatial.anchorText}' was not found, so this segment has no matches.`, spatial.anchorFrom, spatial.anchorTo),
+          );
+        } else if ((ambiguous[p] ?? 0) > 1) {
+          report.diagnostics.push(
+            warning(
+              'AmbiguousAnchor',
+              `The anchor '${spatial.anchorText}' matches ${String(ambiguous[p])} elements; the nearest qualifying one counts. Make it unique.`,
+              spatial.anchorFrom,
+              spatial.anchorTo,
+            ),
+          );
+        }
+      });
+      if (missing > 0) {
+        report.diagnostics.push(
+          warning('MissingBounds', `${String(missing)} element(s) without a rectangle or offscreen were left out of the spatial comparison.`, segment.from, segment.to),
+        );
+      }
+    }
+  });
+  return contexts;
+}
+
 export function fakeSelectorValidate(
   tree: FakeSelectorTree,
   params: { text: string; maxResults?: number; highlight?: boolean },
@@ -286,37 +525,17 @@ export function fakeSelectorValidate(
   if (semantic.length > 0) {
     return { count: 0, truncated: false, durationMs: 1, segments: [], matches: [], diagnostics: semantic };
   }
-  let contexts: FakeElement[] = [tree.root];
-  const segments: SegmentResult[] = [];
-  parsed.segments.forEach((segment, index) => {
-    const descendant = index === 0 ? parsed.leadingDescendant : segment.combinator === '>>';
-    const next: FakeElement[] = [];
-    const seen = new Set<string>();
-    for (const context of contexts) {
-      let found = (descendant ? descendants(context) : controlChildren(context)).filter((e) => segmentMatches(e, segment));
-      if (segment.nth !== undefined) {
-        const pick = found[segment.nth - 1];
-        found = pick ? [pick] : [];
-      }
-      for (const element of found) {
-        if (!seen.has(element.id)) {
-          seen.add(element.id);
-          next.push(element);
-        }
-      }
-    }
-    contexts = next;
-    segments.push({ index, text: segment.text, candidates: next.length });
-  });
+  const report: Evaluation = { segments: [], diagnostics: [] };
+  const matches = evaluate(parsed, [tree.root], parsed.leading === '>>', report);
   const max = params.maxResults ?? 100;
   return {
-    count: contexts.length,
-    truncated: contexts.length > max,
+    count: matches.length,
+    truncated: matches.length > max,
     durationMs: 7,
-    segments,
-    matches: contexts.slice(0, max).map(summary),
-    diagnostics: [],
-    ...(params.highlight === true && contexts.length > 0 ? { highlightId: 'h:7' } : {}),
+    segments: report.segments,
+    matches: matches.slice(0, max).map(summary),
+    diagnostics: report.diagnostics,
+    ...(params.highlight === true && matches.length > 0 ? { highlightId: 'h:7' } : {}),
   };
 }
 
@@ -328,7 +547,7 @@ function baseModel(chain: FakeElement[]): SelectorModel {
   return {
     segments: chain.map((element): ModelSegment => {
       const attributes: ModelAttribute[] = [];
-      for (const key of ['aid', 'name'] as const) {
+      for (const key of ['aid', 'name', 'labeledby'] as const) {
         const value = attributeValue(element, key);
         if (value !== '') {
           attributes.push({ key, op: 'eq', value, included: false, caseInsensitive: false, ...(isVolatile(value) ? { volatile: true } : {}) });
@@ -375,7 +594,11 @@ export function fakeSelectorBuild(model: SelectorModel): SelectorBuildResult {
         const threshold = a.op === 'fuzzy' && a.threshold !== undefined && a.threshold !== 0.8 ? ` ${String(a.threshold)}` : '';
         return `${a.key}${OP_TEXT[a.op]}"${a.value.replace(/(["\\])/g, '\\$1')}"${threshold}${a.caseInsensitive ? ' i' : ''}`;
       });
-    const part = `${segment.role}${filters.length > 0 ? `[${filters.join(', ')}]` : ''}${segment.nth === undefined ? '' : `:nth(${String(segment.nth)})`}`;
+    const anchors = (segment.anchors ?? [])
+      .filter((a) => a.included)
+      .map((a) => `:${RELATION_TEXT[a.relation]}(${a.selector}${a.maxDistance === undefined ? '' : `, ${String(a.maxDistance)}`})`)
+      .join('');
+    const part = `${segment.role}${filters.length > 0 ? `[${filters.join(', ')}]` : ''}${anchors}${segment.nth === undefined ? '' : `:nth(${String(segment.nth)})`}`;
     if (previous === undefined) {
       text = index === 0 ? part : `>> ${part}`;
     } else {
@@ -452,7 +675,86 @@ export function fakeSelectorModel(tree: FakeSelectorTree, elementId: string, tex
         attributes.push(mapped);
       }
     }
-    segments[index] = { ...target, included: true, attributes, ...(segment.nth === undefined ? {} : { nth: segment.nth }) };
+    // Anchors are taken over structurally (SPEC-PHASE2 §5.2): included, without an elementId.
+    const anchors: ModelAnchor[] = segment.spatial.map((s) => ({
+      relation: s.relation,
+      selector: s.anchorText,
+      included: true,
+      ...(s.maxDistance === undefined ? {} : { maxDistance: s.maxDistance }),
+    }));
+    segments[index] = {
+      ...target,
+      included: true,
+      attributes,
+      ...(segment.nth === undefined ? {} : { nth: segment.nth }),
+      ...(anchors.length > 0 ? { anchors } : {}),
+    };
   }
   return { model: { segments }, diagnostics };
+}
+
+function invalid(message: string): RpcError {
+  return new RpcError(-32602, message);
+}
+
+/** `selector.anchor` (SPEC-PHASE2 §6): relation in generator order, anchor selector unique in the context if possible. */
+export function fakeSelectorAnchor(
+  tree: FakeSelectorTree,
+  target: FakeElement,
+  anchor: FakeElement,
+  context: FakeElement | undefined,
+): SelectorAnchorResult {
+  if (target.rect === undefined) {
+    throw invalid('The element has no rectangle or is offscreen; it cannot be located relative to an anchor.');
+  }
+  if (anchor.rect === undefined) {
+    throw invalid('The anchor has no rectangle or is offscreen.');
+  }
+  if (anchor.id === target.id) {
+    throw invalid('The anchor is the element itself.');
+  }
+  if (contains(target.rect, anchor.rect) || contains(anchor.rect, target.rect)) {
+    throw invalid('One element contains the other; containers are never spatial anchors.');
+  }
+  let relation: SpatialRelation = 'near';
+  let maxDistance: number | undefined;
+  const order: SpatialRelation[] = ['rightOf', 'below', 'leftOf', 'above', 'near'];
+  const holds = order.find((r) => spatialDistance(r, target.rect as FakeRect, anchor.rect as FakeRect, undefined) !== undefined);
+  if (holds) {
+    relation = holds;
+  } else {
+    // Only a far `near` needs an explicit distance (SPEC-PHASE2 §6); within 100 px `near` already holds above.
+    const distance = gap(target.rect, anchor.rect);
+    maxDistance = distance > DEFAULT_NEAR ? Math.ceil(distance) : undefined;
+  }
+  const scope = context ?? tree.chain(target.id)[1] ?? tree.root;
+  const candidates = descendants(scope).filter((e) => e.role === anchor.role);
+  if (!candidates.some((e) => e.id === anchor.id)) {
+    throw invalid('The anchor is not inside the context; pick an anchor in the same window (or a wider context).');
+  }
+  const keys = (['aid', 'name'] as const).filter((k) => attributeValue(anchor, k) !== '');
+  const sets: (readonly string[])[] = [...keys.map((k) => [k]), []];
+  let best: { keys: readonly string[]; count: number; position: number } | undefined;
+  for (const set of sets) {
+    const matches = candidates.filter((c) => set.every((k) => attributeValue(c, k) === attributeValue(anchor, k)));
+    const position = matches.findIndex((c) => c.id === anchor.id) + 1;
+    if (matches.length === 1) {
+      best = { keys: set, count: 1, position };
+      break;
+    }
+    if (!best || matches.length < best.count) {
+      best = { keys: set, count: matches.length, position };
+    }
+  }
+  const chosen = best ?? { keys: [], count: 1, position: 1 };
+  const unique = chosen.count === 1;
+  const filters = chosen.keys.map((k) => `${k}="${attributeValue(anchor, k)}"`);
+  const selector = `${anchor.role}${filters.length > 0 ? `[${filters.join(', ')}]` : ''}${unique ? '' : `:nth(${String(chosen.position)})`}`;
+  return {
+    anchor: { relation, selector, included: true, elementId: anchor.id, ...(maxDistance === undefined ? {} : { maxDistance }) },
+    unique,
+    diagnostics: unique
+      ? []
+      : [warning('AmbiguousAnchor', 'No attribute set makes the anchor unique in the context; its position (:nth) was added.', 0, selector.length)],
+  };
 }

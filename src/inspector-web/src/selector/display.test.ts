@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { OPERATORS, describePosition, operatorChoices, parseThreshold } from './display.ts';
+import { OPERATORS, RELATIONS, describePosition, diagnosticHint, operatorChoices, parseMaxDistance, parseThreshold, relationChoices, segmentLabel } from './display.ts';
 
 describe('operatorChoices (S11)', () => {
   it('offers ~= only with the fuzzy capability', () => {
@@ -42,5 +42,39 @@ describe('describePosition', () => {
   it('names the column, or line:column in multi-line text', () => {
     expect(describePosition('window button', 7)).toBe('col 8');
     expect(describePosition('a\nbc', 3)).toBe('2:2');
+  });
+});
+
+describe('anchor helpers (S12b)', () => {
+  it('offers the five relations in generator order and keeps one of a newer daemon', () => {
+    expect(RELATIONS.map((r) => r.symbol)).toEqual([':right-of', ':left-of', ':below', ':above', ':near']);
+    expect(relationChoices('near')).toBe(RELATIONS);
+    const newer = relationChoices('inside' as never);
+    expect(newer).toHaveLength(6);
+    expect(newer.at(-1)?.title).toContain('newer daemon');
+  });
+
+  it('accepts only whole pixel distances ≥ 1 for maxDistance; empty = none', () => {
+    expect(parseMaxDistance('')).toBeUndefined();
+    expect(parseMaxDistance(' 40 ')).toBe(40);
+    expect(parseMaxDistance('1')).toBe(1);
+    for (const bad of ['0', '-3', '2.5', '1e3', 'abc', '99999999999999999999']) {
+      expect(parseMaxDistance(bad)).toBe('invalid');
+    }
+  });
+
+  it('labels a segment by name, else labeledby, else aid', () => {
+    const attr = (key: string, value: string) => ({ key, op: 'eq' as const, value, included: false, caseInsensitive: false });
+    expect(segmentLabel({ role: 'edit', attributes: [] })).toBe('edit');
+    expect(segmentLabel({ role: 'edit', attributes: [attr('aid', 'UserName'), attr('labeledby', 'Benutzername:')] })).toBe('edit · Benutzername:');
+    expect(segmentLabel({ role: 'button', attributes: [attr('aid', 'Ok'), attr('name', 'OK')] })).toBe('button · OK');
+    expect(segmentLabel({ role: 'edit', attributes: [attr('name', ''), attr('aid', 'X')] })).toBe('edit · X');
+  });
+
+  it('explains the anchor warnings; other codes need no hint', () => {
+    expect(diagnosticHint('AnchorNotFound')).toContain('anchor selector');
+    expect(diagnosticHint('AmbiguousAnchor')).toContain('unique');
+    expect(diagnosticHint('MissingBounds')).toContain('rectangle');
+    expect(diagnosticHint('UnknownKey')).toBeUndefined();
   });
 });

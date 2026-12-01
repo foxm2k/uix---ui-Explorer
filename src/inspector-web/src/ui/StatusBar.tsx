@@ -45,9 +45,11 @@ export function StatusBar({ workspace }: { workspace: Workspace }) {
   }
 
   if (pick.status !== 'idle') {
+    const anchorFor = pick.anchorFor;
     return (
-      <div className="statusbar picking" role="status">
+      <div className={`statusbar picking${anchorFor ? ' anchor' : ''}`} role="status">
         <Crosshair size={14} aria-hidden="true" />
+        {anchorFor && <strong className="pick-mode">{`Picking anchor for ${anchorFor.targetLabel}`}</strong>}
         {pick.status === 'starting' ? (
           <span>Starting the picker…</span>
         ) : (
@@ -58,7 +60,9 @@ export function StatusBar({ workspace }: { workspace: Workspace }) {
             {pick.hover?.aid && <span className="aid">#{pick.hover.aid}</span>}
             {pick.hover?.process && <span className="muted">{pick.hover.process}</span>}
             <span className="spacer" />
-            <span className="muted">Click to pick · F2 pauses 3 s · Esc to cancel</span>
+            <span className="muted">
+              {anchorFor ? 'Click the anchor (the target stays) · F2 pauses 3 s · Esc to cancel' : 'Click to pick · F2 pauses 3 s · Esc to cancel'}
+            </span>
           </>
         )}
       </div>
