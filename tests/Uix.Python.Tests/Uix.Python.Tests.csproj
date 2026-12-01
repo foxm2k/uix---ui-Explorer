@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsTestProject>true</IsTestProject>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <!-- Shared/TestSupport.cs defines the Desktop collection; this project has no desktop tests (fake platform only;
+         the Python desktop test lives in Uix.Cli.Tests). -->
+    <NoWarn>$(NoWarn);xUnit1073</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The Python tests talk to a real daemon RPC host with a fake platform. -->
+    <ProjectReference Include="..\..\src\Uix.Daemon\Uix.Daemon.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\**\*.cs" Link="Shared\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="..\Uix.Daemon.Tests\Fakes\Fakes.cs" Link="Fakes\Fakes.cs" />
+  </ItemGroup>
+</Project>

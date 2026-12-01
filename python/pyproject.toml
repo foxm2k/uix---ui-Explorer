@@ -1,0 +1,46 @@
+[build-system]
+# setuptools is only needed to build/install the package, never at runtime.
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "uix-client"
+version = "0.1.0"
+description = "Python client for the Uix daemon (Windows UI Automation explorer and selector engine)"
+readme = "README.md"
+requires-python = ">=3.11"
+# No runtime dependencies: the client uses the Python standard library only (SPEC-PHASE2 §9.1).
+dependencies = []
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: Microsoft :: Windows",
+    "Typing :: Typed",
+]
+
+[project.optional-dependencies]
+# Only for the tests of the opt-in pytest plugin (uix.pytest); the plugin itself is never auto-registered.
+test = ["pytest>=7"]
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+uix = ["py.typed"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.per-file-ignores]
+# Generated code: compared byte for byte with the generator output, not reformatted.
+"src/uix/_generated/*.py" = ["E501", "I001", "RUF022"]
+
+[tool.ruff.format]
+exclude = ["src/uix/_generated/*.py"]

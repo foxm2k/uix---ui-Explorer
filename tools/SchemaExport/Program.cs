@@ -1,9 +1,11 @@
 using System.Diagnostics;
 using Uix.Protocol.Schema;
+using Uix.Tools.SchemaExport;
 
-// Exports the protocol schema (protocol/schema/*.json) and regenerates the TypeScript types
-// (src/inspector-web/src/generated/protocol.ts) via json-schema-to-typescript. Deterministic: running it twice
-// changes nothing. Usage: dotnet run --project tools/SchemaExport [-- --check] [-- --no-ts]
+// Exports the protocol schema (protocol/schema/*.json), regenerates the Python client types (python/src/uix/_generated/*.py,
+// PythonClientGenerator, no external tools) and the TypeScript types (src/inspector-web/src/generated/protocol.ts) via
+// json-schema-to-typescript. Deterministic: running it twice changes nothing.
+// Usage: dotnet run --project tools/SchemaExport [-- --check] [-- --no-ts]
 //   --check   only compare, write nothing; exit 1 if any output is out of date
 //   --no-ts   skip the TypeScript step (no Node.js needed)
 
@@ -11,18 +13,24 @@ var check = args.Contains("--check");
 var skipTs = args.Contains("--no-ts");
 var root = FindRepositoryRoot();
 
-var outputs = new (string Path, string Content)[]
+var types = ProtocolSchema.Format(ProtocolSchema.BuildTypes());
+var methods = ProtocolSchema.Format(ProtocolSchema.BuildMethods());
+var outputs = new List<(string Path, string Content)>
 {
-    (ProtocolSchema.TypesFile, ProtocolSchema.Format(ProtocolSchema.BuildTypes())),
-    (ProtocolSchema.MethodsFile, ProtocolSchema.Format(ProtocolSchema.BuildMethods())),
+    (ProtocolSchema.TypesFile, types),
+    (ProtocolSchema.MethodsFile, methods),
 };
+
+// The Python files come from the schema text itself (the same input a reader of protocol/schema sees).
+outputs.AddRange(PythonClientGenerator.Generate(types, methods));
 
 var stale = 0;
 foreach (var (relative, content) in outputs)
 {
     var path = Path.Combine(root, relative);
-    var current = File.Exists(path) ? File.ReadAllText(path) : null;
-    if (current == content)
+    // Line endings do not count (a checkout may convert them); the files are written with LF.
+    var current = File.Exists(path) ? File.ReadAllText(path).ReplaceLineEndings("\n") : null;
+    if (current == content.ReplaceLineEndings("\n"))
     {
         Console.WriteLine($"up to date  {relative}");
         continue;

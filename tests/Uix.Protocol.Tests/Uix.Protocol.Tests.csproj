@@ -7,4 +7,8 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Uix.Protocol\Uix.Protocol.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- S13: the Python generator of tools/SchemaExport, compiled in to compare its output with the checked-in files. -->
+    <Compile Include="..\..\tools\SchemaExport\PythonClientGenerator.cs" Link="Tools\PythonClientGenerator.cs" />
+  </ItemGroup>
 </Project>

@@ -19,6 +19,7 @@
     <Project Path="tests/Uix.Mcp.Tests/Uix.Mcp.Tests.csproj" />
     <Project Path="tests/Uix.Platform.Windows.Tests/Uix.Platform.Windows.Tests.csproj" />
     <Project Path="tests/Uix.Protocol.Tests/Uix.Protocol.Tests.csproj" />
+    <Project Path="tests/Uix.Python.Tests/Uix.Python.Tests.csproj" />
   </Folder>
   <Folder Name="/tests/TestApps/">
     <Project Path="tests/TestApps/Uix.TestApp.WinForms/Uix.TestApp.WinForms.csproj" />

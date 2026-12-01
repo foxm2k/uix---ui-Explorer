@@ -35,11 +35,14 @@ yarn-error.log*
 pnpm-debug.log*
 .eslintcache
 
-# ---------- Python (tools/, später clients/python) ----------
+# ---------- Python (tools/, python/) ----------
 __pycache__/
 *.py[cod]
 .venv/
 .pytest_cache/
+*.egg-info/
+python/build/
+python/dist/
 
 # ---------- Logs ----------
 *.log
