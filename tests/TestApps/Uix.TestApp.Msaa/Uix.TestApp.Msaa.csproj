@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>Uix.TestApp.Msaa</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Raw Win32 window via CsWin32 (allowMarshaling: false), like the driver. -->
+    <PackageReference Include="Microsoft.Windows.CsWin32" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The same IAccessible/IA2 declarations the driver uses (public IA2 IDL, BSD-3-Clause), here for the server side. -->
+    <Compile Include="..\..\..\src\Uix.Driver.Msaa\Interop\Ia2Interfaces.cs" Link="Interop\Ia2Interfaces.cs" />
+  </ItemGroup>
+</Project>

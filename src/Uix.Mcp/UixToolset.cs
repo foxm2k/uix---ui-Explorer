@@ -149,7 +149,7 @@ internal sealed class UixToolset
             "uix_element_from_point", "Element at point",
             "The element at a screen point (physical pixels), normalized like the picker (control view; text inside a button gives the button).",
             [new ToolArgument("x", "Screen x in physical pixels."), new ToolArgument("y", "Screen y in physical pixels."),
-             new ToolArgument("tech", "Only an element of this driver (e.g. \"java\", \"cdp\"); absent = the default choice (UIA, or the driver that owns the window).")],
+             new ToolArgument("tech", "Only an element of this driver (e.g. \"cdp\", \"msaa\", \"java\"); absent = the default choice (UIA, or the driver that owns the window).")],
             ReadOnly("Element at point"), _ => McpLimits.CallBudget, ElementFromPointAsync);
 
         Define<ElementScreenshotParams>(
@@ -238,7 +238,7 @@ internal sealed class UixToolset
             "and a generated selector.",
             [new ToolArgument("timeoutMs", "How long to wait for the click; the picker is cancelled afterwards.",
                 McpLimits.DefaultPickTimeoutMs, McpLimits.MinPickTimeoutMs, McpLimits.MaxPickTimeoutMs),
-             new ToolArgument("tech", "Preferred driver while hovering (e.g. \"cdp\" for web content); where it has nothing, the UIA element is used.")],
+             new ToolArgument("tech", "Preferred driver while hovering (e.g. \"cdp\" for web content, \"msaa\" for MSAA/IAccessible2); where it has nothing, the UIA element is used.")],
             Annotate("Let the user pick an element", readOnly: false, idempotent: false),
             p => McpLimits.BudgetFor(p.TimeoutMs ?? McpLimits.DefaultPickTimeoutMs),
             PickAsync,
@@ -266,7 +266,8 @@ internal sealed class UixToolset
         "A filter without operator, [key], only requires the attribute to exist (also empty, e.g. [attr.disabled]). " +
         "Other technologies: a 'tech::' prefix switches the driver for that segment and the following ones, e.g. " +
         "window[process=\"msedge.exe\"] >> cdp::button[attr.data-testid=\"save\"]; foreign drivers have free attributes " +
-        "under attr.* (HTML attributes for cdp). Without a prefix everything is UIA. " +
+        "under attr.* (HTML attributes for cdp, IAccessible2 object attributes for msaa). msaa:: reads MSAA/IAccessible2 objects of " +
+        "any window (roles like push-button, list-item; simple elements have [childid=\"N\"]). Without a prefix everything is UIA. " +
         "Example: window[process=\"Uix.TestApp.Wpf.exe\"] >> button[aid=\"SaveButton\"]";
 
     // ----- handlers -------------------------------------------------------------------------------------------------

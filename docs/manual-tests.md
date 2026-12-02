@@ -385,3 +385,30 @@ hängender Renderer), Hit-Test durch das OOPIF (`Uix.Driver.Cdp.Tests`); echte `
   "window[process=\"<app>.exe\"] >> cdp::*[attr.id]"` liefert Treffer mit plausiblen Rechtecken
 - [ ] S15-06 **Pinch-Zoom (best effort):** auf einem Touchpad in Edge aus S15-01 per Pinch vergrößern → `uix highlight` auf einen Link
   liegt weiterhin auf dem Link (visueller Viewport); Abweichungen hier nur notieren
+
+## S16 – MSAA/IAccessible2-Treiber (Phase 3)
+Automatisch abgesichert: Vokabular (`ROLE_SYSTEM_*`/`IA2_ROLE_*`-Namen, Zustände, IA2-Attribut-Parser mit Escapes), Strukturpfade und
+Identität, Optionen, Nur-Lese-Vertrag (keine `accDoDefaultAction`/`accSelect`/`put_*`/`scrollTo`-Aufrufe im Treiber), STA-Lanes mit
+Message-Pump und `keepAlive` (`Uix.Platform.Windows.Tests`); gegen die MSAA-TestApp prozessübergreifend: Einstiegswurzel, Kinder inkl.
+einfacher Elemente (`ChildId`), IA2-`uniqueID` als Identität, `attr.*` und `[attr.x]`, Rechtecke ≤ 2 px zum UIA-MSAA-Proxy, Hit-Test,
+Properties, Freigabe jeder COM-Referenz auf ihrer Lane (Verdrängung, Stale, Dispose; keine Freigabe auf fremdem Thread), Lane bleibt
+offen, solange die Registry Elemente hält, entfernte/ersetzte Elemente und geschlossene Fenster → `ElementStale`, hängendes Fenster →
+`Timeout` in < 2 s ohne andere Prozesse zu blockieren, Watchdog gibt einen hängenden Aufruf auf und das Element wird über seinen Pfad
+neu aufgelöst (`Uix.Driver.Msaa.Tests`); Router per RPC (AK-M1: Selektoren, Generator 100 % eindeutig, strikter Hit-Test,
+`alternateTechs` ohne Stitching, Picker mit `tech: "msaa"`) und echte `uix.exe` (`CliMsaaDesktopTests`).
+
+- [ ] S16-01 **Skalierter Monitor, DPI-unaware Server:** auf einem Monitor mit 150 % `Uix.TestApp.Msaa.exe --dpi-unaware` starten →
+  `uix highlight "window[name=\"Uix MSAA TestApp\"] >> msaa::list-item[childid=\"2\"]"` umrahmt „Rechnung 2024“ pixelgenau (≤ 2 px);
+  dasselbe ohne `--dpi-unaware`
+- [ ] S16-02 **Picker mit Vorliebe:** `uix pick --tech msaa` (kurz, mit Ankündigung) über der MSAA-TestApp → das Overlay-Label beginnt mit
+  `msaa · …` (z. B. `msaa · list-item · Rechnung 2025`), der Klick liefert einen Selektor mit ` >> msaa::…` bzw. ` > msaa::…`; ohne
+  `--tech` zeigt der Picker wie bisher UIA-Elemente
+- [ ] S16-03 **Echte IA2-Anwendung:** Firefox oder Thunderbird (IA2) öffnen → `uix validate "window[process=\"firefox.exe\"] >>
+  msaa::push-button" --max 20` liefert Knöpfe der Oberfläche; `uix props` auf einen Treffer zeigt `Ia2Role`, `Ia2UniqueId` und
+  `attr.*`; `uix generate` liefert einen eindeutigen Selektor
+- [ ] S16-04 **Klassische Win32/Office-Anwendung ohne IA2:** z. B. `mmc.exe`/`regedit.exe` (nicht elevated) oder Office → `uix validate
+  "window[process=\"…\"] >> msaa::outline-item" --max 20` liefert Einträge, `uix at <x> <y> --tech msaa` über einem Eintrag liefert
+  ihn (`childid` bei einfachen Elementen); elevated Ziele → `AccessDenied`
+- [ ] S16-05 **Inspector:** im Inspector `tree.ancestors` eines MSAA-Elements (per `uix validate` gefundene `elementId`) zeigt den Pfad
+  Desktop → Fenster (UIA, mit `alternateTechs: msaa`) → `msaa:client` → …; der Baum des Fensters zeigt ohne Anfrage **keine**
+  MSAA-Knoten (kein Stitching)

@@ -67,12 +67,18 @@ public sealed class ElementRegistry
                 if (_byIdentity.TryGetValue(identityKey, out var existing))
                 {
                     // Value equality: the router wraps handles in records, so the same handle in a new wrapper is no replacement.
-                    if (!Equals(existing.Value.Element, element) && existing.Value.Element is { } previous)
+                    // An equal element keeps the stored one: it may hold a bound native reference (MSAA) that the new, equal
+                    // handle does not, and dropping it without a release would leak that reference until its lane ends.
+                    if (!Equals(existing.Value.Element, element))
                     {
-                        released.Add(previous);
+                        if (existing.Value.Element is { } previous)
+                        {
+                            released.Add(previous);
+                        }
+
+                        existing.Value.Element = element; // refresh the native reference
                     }
 
-                    existing.Value.Element = element; // refresh the native reference
                     Touch(existing);
                     return existing.Value.Id;
                 }

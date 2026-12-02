@@ -75,9 +75,12 @@ Desktop-E2E-Test liegt in `Uix.Cli.Tests` (`PythonClientDesktopTests`), `tests/S
 nur `Core` + `Platform.Windows`, keine NuGet-Abhängigkeit; §14.4), im Daemon `Windows/CdpInspectionDriver`; Win32-Helfer
 `Platform.Windows/ChromiumWindows` (Render-Widgets) und `TcpListeners` (`GetExtendedTcpTable`); Web-TestApp `tests/TestApps/Web` (HTML) mit
 `WebTestServer` und `EdgeSession` in `tests/Shared/Web`; Testprojekt `Uix.Driver.Cdp.Tests` (Unit, Protokoll gegen einen Fake-Browser,
-Desktop gegen ein privates Edge). **Geplant:** `Uix.Driver.Msaa` (S16, mit `WorkerPool`/`WorkerDispatcher` aus `Uix.Driver.Uia` nach `Uix.Platform.Windows/Threading` verschoben und
-um STA mit Message-Pump erweitert), `Uix.Driver.Java` (S17), je mit Testprojekt; TestApps `Uix.TestApp.Msaa` (rohes Win32-Fenster mit eigenem `IAccessible`/IA2), `tests/TestApps/Swing` (Java-Quellen, zur Testzeit
-mit `javac` gebaut). Fremdtreiber hängen an `Core` und `Platform.Windows`, der Daemon referenziert sie und adaptiert sie über
+Desktop gegen ein privates Edge). **Ab S16:** `WorkerPool`/`WorkerDispatcher` liegen generisch in `Uix.Platform.Windows/Threading`
+(MTA für UIA, STA mit Message-Pump für MSAA); `Uix.Driver.Msaa` (net10.0-windows, nur `Core` + `Platform.Windows`, oleacc über
+CsWin32, IA2-Interfaces als `[GeneratedComInterface]` in `Interop/Ia2Interfaces.cs`; §14.5), im Daemon `Windows/MsaaInspectionDriver`;
+TestApp `Uix.TestApp.Msaa` (rohes Win32-Fenster mit eigenem `IAccessible`/IA2 per `[GeneratedComClass]`, verlinkt dieselbe
+`Ia2Interfaces.cs`); Testprojekt `Uix.Driver.Msaa.Tests` (Unit/Vertrag, Desktop gegen die TestApp, Router per RPC). **Geplant:**
+`Uix.Driver.Java` (S17) mit Testprojekt und `tests/TestApps/Swing` (Java-Quellen, zur Testzeit mit `javac` gebaut). Fremdtreiber hängen an `Core` und `Platform.Windows`, der Daemon referenziert sie und adaptiert sie über
 `IInspectionDriver` (§6.3).
 
 **Abhängigkeitsrichtung:** `Core` ← `Driver.Uia` ← `Daemon`; `Driver.Uia` → `Platform.Windows` (Prozessnamen, Geometrie) und
@@ -369,7 +372,7 @@ mit derselben Hash-Kopfzeile; `--check` und `PythonClientContractTests` decken a
 |---|---|---|---|
 | UIA | MTA-Lanes pro Prozess (§6, unverändert) | Watchdog, UIA-Timeouts | FlaUI-Element, an keine Lane gebunden |
 | CDP (S15) | async I/O, eine WebSocket pro Endpoint (`CdpConnection`, Empfangsschleife auf dem Threadpool), Sessions im Flat-Modus gebündelt; kein UI-Thread, kein Win32-Aufruf in eine Ziel-App (nur `EnumChildWindows`/`GetClientRect`/TCP-Tabelle) | Timeout pro Kommando (2 s); eine Session mit abgelaufenem Kommando gilt als hängend und schlägt sofort fehl, bis sie antwortet – betrifft nur dieses Target | `CdpHandle(endpoint, pageTargetId, targetId, backendNodeId)` – reine Daten, nichts freizugeben |
-| MSAA/IA2 (S16) | STA-Lanes pro Prozess mit Message-Pump (generischer `WorkerPool`), getrennt von den UIA-Lanes | Watchdog; Objekte einer aufgegebenen Lane sind veraltet (Neuauflösung über den Strukturpfad) | `IAccessible` + `ChildId`, Release auf der eigenen Lane |
+| MSAA/IA2 (S16) | eigener `WorkerPool<MsaaContext>` mit STA-Lanes pro Prozess und Message-Pump (`MsgWaitForMultipleObjectsEx`), getrennt von den UIA-Lanes; Desktop-Lane nur bei Bedarf; `WM_NULL`-Probe (250 ms) vor jedem Aufruf | Watchdog (5 s, Suchen 15 s, Hit-Test 2 s); Objekte einer aufgegebenen Lane sind veraltet und werden über den Strukturpfad neu aufgelöst; `keepAlive`: kein Idle-Cleanup/Verdrängen, solange die Lane gebundene Referenzen hält | `MsaaHandle` (Prozess, Strukturpfad, Identität) mit optional gebundener `IAccessible`-Referenz im `MsaaContext` der Lane; Freigabe wird eingereiht und auf der eigenen Lane ausgeführt |
 | Java (S17) | eigener Thread mit Win32-Message-Loop für `Windows_run`; Aufteilung der Aufrufe laut Probe (§14.3) | Watchdog pro Aufruf; eine VM gilt danach als hängend und bricht sofort ab | `JOBJECT64` + `vmID`, `releaseJavaObject` Pflicht |
 
 Kein Treiber ruft auf dem Win32-UI-Thread (Overlay, Hooks) oder in einem RPC-Handler direkt in eine Ziel-App.
@@ -408,7 +411,7 @@ Kein Treiber ruft auf dem Win32-UI-Thread (Overlay, Hooks) oder in einem RPC-Han
 | Router im Hot Path des Pickers (ab S14) | Claims pro HWND gecacht, Vorprüfung über die Fensterklasse ohne Aufruf in die Ziel-App, Fremdtreiber laden erst bei Bedarf; NFR-Tests unverändert |
 | Regression der UIA-Selektoren durch Multi-Tech | Kompatibilitätsgarantie (ohne `tech::` reines UIA), Korpus-Test AK-T1 |
 | CDP: Tab ↔ Fenster-Zuordnung, Koordinaten unter Zoom/DPI/OOPIF (S15) | Mehrere Signale für die Zuordnung, Umrechnung über `devicePixelRatio` und das UIA-Rechteck des Dokuments, UIA als Vergleichswert in Tests, Probe §14.3 |
-| MSAA: keine stabile Identität, STA-Bindung (S16) | IA2 `uniqueID` → HWND + `ChildId` → Strukturpfad; STA-Lanes; Neuauflösung statt Crash |
+| MSAA: keine stabile Identität, STA-Bindung (S16) | IA2 `uniqueID` → Eltern + `ChildId` → Strukturpfad; STA-Lanes; Neuauflösung über den Pfad mit Prüfung von Rolle und `uniqueID` statt Crash; Referenzen nur für registrierte Elemente, Freigabe auf der eigenen Lane (`MsaaDiagnostics` zählt Lecks und Fremd-Thread-Freigaben) |
 | JAB: Hänger am EDT, globaler DLL-Zustand, 32-Bit-JVMs (S17) | Probe §14.3, eigener Thread hinter `IJabApi` (auslagerbar), Watchdog, Diagnosen statt Fehlern |
 
 ## 9. Umsetzung in vertikalen Slices
@@ -433,7 +436,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S13 Python-Client** | `python/` (`uix-client`, Import `uix`), Codegen in `tools/SchemaExport`, `ctypes`-Overlapped-Pipe, Autostart, typisierte Exceptions, `$/cancelRequest`, `wait_for`/`wait_for_gone`, opt-in `uix.pytest` | `unittest` gegen `TestDaemon` und TestApp (aus .NET-Tests gestartet), Contract-Test der generierten Typen; AK-P1, AK-P2 |
 | ✅ | **S14 Router & Core (Phase 3)** | Tech-Wechsel in Checker/Matcher (`AttachAsync`, `CrossTech`), Namensräume, `[key]`/`FilterOp.exists`, Generator/Modell über Tech-Grenzen; `IInspectionDriver`, `RoutedElementService`, Registry `(tech, identity)` mit Freigabe, Claims, Stitching, Picker-Übergabe, `driverStatus`, `fromPoint`/`picker.start { tech }`, `alternateTechs`; Schema-Export TS + Python, MCP-Argumente | Core-Tests gegen `FakeTree` mit zwei Techs, Daemon-Tests mit Fakes, Desktop: echtes UIA + `FakeForeignDriver` auf einem HWND der WinForms-TestApp; AK-T1, AK-T2 |
 | ✅ | **S15 Chromium/CDP** | `Uix.Driver.Cdp`: CDP-Client, Discovery, DOM/Shadow/Frames/OOPIF, `attr.*`, Koordinaten, Allowlist | Fake-Browser (Protokoll), Edge-Fixture (eigenes Profil, `--app`, `--remote-debugging-port=0`, Skalierung/Zoom), lokale Testseite, UIA als Vergleichswert, CLI mit Auto-Discovery; AK-C1…C3 |
-| ⬜ | **S16 MSAA/IA2** | `Uix.Driver.Msaa`, generischer `WorkerPool` mit STA, IA2 per `[GeneratedComInterface]`, `Uix.TestApp.Msaa` | Desktop gegen die TestApp (prozessübergreifend über `ia2comproxy.dll`); AK-M1 |
+| ✅ | **S16 MSAA/IA2** | `Uix.Driver.Msaa`, generischer `WorkerPool` mit STA, IA2 per `[GeneratedComInterface]`, `Uix.TestApp.Msaa` | Desktop gegen die TestApp (prozessübergreifend über `ia2comproxy.dll`); AK-M1 |
 | ⬜ | **S17 Java Access Bridge** | `Uix.Driver.Java` hinter `IJabApi`, Message-Loop-Thread, Claims für `SunAwt*`, DPI-Kalibrierung, Diagnosen | `FakeJab` (mit Leck-Zählung), Swing-TestApp per `javac` (übersprungen ohne JDK), `-Dsun.java2d.uiScale=1.5`; AK-J1, AK-J2 |
 | ⬜ | **S18 Multi-Tech-Inspector & Abschluss** | Badges, „Inspect with …“, `attr.*`/`exists` im Panel, CDP-Alternative im Generator, MCP-Hilfe, Python, Phase-3-AKs | Vitest, Inspector-Desktop, MCP- und Python-Tests; AK-X1 |
 
@@ -451,6 +454,49 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   reines UIA. Keine neuen NuGet-Abhängigkeiten (CDP über .NET-Bordmittel, COM-Source-Generator, JAB per `NativeLibrary`). Uix startet
   oder konfiguriert nie Browser/JVMs; Tests aktivieren die Access Bridge pro JVM (System-Property), nie per `jabswitch`. Der manuelle
   Endtest von Phase 1–3 findet gesammelt am Ende statt.
+
+### Übergabe (Stand nach S16 · 2026-12-02)
+- **Stand:** S16 (MSAA/IA2-Treiber, `docs/SPEC-PHASE3.md` §7, AK-M1) ist fertig (Commit „feat: add the MSAA/IAccessible2 driver (S16)“).
+  Tests: `dotnet build` warnungsfrei, `tools/SchemaExport --check` aktuell (keine Protokolländerung), `npm run lint`/`test` (242)/`build`
+  sauber; nach den Review-Fixes Unit/Vertrag 983 Tests (der PNG-Budget-Test scheitert nur unter paralleler Last, allein grün),
+  Desktop sequenziell 209 Tests grün nach dem Occlusion-Fix für Test-Edges (`Uix.Driver.Msaa.Tests` 67 inkl. Unit, `Uix.Driver.Cdp.Tests`
+  135 + 1 bewusst übersprungener Hit-Test-NFR bei verdecktem Edge, `Uix.Cli.Tests` 48). Neu: `Uix.Driver.Msaa` (§14.5), `MsaaInspectionDriver` im Daemon, `Uix.TestApp.Msaa`
+  (rohes Win32-Fenster, eigener `IAccessible`/IA2-Server per `[GeneratedComClass]`, Hänger/langsame Getter/Entfernen über benannte
+  Events, optional ein Win32-Kindfenster `Hilfe`), `Uix.Driver.Msaa.Tests` (Unit/Vertrag; Desktop: Treiber, Lebenszyklus, Router per RPC inkl. AK-M1 und Picker),
+  `CliMsaaDesktopTests`; `WorkerPool`/`WorkerDispatcher` generisch in `Uix.Platform.Windows/Threading` (Tests nach
+  `Uix.Platform.Windows.Tests` verschoben).
+  Review per Sub-Agent gegen `CLAUDE.md`/`SPEC-PHASE3.md`: Invarianten 12–15 eingehalten, keine UIA-/CDP-Regression; behoben (je mit
+  Regressionstest): (1) DPI: In-Process-Proxys (Win32-Standardcontrols) melden physisch, wurden aber umgerechnet → Kalibrierung pro
+  Fenster; (2) gebundene Pfad-Identitäten zeigten nach einer Umordnung das alte Objekt → nur Objektidentitäten binden; (3) `keepAlive`
+  hielt Lanes beendeter Prozesse ewig offen → nur bei lebendem Prozess; (4) `ChildAt` las nur `index + 1` Einträge, gefilterte Einträge
+  verschoben den Index → volle gefilterte Liste wie Walker/`Children` (mit der TestApp nicht nachstellbar, kein eigener Test);
+  (5) eine Freigabe konnte eine gerade geschlossene Lane neu öffnen → `existingLaneOnly`; (6) Objekte in Win32-Kindfenstern hatten einen
+  Pfad ohne Fensterkette (Generator/Hit-Test uneins) → Fensterkette im Pfad, Client-Erkennung per `OBJID_CLIENT`; (7) Watchdog-Budget
+  der Lane kürzer als das Suchlimit → längstes Limit. Bewusst nicht geändert: Freigaben einer Overflow-Lane können sich bis zum nächsten
+  Aufruf dort verzögern; `enabled` erwartet wie bei CDP ein JSON-`false`.
+- **Entscheidungen S16:** (a) **Rohe Vtbl-Aufrufe** statt der CsWin32-Wrapper (die werfen bei Fehler-HRESULTs; „Element weg“ ist hier
+  Normalfall), IA2 als `[GeneratedComInterface]` mit exakter IDL-Vtable. (b) **Referenzen nur für registrierte Elemente mit
+  Objektidentität:** Suchen der Selektor-Engine binden nichts (Treffer sind Daten mit Strukturpfad), erst Inspektionsaufrufe binden
+  lazy im Apartment ihrer Lane, und nur bei IA2-`uniqueID`;
+  fremdes/beendetes Apartment → Neuauflösung über den Pfad mit Prüfung von Rolle und `uniqueID`. (c) **Freigabe per Queue** auf der
+  eigenen Lane (`WakeForRelease`), `keepAlive` hält Lanes mit gebundenen Referenzen offen, solange der Zielprozess lebt; die Registry behält bei gleichem Handle den
+  gespeicherten Eintrag. (d) **Claim `supplement` ohne Stitching** für jedes Fenster fremder Prozesse (nur Win32-Fakten); `alternateTechs`
+  nennt `msaa`. (e) Einstiegswurzel `OBJID_CLIENT`; eine reine IA2-Rolle ersetzt die MSAA-Rolle. (f) UIA behält die beim Poolstart
+  erzeugte Desktop-Lane (`LazyDesktopLane` nur für MSAA).
+- **Nebenbefunde:** (0) Ganz verdeckte Chromium-Fenster (hier eine maximierte App des Users) gelten per Native-Window-Occlusion als
+  verborgen und zeigen per UIA keinen Seiteninhalt → Test-Edges starten mit `--disable-features=…,CalculateNativeWinOcclusion`. (1) Edge 139 übergibt beim Start an einen neuen Browser-Prozess (der gestartete endet mit 0) → `EdgeSession` nimmt
+  den Prozess am DevTools-Port; abgebrochene Läufe hatten verwaiste Test-Edges hinterlassen, die die nächsten CDP-Tests störten.
+  (2) Nach dem verwalteten UIA2-Client im selben Prozess dauerte eine desktopweite UIA3-Suche mit hängender App 8 s statt < 2 s; die
+  Klassenreihenfolge von xUnit hängt vom Assembly-Pfad ab → `Uix.Driver.Uia.Tests` hat eine feste Reihenfolge mit UIA2 zuletzt
+  (`ClassOrder.cs`). Der Daemon mischt UIA2 und UIA3 nie.
+- **Offen nach S16:** (1) Manuell: `docs/manual-tests.md` S16-01…05 (DPI-unaware Server auf skaliertem Monitor, Picker mit
+  `--tech msaa`, Firefox/Thunderbird mit IA2, klassische Win32/Office-Apps, Inspector-Pfad). (2) Uix' UIA-Treiber vergibt den einfachen
+  Listeneinträgen des UIA-MSAA-Proxys dieselbe `elementId` wie der Liste (Proxy-RuntimeIds); betrifft nur UIA, ggf. in S18 ansehen.
+  (3) MSAA-Inhalt im Inspector (Badges, „Inspect with msaa“) folgt in S18. (4) Kein IA2-Text/Tabellen-Interface (nur Rolle, Zustände,
+  Attribute, `uniqueID`). **Als Nächstes:** S17 Java Access Bridge (`Uix.Driver.Java`, `docs/SPEC-PHASE3.md` §8, AK-J1/J2): eigener
+  Thread mit Message-Loop hinter `IJabApi` (Probe §14.3), `releaseJavaObject` auf diesem Thread (Vorbild: Freigabe-Queue und
+  `MsaaDiagnostics` aus S16), Claims für `SunAwt*`-Fenster, Swing-TestApp per `javac` (Bridge pro JVM per System-Property, nie
+  `jabswitch`); Router-Anbindung wie `MsaaInspectionDriver`/`CdpInspectionDriver`, Tests wie `Uix.Driver.Msaa.Tests` plus `FakeJab`.
 
 ### Übergabe (Stand nach S15 · 2026-12-02)
 - **Stand:** S15 (Chromium/CDP-Treiber, `docs/SPEC-PHASE3.md` §6, AK-C1…C3) ist fertig (Commit „feat: add the Chromium/CDP driver (S15)“). Tests nach einem Clean-Build:
@@ -1079,3 +1125,59 @@ Eine `WM_NULL`-Probe erkennt den Hänger nicht: Die Fensternachrichten verarbeit
   meldet OOPIFs als `attachedToTarget` vor der `setAutoAttach`-Antwort) und `FakeCdpHost`; Desktop-Klassen mit `EdgeFixture`
   (`EdgeSession`: eigenes Temp-Profil, `--remote-debugging-port=0`, Skalierung per `--force-device-scale-factor`, Zoom über die
   Profil-Preferences `partition.default_zoom_level.x = log(z)/log(1.2)`; der Treiber bekommt genau diesen Endpoint, `AutoDiscover = false`).
+
+### 14.5 MSAA/IA2-Treiber `Uix.Driver.Msaa` (S16)
+```
+ RoutedElementService ── MsaaInspectionDriver (Daemon/Windows) ── MsaaDriver : IDriver (Selektoren) + Inspektion (Baum, Props, Hit-Test, Claims)
+                                                                   │ MsaaDriver.cs (sicher, async): Lanes, Probe, Fehlerabbildung, Parallelität
+                                                                   │ MsaaDriver.Lane.cs (unsafe, auf der STA-Lane): Lesen, Suchen (Walker), Pfade
+                                                                   └─ WorkerPool<MsaaContext> (STA + Pump) ── MsaaContext pro Worker-Thread
+                                                                        (CoInitializeEx STA, gebundene IAccessible-Referenzen, Release-Queue)
+```
+- **COM ohne Laufzeit-Marshalling:** CsWin32 mit `allowMarshaling: false`; `IAccessible` wird über die rohen Vtbl-Funktionszeiger
+  gerufen (`Interop/AccessibleCalls.cs`; die von CsWin32 erzeugten Wrapper werfen bei Fehler-HRESULTs und wären für „Element weg“
+  zu teuer). IA2 (`IAccessible2`, `IAccessible2_2`, `IServiceProvider`) als `[GeneratedComInterface]` in `Interop/Ia2Interfaces.cs` aus der
+  öffentlichen IDL – **Vtable-Reihenfolge exakt wie in der IDL** (`IAccessible2` erbt von `IAccessible`: die vier
+  `IDispatch`-Slots als Platzhalter-Interface `IDispatchSlots`, `IAccessible` vollständig in Vtable-Reihenfolge; ändernde Methoden sind
+  nur für die Vtable deklariert und werden nie gerufen). `ComVariant` braucht `[assembly: DisableRuntimeMarshalling]`. Weil
+  `async`-Methoden keinen `unsafe`-Kontext haben dürfen, ist der Treiber eine `partial class` aus einem sicheren und einem
+  `unsafe`-Teil.
+- **Handles und Binden:** `MsaaHandle` = Prozess + Strukturpfad (`MsaaPath`: Fenster, `client`/`window`-Wurzel, Kindindizes,
+  `ChildId`) + Identität; reine Daten mit Wertgleichheit. Eine `IAccessible`-Referenz wird nur für registrierte Elemente **mit
+  Objektidentität** (IA2-`uniqueID`) gebunden (Inspektionsaufrufe `tree.*`/`element.*` über den `MsaaInspectionDriver`), nie in Suchen
+  der Selektor-Engine; Pfad- und `ChildId`-Identitäten werden bei jedem Aufruf neu aufgelöst (eine gehaltene Referenz zeigte sonst nach
+  einer Umordnung weiter das alte Objekt unter der Identität des neuen Platzes); sie gehört dem
+  `MsaaContext` (Apartment) des Worker-Threads, der sie geholt hat. Ein Aufruf aus einem anderen oder beendeten Apartment löst über den
+  Pfad neu auf und prüft Rolle und IA2-`uniqueID` (sonst `ElementStale`).
+- **Freigabe (Invariante 15):** `MsaaHandle.Release()` (von der Registry bei Verdrängung, Stale, `Clear`; von jedem Thread) reiht die
+  Referenz in die Release-Queue ihres Kontexts ein und weckt dessen Lane (`WakeForRelease`, wartet nie); jeder Lane-Aufruf leert die
+  Queue zuerst. Beim Ende eines Workers (Shutdown, aufgegebener Worker kehrt zurück) gibt der Kontext alles auf dem eigenen Thread
+  frei. `MsaaDiagnostics` zählt lebende Referenzen, Freigaben, Kontexte und Freigaben auf fremdem Thread (Tests verlangen 0).
+  Die Registry behält bei einer erneuten Registrierung mit gleichem Handle den gespeicherten Eintrag (sonst ginge eine gebundene
+  Referenz ohne Freigabe verloren).
+- **Lanes:** eigener `WorkerPool` (STA, Pump über `MsgWaitForMultipleObjectsEx`), Desktop-Lane erst bei Bedarf; `keepAlive` =
+  `MsaaContext.KeepAlive` (gebundene Referenzen **und** lebender Zielprozess, per `OpenProcess(SYNCHRONIZE)`) → kein Idle-Cleanup und
+  kein Verdrängen einer Lane mit gebundenen Referenzen; die Lane eines beendeten Prozesses schließt und gibt dabei alles frei. Eine
+  Freigabe öffnet nie eine Lane (`InvokeAsync(existingLaneOnly: true)`). Das Watchdog-Budget der Lane ist das längste Aufruf-Limit
+  (Suchen), damit ein wartender Aufruf eine gesunde lange Suche nicht aufgibt. Vor jedem Aufruf
+  `WM_NULL`-Probe des Fensters (250 ms): hängt es, gibt es sofort `Timeout` (Element) bzw. `Skipped` (Suchen, `PartialResult`), ohne die
+  Lane zu blockieren. Blockiert ein Server erst *nach* der Probe, greift der Watchdog (5 s; Suchen 15 s; Hit-Test 2 s).
+- **Suchen** (`Walker`): Tiefensuche über `AccessibleChildren` (Objekte und einfache Elemente), Budget `MaxNodes`/`MaxDepth`/
+  `MaxChildren`, Rollen-Vorfilter (bei möglichen IA2-Rollen wird voll gelesen), `Containers` für `>>`. Einstiegswurzel = `OBJID_CLIENT`
+  des Fensters; gibt ein Kind ein Fensterobjekt eines anderen HWND zurück, beginnt der Pfad dort neu (dessen Client wird Pfadwurzel,
+  erkannt per Rolle oder Vergleich mit `OBJID_CLIENT`). Der Elementpfad stellt die Fensterkette (`GA_PARENT` bis `GA_ROOT`: Client →
+  Fensterobjekt → …) voran, damit `tree.ancestors`, Generator und Hit-Test für Objekte in Kindfenstern übereinstimmen. Desktopweit pro Fenster parallel
+  (≤ 8).
+- **Identität:** Wurzel → Pfad-Schlüssel; IA2-`uniqueID` → `w{hwnd}/ia2:{uid}`; einfaches Element → Identität des Elternobjekts +
+  `#childId`; sonst Pfad-Schlüssel.
+- **Koordinaten:** Rechtecke aus `accLocation`; ist das Fenster nicht per-Monitor-DPI-aware (`GetWindowDpiAwarenessContext`), kalibriert
+  `MsaaCall` pro Fenster und Wurzel einmal (`accLocation` der Wurzel gegen `GetClientRect`/`GetWindowRect`, Abweichung > 2 px = logisch;
+  oleaccs In-Process-Proxys melden physisch) und rechnet nur dann über `LogicalToPhysicalPointForPerMonitorDPI` um (Hit-Tests umgekehrt).
+- **Router:** Claim `supplement` ohne Stitching für jedes Fenster eines fremden Prozesses (reine Win32-Fakten), `CanClaimPrimary =
+  false`; `NodeSummary`: `fw = msaa`, `class` = Fensterklasse, kein `aid`.
+- **Tests:** Unit/Vertrag ohne Desktop (`MsaaVocabularyTests`, `MsaaPathTests`, `MsaaOptionsTests`, `MsaaReadOnlyContractTests`),
+  Desktop gegen `Uix.TestApp.Msaa` (`MsaaDriverDesktopTests`: Baum, Attribute, Rechtecke ≤ 2 px zum UIA-MSAA-Proxy, Hit-Test;
+  `MsaaLifecycleDesktopTests`: Freigaben, Lanes (auch beendeter Prozesse), Stale, Hänger, Watchdog; Kindfenster und DPI-unaware über die
+  TestApp-Optionen `--child-window`/`--dpi-unaware`; `MsaaDaemonDesktopTests`: Router per RPC, AK-M1, Picker mit
+  Fake-Plattform), `CliMsaaDesktopTests` (echte `uix.exe`), Pool-Tests in `Uix.Platform.Windows.Tests`. Die TestApp steuert Hänger,
+  langsame Getter und das Entfernen eines Knopfs über benannte Events (`--events <prefix>`: `.hang`, `.slow`, `.remove`).

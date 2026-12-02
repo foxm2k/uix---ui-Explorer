@@ -29,6 +29,8 @@ internal static class RepoPaths
 
     public static string TestAppWinFormsExe => Path.Combine(Root, "artifacts", "bin", "Uix.TestApp.WinForms", Pivot, "Uix.TestApp.WinForms.exe");
 
+    public static string TestAppMsaaExe => Path.Combine(Root, "artifacts", "bin", "Uix.TestApp.Msaa", Pivot, "Uix.TestApp.Msaa.exe");
+
     private static string FindRoot()
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
@@ -47,6 +49,9 @@ internal enum TestAppKind
 {
     Wpf,
     WinForms,
+
+    /// <summary>Raw Win32 window with its own MSAA/IA2 server (S16).</summary>
+    Msaa,
 }
 
 /// <summary>Launches a TestApp (topmost) and tears it down again.</summary>
@@ -67,12 +72,13 @@ internal sealed class TestAppSession : IDisposable
 
     public int ProcessId { get; }
 
-    /// <param name="extraArguments">Appended to the command line, e.g. <c>--hang-event …</c> (WPF only).</param>
+    /// <param name="extraArguments">Appended to the command line, e.g. <c>--hang-event …</c> (WPF) or <c>--events …</c> (MSAA).</param>
     public static TestAppSession Launch(TestAppKind kind = TestAppKind.Wpf, string? extraArguments = null)
     {
         var (exe, arguments) = kind switch
         {
             TestAppKind.WinForms => (RepoPaths.TestAppWinFormsExe, "--topmost --position 700,140"),
+            TestAppKind.Msaa => (RepoPaths.TestAppMsaaExe, "--topmost --position 1240,140"),
             _ => (RepoPaths.TestAppWpfExe, "--topmost --position 140,140"),
         };
         if (!File.Exists(exe))

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Uix.Core.Drivers;
 using Uix.Core.Selectors;
+using Uix.Platform.Windows.Threading;
 using Uix.Tests.Shared;
 
 namespace Uix.Driver.Uia.Tests;

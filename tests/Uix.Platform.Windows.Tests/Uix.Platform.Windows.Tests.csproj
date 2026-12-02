@@ -3,6 +3,8 @@
     <OutputType>Exe</OutputType>
     <IsTestProject>true</IsTestProject>
     <TargetFramework>net10.0-windows</TargetFramework>
+    <!-- WinForms only drives the STA message-pump test of the worker threads (framework reference, no package). -->
+    <UseWindowsForms>true</UseWindowsForms>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Uix.Platform.Windows\Uix.Platform.Windows.csproj" />

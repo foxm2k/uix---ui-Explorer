@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-namespace Uix.Driver.Uia;
+namespace Uix.Platform.Windows.Threading;
 
 /// <summary>Where a UIA call runs: the desktop lane or the lane of one target process.</summary>
 public readonly record struct WorkerLane
@@ -26,12 +26,22 @@ public readonly record struct WorkerLane
 /// <param name="IdleTimeout">A process lane without calls for this long is closed (thread and UIA instance released).</param>
 /// <param name="CleanupInterval">How often idle lanes are looked for; <c>null</c> = only via <see cref="WorkerPool{TContext}.CleanupIdle()"/>.</param>
 /// <param name="BusyThreshold">A lane whose current call runs longer is considered unresponsive for optional calls.</param>
+/// <param name="Apartment">
+/// COM apartment of every lane thread: MTA for UIA, STA with a message pump for MSAA (S16; COM objects are bound to their STA).
+/// </param>
+/// <param name="LazyDesktopLane">
+/// <c>false</c> (UIA, unchanged since S8): the desktop lane and its context start with the pool, so the first desktop call (root,
+/// hit test of the picker) finds a ready UIA instance. <c>true</c> (MSAA): the desktop lane starts with the first desktop call;
+/// most MSAA work runs on process lanes.
+/// </param>
 public sealed record WorkerPoolOptions(
     WorkerDispatcherOptions Dispatcher,
     int MaxProcessLanes = 16,
     TimeSpan? IdleTimeout = null,
     TimeSpan? CleanupInterval = null,
-    TimeSpan? BusyThreshold = null)
+    TimeSpan? BusyThreshold = null,
+    ApartmentState Apartment = ApartmentState.MTA,
+    bool LazyDesktopLane = false)
 {
     public static readonly TimeSpan DefaultIdleTimeout = TimeSpan.FromSeconds(60);
 
@@ -43,13 +53,16 @@ public sealed record WorkerPoolOptions(
 }
 
 /// <summary>
-/// Isolated MTA workers for UIA (ARCHITECTURE §6, CLAUDE.md invariant 3): one lane for desktop-level calls and one lane per
-/// target process, each a <see cref="WorkerDispatcher{TContext}"/> with its own thread, context (UIA instance) and watchdog.
+/// Isolated workers (ARCHITECTURE §6, §6.4, CLAUDE.md invariant 3): one lane for desktop-level calls (with the pool, or on first use
+/// with <see cref="WorkerPoolOptions.LazyDesktopLane"/>) and one
+/// lane per target process, each a <see cref="WorkerDispatcher{TContext}"/> with its own thread, context (UIA instance, MSAA
+/// apartment) and watchdog. UIA uses MTA lanes; MSAA (S16) uses its own pool with STA lanes that pump messages.
 /// A hung application therefore only blocks the calls that go to its own process. Bounds: at most
 /// <see cref="WorkerPoolOptions.MaxProcessLanes"/> process lanes plus the desktop lane and one shared overflow lane
 /// (used only while every process lane is busy), each with at most <see cref="WorkerDispatcherOptions.MaxAbandonedWorkers"/>
 /// stuck threads. Lanes without calls for <see cref="WorkerPoolOptions.IdleTimeout"/> are closed; lanes with work in
-/// flight or stuck workers are never closed.
+/// flight, stuck workers, or a context that must be kept alive (<c>keepAlive</c>, e.g. MSAA objects still referenced by the
+/// element registry) are never closed or evicted.
 /// </summary>
 public sealed class WorkerPool<TContext> : IDisposable
     where TContext : IDisposable
@@ -62,18 +75,28 @@ public sealed class WorkerPool<TContext> : IDisposable
     private readonly WorkerPoolOptions _options;
     private readonly Lock _gate = new();
     private readonly Dictionary<int, Lane> _lanes = [];
-    private readonly Lane _desktop;
+    private readonly Func<TContext, bool>? _keepAlive;
     private readonly Timer? _cleanup;
+    private Lane? _desktop;
     private Lane? _overflow;
     private bool _disposed;
 
-    public WorkerPool(Func<TContext> contextFactory, string threadName, WorkerPoolOptions options)
+    /// <param name="keepAlive">
+    /// Optional: a lane whose current context answers <c>true</c> is never closed as idle nor evicted (S16: STA lanes whose COM
+    /// objects are still referenced). Called under the pool's lock; must be cheap and thread-safe.
+    /// </param>
+    public WorkerPool(Func<TContext> contextFactory, string threadName, WorkerPoolOptions options, Func<TContext, bool>? keepAlive = null)
     {
         _contextFactory = contextFactory ?? throw new ArgumentNullException(nameof(contextFactory));
         _threadName = threadName;
         _options = options ?? throw new ArgumentNullException(nameof(options));
+        _keepAlive = keepAlive;
         ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxProcessLanes, 1, nameof(options));
-        _desktop = CreateLane("desktop");
+        if (!options.LazyDesktopLane)
+        {
+            _desktop = CreateLane("desktop");
+        }
+
         if (options.CleanupInterval is { } interval && interval > TimeSpan.Zero)
         {
             _cleanup = new Timer(_ => CleanupIdle(), null, interval, interval);
@@ -131,10 +154,12 @@ public sealed class WorkerPool<TContext> : IDisposable
     /// instead of queueing behind it.
     /// </param>
     public async Task<T> InvokeAsync<T>(
-        WorkerLane lane, Func<TContext, T> work, TimeSpan? timeout = null, CancellationToken cancellationToken = default, bool failFastIfBusy = false)
+        WorkerLane lane, Func<TContext, T> work, TimeSpan? timeout = null, CancellationToken cancellationToken = default, bool failFastIfBusy = false,
+        bool existingLaneOnly = false)
     {
         ArgumentNullException.ThrowIfNull(work);
-        var target = Acquire(lane);
+        var target = Acquire(lane, existingLaneOnly) ??
+            throw new InvalidOperationException($"No open lane for {lane} (existingLaneOnly).");
         try
         {
             if (failFastIfBusy && IsUnresponsive(target))
@@ -157,6 +182,15 @@ public sealed class WorkerPool<TContext> : IDisposable
         {
             var target = lane.IsDesktop ? _desktop : _lanes.GetValueOrDefault(lane.ProcessId);
             return target is not null && IsUnresponsive(target);
+        }
+    }
+
+    /// <summary>Whether a process lane is open (for tests and diagnostics).</summary>
+    public bool HasLane(WorkerLane lane)
+    {
+        lock (_gate)
+        {
+            return lane.IsDesktop ? _desktop is not null : _lanes.ContainsKey(lane.ProcessId);
         }
     }
 
@@ -214,6 +248,7 @@ public sealed class WorkerPool<TContext> : IDisposable
             lanes = [.. AllLanes()];
             _lanes.Clear();
             _overflow = null;
+            _desktop = null;
         }
 
         _cleanup?.Dispose();
@@ -232,16 +267,22 @@ public sealed class WorkerPool<TContext> : IDisposable
         }
     }
 
-    private Lane Acquire(WorkerLane lane)
+    /// <param name="existingOnly">Never creates (or evicts for) a lane: <c>null</c> if the lane is not open (e.g. a drain of queued work).</param>
+    private Lane? Acquire(WorkerLane lane, bool existingOnly)
     {
         Lane? evicted = null;
         Lane target;
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
+            if (existingOnly && !(lane.IsDesktop ? _desktop is not null : _lanes.ContainsKey(lane.ProcessId)))
+            {
+                return null;
+            }
+
             if (lane.IsDesktop)
             {
-                target = _desktop;
+                target = _desktop ??= CreateLane("desktop");
             }
             else if (!_lanes.TryGetValue(lane.ProcessId, out target!))
             {
@@ -293,14 +334,31 @@ public sealed class WorkerPool<TContext> : IDisposable
 
     /// <summary>Must be called under the lock.</summary>
     /// <remarks>A call still running after its caller gave up (cancelled) keeps the lane busy, so its thread is never leaked.</remarks>
-    private static bool IsIdle(Lane lane) =>
-        lane.InFlight == 0 && lane.Dispatcher.AbandonedWorkers == 0 && lane.Dispatcher.CurrentCallDuration is null;
+    private bool IsIdle(Lane lane) =>
+        lane.InFlight == 0 && lane.Dispatcher.AbandonedWorkers == 0 && lane.Dispatcher.CurrentCallDuration is null &&
+        !(_keepAlive is not null && lane.Dispatcher.CurrentContext is { } context && _keepAlive(context));
 
-    private IEnumerable<Lane> AllLanes() => _overflow is null ? [_desktop, .. _lanes.Values] : [_desktop, _overflow, .. _lanes.Values];
+    private IEnumerable<Lane> AllLanes()
+    {
+        if (_desktop is not null)
+        {
+            yield return _desktop;
+        }
+
+        if (_overflow is not null)
+        {
+            yield return _overflow;
+        }
+
+        foreach (var lane in _lanes.Values)
+        {
+            yield return lane;
+        }
+    }
 
     private Lane CreateLane(string name, int processId = 0)
     {
-        var dispatcher = new WorkerDispatcher<TContext>(_contextFactory, $"{_threadName}.{name}", ApartmentState.MTA, _options.Dispatcher);
+        var dispatcher = new WorkerDispatcher<TContext>(_contextFactory, $"{_threadName}.{name}", _options.Apartment, _options.Dispatcher);
         dispatcher.WorkerAbandoned += thread => WorkerAbandoned?.Invoke(thread);
         return new Lane(name, processId, dispatcher) { LastUsed = Environment.TickCount64 };
     }

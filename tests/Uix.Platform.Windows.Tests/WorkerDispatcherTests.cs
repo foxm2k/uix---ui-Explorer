@@ -1,4 +1,6 @@
-namespace Uix.Driver.Uia.Tests;
+using Uix.Platform.Windows.Threading;
+
+namespace Uix.Platform.Windows.Tests;
 
 public class WorkerDispatcherTests
 {
@@ -14,6 +16,38 @@ public class WorkerDispatcherTests
         Assert.StartsWith("worker#", name);
         Assert.Equal(ApartmentState.MTA, apartment);
         Assert.NotEqual(Environment.CurrentManagedThreadId, workerThread);
+    }
+
+    [Fact]
+    public async Task Sta_workers_pump_window_messages_while_they_wait_for_work()
+    {
+        // S16: COM objects of an STA are served through its message queue; an idle STA worker must keep dispatching.
+        using var dispatcher = new WorkerDispatcher<FakeContext>(() => new FakeContext(), "sta", ApartmentState.STA, Fast);
+        var (control, worker, apartment) = await dispatcher.InvokeAsync(context =>
+        {
+            var c = new Control();
+            c.CreateControl();
+            Assert.NotEqual(0, c.Handle);
+            return (c, Environment.CurrentManagedThreadId, Thread.CurrentThread.GetApartmentState());
+        });
+        Assert.Equal(ApartmentState.STA, apartment);
+
+        var ran = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        control.BeginInvoke(() => ran.TrySetResult(Environment.CurrentManagedThreadId)); // a posted window message, no work item
+        Assert.Equal(worker, await ran.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+
+        // Work items still run, and a WM_QUIT does not end the worker (its lifetime is its queue).
+        await dispatcher.InvokeAsync(_ =>
+        {
+            Application.ExitThread();
+            return 0;
+        });
+        Assert.Equal(worker, await dispatcher.InvokeAsync(_ => Environment.CurrentManagedThreadId));
+        await dispatcher.InvokeAsync(_ =>
+        {
+            control.Dispose();
+            return 0;
+        });
     }
 
     [Fact]

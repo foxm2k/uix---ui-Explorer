@@ -1,7 +1,10 @@
 using System.Diagnostics;
 using System.Threading.Channels;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.UI.WindowsAndMessaging;
 
-namespace Uix.Driver.Uia;
+namespace Uix.Platform.Windows.Threading;
 
 /// <summary>Options for <see cref="WorkerDispatcher{TContext}"/>.</summary>
 /// <param name="DefaultTimeout">Timeout for a call when the caller passes none.</param>
@@ -12,6 +15,11 @@ public sealed record WorkerDispatcherOptions(TimeSpan DefaultTimeout, int MaxAba
 /// Serialises all work onto one dedicated thread that owns a <typeparamref name="TContext"/> (e.g. the UIA automation object).
 /// Watchdog: if a running call exceeds its timeout the worker is abandoned (it may be stuck in a hung target app),
 /// queued work moves to a fresh worker, and the caller gets a <see cref="TimeoutException"/> (ARCHITECTURE §6).
+/// <para>
+/// <see cref="ApartmentState.STA"/> workers (S16, MSAA) pump Win32 messages while they wait for work
+/// (<c>MsgWaitForMultipleObjectsEx</c> + <c>PeekMessage</c>/<c>DispatchMessage</c>): COM objects of an STA are bound to its
+/// thread, and COM delivers calls and releases to it through window messages. MTA workers just wait on their queue.
+/// </para>
 /// </summary>
 public sealed class WorkerDispatcher<TContext> : IDisposable
     where TContext : IDisposable
@@ -57,6 +65,24 @@ public sealed class WorkerDispatcher<TContext> : IDisposable
         }
     }
 
+    /// <summary>
+    /// The context of the current worker once its thread created it (<c>null</c> before, or if creating it failed). Read only
+    /// thread-safe members of it from other threads (e.g. a reference count for <see cref="WorkerPool{TContext}"/>'s keep-alive).
+    /// </summary>
+    public TContext? CurrentContext
+    {
+        get
+        {
+            Worker current;
+            lock (_gate)
+            {
+                current = _current;
+            }
+
+            return current.Context is TContext context ? context : default;
+        }
+    }
+
     /// <summary>Raised when a worker is abandoned (for logging).</summary>
     public event Action<string>? WorkerAbandoned;
 
@@ -76,7 +102,7 @@ public sealed class WorkerDispatcher<TContext> : IDisposable
             }
 
             worker = _current;
-            worker.Queue.Writer.TryWrite(item);
+            worker.Post(item);
         }
 
         try
@@ -153,7 +179,7 @@ public sealed class WorkerDispatcher<TContext> : IDisposable
             current = _current;
         }
 
-        current.Queue.Writer.TryComplete();
+        current.Complete();
         if (join > TimeSpan.Zero)
         {
             current.Thread.Join(join);
@@ -176,10 +202,10 @@ public sealed class WorkerDispatcher<TContext> : IDisposable
             // Move everything still queued on the stuck worker to the new one.
             while (worker.Queue.Reader.TryRead(out var pending))
             {
-                _current.Queue.Writer.TryWrite(pending);
+                _current.Post(pending);
             }
 
-            worker.Queue.Writer.TryComplete();
+            worker.Complete();
         }
 
         Trace.TraceWarning($"{_threadName}: worker '{worker.Thread.Name}' abandoned (call exceeded its timeout).");
@@ -188,7 +214,7 @@ public sealed class WorkerDispatcher<TContext> : IDisposable
 
     private Worker StartWorker()
     {
-        var worker = new Worker(Channel.CreateUnbounded<IWorkItem>(new UnboundedChannelOptions { SingleReader = false }));
+        var worker = new Worker(Channel.CreateUnbounded<IWorkItem>(new UnboundedChannelOptions { SingleReader = false }), _apartment == ApartmentState.STA);
         var thread = new Thread(() => RunWorker(worker))
         {
             IsBackground = true,
@@ -207,6 +233,7 @@ public sealed class WorkerDispatcher<TContext> : IDisposable
         try
         {
             context = _contextFactory();
+            worker.Context = context;
         }
         catch (Exception ex)
         {
@@ -216,30 +243,25 @@ public sealed class WorkerDispatcher<TContext> : IDisposable
         try
         {
             var reader = worker.Queue.Reader;
-            while (!worker.Abandoned && reader.WaitToReadAsync().AsTask().GetAwaiter().GetResult())
+            if (worker.Signal is { } signal)
             {
-                while (!worker.Abandoned && reader.TryRead(out var item))
+                // STA: drain the queue, then sleep until new work arrives or a window message has to be dispatched.
+                while (!worker.Abandoned)
                 {
-                    if (!item.TryClaim())
+                    RunQueued(worker, context, contextError);
+                    if (worker.Abandoned || reader.Completion.IsCompleted)
                     {
-                        continue; // timed out or cancelled before it started
+                        break;
                     }
 
-                    if (contextError is not null)
-                    {
-                        item.Fail(contextError);
-                        continue;
-                    }
-
-                    Volatile.Write(ref worker.RunningSince, Math.Max(1, Environment.TickCount64));
-                    try
-                    {
-                        item.Run(context!);
-                    }
-                    finally
-                    {
-                        Volatile.Write(ref worker.RunningSince, 0);
-                    }
+                    WaitPumping(signal);
+                }
+            }
+            else
+            {
+                while (!worker.Abandoned && reader.WaitToReadAsync().AsTask().GetAwaiter().GetResult())
+                {
+                    RunQueued(worker, context, contextError);
                 }
             }
         }
@@ -254,10 +276,62 @@ public sealed class WorkerDispatcher<TContext> : IDisposable
                 Trace.TraceWarning($"{_threadName}: disposing worker context failed: {ex.Message}");
             }
 
+            worker.Context = null;
+            worker.DisposeSignal();
             if (worker.Abandoned)
             {
                 Interlocked.Decrement(ref _abandoned);
             }
+        }
+    }
+
+    private static void RunQueued(Worker worker, TContext? context, Exception? contextError)
+    {
+        while (!worker.Abandoned && worker.Queue.Reader.TryRead(out var item))
+        {
+            if (!item.TryClaim())
+            {
+                continue; // timed out or cancelled before it started
+            }
+
+            if (contextError is not null)
+            {
+                item.Fail(contextError);
+                continue;
+            }
+
+            Volatile.Write(ref worker.RunningSince, Math.Max(1, Environment.TickCount64));
+            try
+            {
+                item.Run(context!);
+            }
+            finally
+            {
+                Volatile.Write(ref worker.RunningSince, 0);
+            }
+        }
+    }
+
+    /// <summary>Waits for the work signal and dispatches every window message that arrives meanwhile (STA workers).</summary>
+    private static unsafe void WaitPumping(AutoResetEvent signal)
+    {
+        var handle = (HANDLE)signal.SafeWaitHandle.DangerousGetHandle();
+        var result = PInvoke.MsgWaitForMultipleObjectsEx(
+            new ReadOnlySpan<HANDLE>(&handle, 1), PInvoke.INFINITE, QUEUE_STATUS_FLAGS.QS_ALLINPUT, MSG_WAIT_FOR_MULTIPLE_OBJECTS_EX_FLAGS.MWMO_INPUTAVAILABLE);
+        if (result == WAIT_EVENT.WAIT_FAILED)
+        {
+            Thread.Sleep(1); // never spin
+        }
+
+        while (PInvoke.PeekMessage(out var msg, HWND.Null, 0, 0, PEEK_MESSAGE_REMOVE_TYPE.PM_REMOVE))
+        {
+            if (msg.message == PInvoke.WM_QUIT)
+            {
+                continue; // the worker's lifetime is its queue, not WM_QUIT
+            }
+
+            PInvoke.TranslateMessage(msg);
+            PInvoke.DispatchMessage(msg);
         }
     }
 
@@ -294,13 +368,50 @@ public sealed class WorkerDispatcher<TContext> : IDisposable
         public void Fail(Exception exception) => _tcs.TrySetException(exception);
     }
 
-    private sealed class Worker(Channel<IWorkItem> queue)
+    private sealed class Worker(Channel<IWorkItem> queue, bool pumps)
     {
+        private readonly Lock _signalGate = new();
+
         public Channel<IWorkItem> Queue { get; } = queue;
+
+        /// <summary>STA workers only: set whenever work is queued or the queue completes (they wait on it while pumping).</summary>
+        public AutoResetEvent? Signal { get; private set; } = pumps ? new AutoResetEvent(false) : null;
 
         public Thread Thread { get; set; } = null!;
 
         public volatile bool Abandoned;
+
+        /// <summary>The context once the worker thread created it.</summary>
+        public volatile object? Context;
+
+        public void Post(IWorkItem item)
+        {
+            Queue.Writer.TryWrite(item);
+            Wake();
+        }
+
+        public void Complete()
+        {
+            Queue.Writer.TryComplete();
+            Wake();
+        }
+
+        public void DisposeSignal()
+        {
+            lock (_signalGate)
+            {
+                Signal?.Dispose();
+                Signal = null;
+            }
+        }
+
+        private void Wake()
+        {
+            lock (_signalGate)
+            {
+                Signal?.Set();
+            }
+        }
 
         /// <summary><see cref="Environment.TickCount64"/> when the running call started; 0 = idle.</summary>
         public long RunningSince;

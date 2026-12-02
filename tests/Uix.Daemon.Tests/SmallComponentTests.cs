@@ -70,6 +70,41 @@ public class ElementRegistryTests
     }
 
     [Fact]
+    public void Re_registering_an_equal_handle_keeps_the_stored_one_and_releases_nothing()
+    {
+        // Regression (S16): an MSAA handle binds its COM reference lazily; replacing it by an equal, unbound handle dropped the
+        // binding without a release.
+        var registry = new ElementRegistry();
+        var stored = new CountingHandle("x");
+        var id = registry.Register("msaa:x", stored);
+        var equal = new CountingHandle("x");
+        Assert.Equal(id, registry.Register("msaa:x", equal));
+        Assert.True(registry.TryGet(id, out var element));
+        Assert.Same(stored, element);
+        Assert.Equal(0, stored.Releases);
+        Assert.Equal(0, equal.Releases);
+
+        var different = new CountingHandle("y");
+        registry.Register("msaa:x", different);
+        Assert.Equal(1, stored.Releases);
+        Assert.True(registry.TryGet(id, out element));
+        Assert.Same(different, element);
+    }
+
+    private sealed class CountingHandle(string key) : Elements.IReleasableHandle
+    {
+        public int Releases { get; private set; }
+
+        public void Release() => Releases++;
+
+        public override bool Equals(object? obj) => obj is CountingHandle other && other.Key == Key;
+
+        public override int GetHashCode() => Key.GetHashCode(StringComparison.Ordinal);
+
+        private string Key { get; } = key;
+    }
+
+    [Fact]
     public void Concurrent_registration_respects_the_capacity()
     {
         var registry = new ElementRegistry(capacity: 50);

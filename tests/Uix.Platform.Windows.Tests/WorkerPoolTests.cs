@@ -1,7 +1,7 @@
 using System.Diagnostics;
-using Uix.Tests.Shared;
+using Uix.Platform.Windows.Threading;
 
-namespace Uix.Driver.Uia.Tests;
+namespace Uix.Platform.Windows.Tests;
 
 /// <summary>Isolated worker lanes per target process (S8, ARCHITECTURE §6) with a fake context.</summary>
 public sealed class WorkerPoolTests
@@ -107,6 +107,43 @@ public sealed class WorkerPoolTests
         Assert.Equal("pool.desktop#1", await pool.InvokeAsync(WorkerLane.Desktop, _ => Thread.CurrentThread.Name));
         Assert.Equal("pool.p100#1", await pool.InvokeAsync(WorkerLane.ForProcess(100), _ => Thread.CurrentThread.Name));
         Assert.Equal(1, pool.ProcessLaneCount);
+    }
+
+    [Fact]
+    public async Task Lanes_whose_context_must_be_kept_alive_are_never_closed()
+    {
+        // S16: an MSAA apartment that still holds references of registered elements keeps its lane (SPEC-PHASE3 §7).
+        var keep = true;
+        using var pool = new WorkerPool<FakeContext>(
+            () => new FakeContext(), "pool", new WorkerPoolOptions(Dispatcher, IdleTimeout: TimeSpan.Zero), keepAlive: _ => Volatile.Read(ref keep));
+        await pool.InvokeAsync(WorkerLane.ForProcess(100), _ => 0);
+
+        Assert.Equal(0, pool.CleanupIdle());
+        Assert.True(pool.HasLane(WorkerLane.ForProcess(100)));
+        Volatile.Write(ref keep, false);
+        Assert.Equal(1, pool.CleanupIdle());
+        Assert.False(pool.HasLane(WorkerLane.ForProcess(100)));
+    }
+
+    [Fact]
+    public async Task Sta_pools_run_every_lane_on_an_sta_thread_and_create_the_desktop_lane_on_demand()
+    {
+        using var pool = new WorkerPool<FakeContext>(
+            () => new FakeContext(), "sta", new WorkerPoolOptions(Dispatcher, Apartment: ApartmentState.STA, LazyDesktopLane: true));
+        Assert.False(pool.HasLane(WorkerLane.Desktop)); // nothing starts before the first call
+        Assert.Equal(ApartmentState.STA, await pool.InvokeAsync(WorkerLane.ForProcess(100), _ => Thread.CurrentThread.GetApartmentState()));
+        Assert.False(pool.HasLane(WorkerLane.Desktop));
+        Assert.Equal(ApartmentState.STA, await pool.InvokeAsync(WorkerLane.Desktop, _ => Thread.CurrentThread.GetApartmentState()));
+        Assert.True(pool.HasLane(WorkerLane.Desktop));
+    }
+
+    /// <summary>By default (UIA) the desktop lane starts with the pool, as before S16; only MSAA creates it on demand.</summary>
+    [Fact]
+    public async Task The_desktop_lane_starts_with_the_pool_unless_it_is_lazy()
+    {
+        using var pool = Pool();
+        Assert.True(pool.HasLane(WorkerLane.Desktop));
+        Assert.Equal(ApartmentState.MTA, await pool.InvokeAsync(WorkerLane.Desktop, _ => Thread.CurrentThread.GetApartmentState()));
     }
 
     [Fact]

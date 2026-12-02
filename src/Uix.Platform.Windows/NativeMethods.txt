@@ -114,3 +114,10 @@ GetClientRect
 ClientToScreen
 GetExtendedTcpTable
 TCP_TABLE_CLASS
+
+// Worker threads with a message pump (S16, STA lanes)
+MsgWaitForMultipleObjectsEx
+QUEUE_STATUS_FLAGS
+MSG_WAIT_FOR_MULTIPLE_OBJECTS_EX_FLAGS
+INFINITE
+WAIT_EVENT

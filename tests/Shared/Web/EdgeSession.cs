@@ -13,14 +13,18 @@ public sealed record EdgeLaunch(IReadOnlyList<string> Urls, bool App = true, dou
 /// A private Microsoft Edge for desktop tests (S15): its own temporary <c>--user-data-dir</c> (never the user's browser, which
 /// ignores the debugging port anyway), <c>--remote-debugging-port=0</c> (the port is read from <c>DevToolsActivePort</c>), scale
 /// and zoom per test. <see cref="Dispose"/> kills the browser's process tree and deletes the profile.
+/// Edge may hand the start over to a new browser process and let the launched one exit at once (exit code 0, seen with Edge 139 on
+/// 2026-12-02): the browser is therefore the process that listens on the reported debugging port, never just the launched one.
 /// </summary>
 internal sealed class EdgeSession : IDisposable
 {
+    private readonly Process _launcher;
     private readonly Process _process;
     private bool _disposed;
 
-    private EdgeSession(Process process, string profile, int port)
+    private EdgeSession(Process launcher, Process process, string profile, int port)
     {
+        _launcher = launcher;
         _process = process;
         ProfileDirectory = profile;
         Port = port;
@@ -67,7 +71,9 @@ internal sealed class EdgeSession : IDisposable
         foreach (var argument in new[]
                  {
                      $"--user-data-dir={profile}", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check",
-                     "--disable-sync", "--disable-features=msEdgeSidebarV2,EdgeCollections,msSmartScreenProtection",
+                     // CalculateNativeWinOcclusion: a fully covered window (e.g. a maximized app of the user) would count as
+                     // hidden, and Chromium exposes no page content via UIA for hidden pages (found in S16).
+                     "--disable-sync", "--disable-features=msEdgeSidebarV2,EdgeCollections,msSmartScreenProtection,CalculateNativeWinOcclusion",
                      string.Create(CultureInfo.InvariantCulture, $"--force-device-scale-factor={launch.Scale}"),
                      string.Create(CultureInfo.InvariantCulture, $"--window-position={launch.X},{launch.Y}"),
                      string.Create(CultureInfo.InvariantCulture, $"--window-size={launch.Width},{launch.Height}"),
@@ -88,33 +94,60 @@ internal sealed class EdgeSession : IDisposable
             }
         }
 
-        var process = Process.Start(info) ?? throw new InvalidOperationException("Edge did not start.");
+        var launcher = Process.Start(info) ?? throw new InvalidOperationException("Edge did not start.");
         var portFile = Path.Combine(profile, "DevToolsActivePort");
         var sw = Stopwatch.StartNew();
         while (sw.Elapsed < TimeSpan.FromSeconds(20))
         {
-            if (TryReadPort(portFile) is { } port)
+            if (TryReadPort(portFile) is { } port && BrowserListeningOn(port) is { } browser)
             {
-                return new EdgeSession(process, profile, port);
+                return new EdgeSession(launcher, browser, profile, port);
             }
 
-            if (process.HasExited)
+            if (launcher.HasExited && launcher.ExitCode != 0)
             {
-                break;
+                break; // a real failure (a hand-over exits with 0 and the new browser writes the port file)
             }
 
             Thread.Sleep(50);
         }
 
-        KillTree(process);
+        KillTree(launcher);
+        if (TryReadPort(portFile) is { } late && BrowserListeningOn(late) is { } orphan)
+        {
+            KillTree(orphan);
+        }
+
         TryDelete(profile);
         throw new InvalidOperationException("Edge did not report a DevTools port.");
+    }
+
+    /// <summary>The process listening on the loopback debugging port (the browser process), or <c>null</c> while there is none.</summary>
+    private static Process? BrowserListeningOn(int port)
+    {
+        foreach (var socket in Uix.Platform.Windows.TcpListeners.All())
+        {
+            if (socket.Port == port && socket.IsLoopback)
+            {
+                try
+                {
+                    return Process.GetProcessById(socket.ProcessId);
+                }
+                catch (ArgumentException)
+                {
+                    return null; // just exited
+                }
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Kills the browser (AK-C3: "browser closed").</summary>
     public void Kill()
     {
         KillTree(_process);
+        KillTree(_launcher);
     }
 
     public void Dispose()
@@ -126,7 +159,9 @@ internal sealed class EdgeSession : IDisposable
 
         _disposed = true;
         KillTree(_process);
+        KillTree(_launcher);
         _process.Dispose();
+        _launcher.Dispose();
         TryDelete(ProfileDirectory);
     }
 

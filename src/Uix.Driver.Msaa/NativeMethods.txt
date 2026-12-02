@@ -1,0 +1,25 @@
+// MSAA client (S16): oleacc, raw IAccessible (no runtime marshaling, every pointer released explicitly on its STA lane)
+AccessibleObjectFromWindow
+AccessibleChildren
+WindowFromAccessibleObject
+IAccessible
+IDispatch
+IUnknown
+VariantClear
+SysFreeString
+CoInitializeEx
+CoUninitialize
+COINIT
+
+// Window facts and DPI (coordinates of DPI-unaware servers)
+IsWindow
+GetAncestor
+GetWindowRect
+GetClientRect
+ClientToScreen
+OpenProcess
+WaitForSingleObject
+GetWindowDpiAwarenessContext
+GetAwarenessFromDpiAwarenessContext
+LogicalToPhysicalPointForPerMonitorDPI
+PhysicalToLogicalPointForPerMonitorDPI

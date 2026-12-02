@@ -1,0 +1,25 @@
+// Raw Win32 window and MSAA server side of the MSAA TestApp (S16)
+RegisterClassEx
+CreateWindowEx
+DefWindowProc
+GetMessage
+TranslateMessage
+DispatchMessage
+PostQuitMessage
+PostMessage
+GetModuleHandle
+ClientToScreen
+InvalidateRect
+BeginPaint
+EndPaint
+DrawText
+Rectangle
+SetProcessDpiAwarenessContext
+LresultFromObject
+AccessibleObjectFromWindow
+WM_GETOBJECT
+WM_PAINT
+WM_DESTROY
+WM_APP
+WINDOW_EX_STYLE
+WINDOW_STYLE

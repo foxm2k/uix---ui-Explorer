@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Text.Json;
 using Uix.Daemon.Windows;
 using Uix.Driver.Cdp;
+using Uix.Driver.Msaa;
 using Uix.Driver.Uia;
 using Uix.Platform.Windows;
 using Uix.Platform.Windows.Overlay;
@@ -14,9 +15,11 @@ namespace Uix.Daemon;
 /// <param name="DiscoveryFilePath">Defaults to <see cref="ProtocolInfo.DefaultDiscoveryFilePath"/>; empty string disables it.</param>
 /// <param name="Automation">UI Automation backend (<c>--automation uia3|uia2</c>).</param>
 /// <param name="CdpOptions">CDP driver settings (S15); <c>null</c> = <c>%LOCALAPPDATA%\Uix\config.json</c> plus <c>UIX_CDP_ENDPOINTS</c>.</param>
+/// <param name="MsaaOptions">MSAA/IA2 driver settings (S16); <c>null</c> = <c>drivers.msaa</c> of <c>%LOCALAPPDATA%\Uix\config.json</c>.</param>
 public sealed record DaemonHostOptions(
     IDaemonLog Log, string? PipeName = null, string? DiscoveryFilePath = null, UiaAutomationKind Automation = UiaAutomationKind.Uia3,
-    CdpOptions? CdpOptions = null);
+    CdpOptions? CdpOptions = null,
+    MsaaOptions? MsaaOptions = null);
 
 /// <summary>Composes the real Windows daemon (UIA driver, hooks, overlay) and runs it until cancelled or shut down.</summary>
 public static class DaemonHost
@@ -85,11 +88,20 @@ public static class DaemonHost
         }
 
         await using var cdp = new CdpDriver(cdpOptions);
+
+        // S16: MSAA/IA2 starts its STA lanes only on first use; it is used explicitly (msaa::, --tech msaa), never stitched.
+        var msaaOptions = options.MsaaOptions ?? MsaaOptions.Load();
+        foreach (var warning in msaaOptions.Warnings)
+        {
+            log.Warn($"msaa: {warning}");
+        }
+
+        using var msaa = new MsaaDriver(msaaOptions);
         var registry = new ElementRegistry();
         var serverOptions = new DaemonServerOptions(pipeName, ServerVersion, CapabilitiesFor(options.Automation));
         await using var server = new DaemonServer(
             serverOptions, new WindowsPickerPlatform(ui, overlay),
-            new UiaElementService(driver, registry, foreign: [new CdpInspectionDriver(cdp)], log: log), log,
+            new UiaElementService(driver, registry, foreign: [new CdpInspectionDriver(cdp), new MsaaInspectionDriver(msaa)], log: log), log,
             new WindowsHighlightPlatform(highlightPool), new WindowsScreenCapturePlatform());
 
         var run = server.RunAsync(cancellationToken);
@@ -98,6 +110,7 @@ public static class DaemonHost
 
         // First endpoint scan in the background (cheap Win32 + loopback probes), so the first system.hello does not wait for it.
         _ = Task.Run(() => log.Info($"cdp driver: {(cdp.Availability.IsReady ? "ready – " : "")}{cdp.StatusDetail}"), CancellationToken.None);
+        _ = Task.Run(() => log.Info($"msaa driver: {msaa.StatusDetail}"), CancellationToken.None);
         if (discoveryPath.Length > 0)
         {
             WriteDiscoveryFile(discoveryPath, pipeName, log);

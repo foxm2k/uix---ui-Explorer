@@ -1,5 +1,5 @@
 # SPEC – Uix Phase 3 (Multi-Tech: Driver-Router, CDP, MSAA/IA2, Java Access Bridge)
-Status: v0.2 · 2026-12-02 · S14 und S15 umgesetzt (S15 präzisiert §3.2 und §6 nach Befunden in Edge 139) · verbindlich für Phase 3, ergänzt `SPEC.md` (v0.7) und `docs/SPEC-PHASE2.md`
+Status: v0.3 · 2026-12-02 · S14, S15 und S16 umgesetzt (S15 präzisiert §3.2 und §6 nach Befunden in Edge 139, S16 präzisiert §7) · verbindlich für Phase 3, ergänzt `SPEC.md` (v0.7) und `docs/SPEC-PHASE2.md`
 (v0.6). Bei Widerspruch gilt für Phase-3-Themen dieses Dokument; alles, was hier nicht geändert wird, gilt unverändert aus den beiden
 anderen. Die Übernahme von Phase 2 und 3 in `SPEC.md` folgt nach dem gesammelten manuellen Endtest.
 
@@ -159,7 +159,7 @@ tech, role, op, threshold, spatial, anchor, nth, ident, string        wie Phase 
 window[process="msedge.exe"] >> cdp::button[attr.data-testid="save"]
 window[process="msedge.exe"] >> cdp::input[attr.type="checkbox", attr.disabled]
 window[process="Uix.TestApp.Swing.exe"] >> java::push-button[name="OK"]
-window[class="TFormMain"] >> msaa::listitem[name="Rechnung 2024"]
+window[class="TFormMain"] >> msaa::list-item[name="Rechnung 2024"]
 >> cdp::a[attr.href$="/impressum"]
 window[process="msedge.exe"] >> cdp::input:right-of(label[attr.for="email"])
 ```
@@ -240,17 +240,48 @@ window[process="msedge.exe"] >> cdp::input:right-of(label[attr.for="email"])
   Endpoints übersprungen (`PartialResult`).
 
 ## 7. MSAA/IA2-Treiber (S16)
-- `oleacc.dll` über CsWin32 (`AccessibleObjectFromWindow`, `AccessibleObjectFromPoint`, `AccessibleChildren`,
-  `WindowFromAccessibleObject`); IA2 über `IServiceProvider::QueryService(IID_IAccessible)` → `IAccessible2`/`IAccessible2_2`. Die
+- `oleacc.dll` über CsWin32 (`AccessibleObjectFromWindow`, `AccessibleChildren`, `WindowFromAccessibleObject`; Hit-Test über
+  `WindowFromPoint` und `accHitTest`); IA2 über `IServiceProvider::QueryService(IID_IAccessible)` → `IAccessible2`/`IAccessible2_2`. Die
   IA2-Interfaces werden aus der öffentlichen IA2-IDL (BSD-3-Clause) als `[GeneratedComInterface]` deklariert; der prozessübergreifende
-  Proxy (`ia2comproxy.dll`) gehört zu Windows. Fehlt IA2 (`E_NOINTERFACE`, `REGDB_E_IIDNOTREG`), arbeitet der Treiber mit reinem MSAA.
+  Proxy (`ia2comproxy.dll`) gehört zu Windows. Fehlt IA2 (`E_NOINTERFACE`, `REGDB_E_IIDNOTREG`, kein `IServiceProvider`), arbeitet der
+  Treiber still mit reinem MSAA; `driverStatus.detail` nennt, ob der IA2-Proxy registriert ist.
+- **Nur lesend:** ausschließlich `get_*`-Getter, `accHitTest`, `accLocation`, `AccessibleChildren` und die IA2-Getter (`role`,
+  `uniqueID`, `states`, `attributes`, `windowHandle`); nie `accDoDefaultAction`, `accSelect`, `put_*` oder `scrollTo` (Vertragstest).
 - Vokabular: Rollen aus den `ROLE_SYSTEM_*`-Namen (nicht dem lokalisierten `GetRoleText`), klein mit Bindestrich (`push-button`,
-  `list-item`, `outline-item`, `client`, `window`, …), IA2-Rollen ergänzend; Keys `name`, `value`, `description`, `class`
-  (Fensterklasse des HWND), `childid`, `process`, Namensraum `attr` (IA2-Objektattribute).
-- Einfache Elemente (`ChildId ≠ CHILDID_SELF`) sind eigene Knoten.
-- Thread-Modell: STA-Lanes pro Prozess mit Message-Pump (MSAA-Objekte sind an ihr STA gebunden); Watchdog wie UIA. Wird eine Lane
-  aufgegeben, sind ihre Elemente veraltet und werden über den Strukturpfad neu aufgelöst. Kein Idle-Cleanup einer Lane, solange die
-  Registry Elemente von ihr hält.
+  `list-item`, `outline-item`, `client`, `window`, …); eine reine IA2-Rolle (`IA2_ROLE_*` ab `0x401`, z. B. `heading`, `paragraph`)
+  ersetzt die MSAA-Rolle, unbekannte Werte heißen `role-<n>`. Keys `name`, `value`, `description`, `class` (Fensterklasse des HWND),
+  `childid` (nur bei einfachen Elementen), `process`, Namensraum `attr` (IA2-Objektattribute; Namen ohne Groß-/Kleinschreibung, Escapes
+  `\\` `\:` `\;` `\,` `\=` aufgelöst; ein leerer Wert gilt als vorhanden, `[attr.x]` trifft).
+- **Einstiegswurzeln und Anbindung:** Einstiegswurzel eines Fensters ist sein `OBJID_CLIENT`-Objekt (Rolle `client`, im Selektor
+  transparent wie die anderen Einstiegswurzeln). `X > msaa::…` sucht unter dem Client des Fensters von `X`, `X >> msaa::…` ebenso; am
+  Desktop (`>> msaa::…` ohne Fenster) sind es die Clients aller sichtbaren Top-Level-Fenster anderer Prozesse (je Fenster parallel, ein
+  nicht antwortendes Fenster → `PartialResult`). MSAA bindet nur an UIA an (`CanAttachTo("uia")`).
+- **Claims:** MSAA beansprucht jedes Fenster eines anderen Prozesses als `supplement` **ohne** Stitching: Der Baum und der Picker
+  zeigen ohne Anfrage UIA, das Fenster nennt `msaa` in `alternateTechs`; MSAA-Inhalt gibt es über `msaa::`, `element.fromPoint
+  { tech: "msaa" }` (streng) und `picker.start { tech: "msaa" }` (Vorliebe mit UIA-Ersatz).
+- Einfache Elemente (`ChildId ≠ CHILDID_SELF`) sind eigene Knoten; ihre Kinder gibt es nicht.
+- **Kindfenster:** Ein Objekt eines anderen HWND (z. B. das Fensterobjekt eines Win32-Kindfensters unter einem eigenen Client) beginnt
+  einen neuen Strukturpfad an diesem HWND; dessen Client-Objekt wird wieder zur Pfadwurzel. Der Elementpfad (`tree.ancestors`) führt
+  über die Fensterkette (Client → Fensterobjekt → Client …) bis zum Client des Top-Level-Fensters, damit Selektor, Generator und
+  Hit-Test dasselbe Element meinen.
+- **Identität:** IA2 `uniqueID` (pro Fenster) → bei einfachen Elementen Identität des Elternobjekts + `ChildId` → Strukturpfad
+  (Fenster, Wurzel, Kindindizes, `ChildId`). Ein Handle trägt immer auch den Strukturpfad; ein ungebundener Handle wird darüber neu
+  aufgelöst und gegen Rolle und `uniqueID` geprüft (sonst `ElementStale`). Gebunden (COM-Referenz gehalten) werden nur Elemente mit
+  Objektidentität (`uniqueID`); Elemente mit Pfad- oder `ChildId`-Identität werden bei jedem Aufruf neu über den Pfad aufgelöst – eine
+  gehaltene Referenz zeigte sonst weiter das alte Objekt, nachdem ein anderes seinen Platz übernommen hat.
+- Generator: `attr.id` (IA2), `name`, `description`, dann `childid` (Position, aber stabil innerhalb einer Liste und auch für einfache
+  Elemente), danach `:nth`/Anker wie bei UIA; Kette ab dem UIA-Fenster mit einem einzigen `msaa::`-Wechsel.
+- `NodeSummary`: `aid` leer, `class` = Fensterklasse, `fw` = `msaa`; `element.properties` liefert die MSAA-Getter, Zustände,
+  `ChildId`, Strukturpfad und bei IA2 `Ia2Role`, `Ia2UniqueId`, `Ia2States`, `Ia2Attributes` sowie jedes Attribut als `attr.*`.
+- **Koordinaten:** `accLocation` liefert bei nicht per-Monitor-DPI-aware Servern logische Koordinaten; der Treiber rechnet sie über das
+  Fenster des Elements in physische Pixel um (Hit-Tests umgekehrt). Ob ein Server logisch meldet, kalibriert der Treiber pro Fenster
+  und Wurzel einmal: Weicht das `accLocation` der Wurzel um mehr als 2 px vom physischen Rechteck (`GetClientRect`/`GetWindowRect`) ab,
+  wird umgerechnet (In-Process-Proxys und DPI-aware Server melden physisch). Per-Monitor-aware Fenster werden nie umgerechnet.
+- Thread-Modell: STA-Lanes pro Prozess mit Message-Pump (MSAA-Objekte sind an ihr STA gebunden); Watchdog wie UIA, vor jedem Aufruf
+  eine `WM_NULL`-Probe des Fensters (nicht antwortend → sofort `Timeout` bzw. übersprungen). Wird eine Lane aufgegeben, sind ihre
+  Elemente veraltet und werden über den Strukturpfad neu aufgelöst. Kein Idle-Cleanup einer Lane, solange die Registry gebundene Elemente
+  von ihr hält und der Zielprozess lebt (die Lane eines beendeten Prozesses schließt trotzdem und gibt ihre Referenzen dabei frei). Jede COM-Referenz wird auf ihrer eigenen Lane freigegeben (Verdrängung, Stale, Ende); Suchen der Selektor-Engine binden
+  keine Referenzen, nur Inspektionsaufrufe (`tree.*`, `element.*`) auf registrierte Elemente.
 
 ## 8. Java-Access-Bridge-Treiber (S17)
 - `WindowsAccessBridge-64.dll` wird zur Laufzeit geladen (System32, sonst die `bin`-Ordner registrierter JDKs) und nicht mitgeliefert;
