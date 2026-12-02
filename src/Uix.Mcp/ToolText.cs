@@ -18,7 +18,14 @@ internal static class ToolText
     public static string Node(NodeSummary n)
     {
         var line = new StringBuilder();
-        line.Append(n.ElementId).Append(' ').Append(n.Role);
+        // Elements of other drivers carry their tech (SPEC-PHASE3 §9): e:42 cdp:input …
+        line.Append(n.ElementId).Append(' ');
+        if (!string.Equals(n.Tech, "uia", StringComparison.OrdinalIgnoreCase))
+        {
+            line.Append(n.Tech).Append(':');
+        }
+
+        line.Append(n.Role);
         if (!string.IsNullOrEmpty(n.Name))
         {
             line.Append(' ').Append(Quote(n.Name, MaxNameLength));
@@ -48,6 +55,11 @@ internal static class ToolText
         if (n.HasChildren == true)
         {
             line.Append(" children");
+        }
+
+        if (n.AlternateTechs is { Count: > 0 } alternates)
+        {
+            line.Append(" also:").Append(string.Join(',', alternates)); // inspect with uix_element_from_point { tech }
         }
 
         return line.ToString();

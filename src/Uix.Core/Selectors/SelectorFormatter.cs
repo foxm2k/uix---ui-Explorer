@@ -112,6 +112,12 @@ public static class SelectorFormatter
                 }
 
                 first = false;
+                if (filter.Op == FilterOp.Exists)
+                {
+                    text.Append(key); // presence filter: no operator, value or flags (SPEC-PHASE3 §4.4)
+                    continue;
+                }
+
                 text.Append(key).Append(OperatorText(filter.Op));
                 AppendString(text, filter.Value);
                 if (filter.Op == FilterOp.Fuzzy && filter.Threshold is { } threshold && threshold != FuzzySimilarity.DefaultThreshold)
@@ -159,6 +165,7 @@ public static class SelectorFormatter
         FilterOp.StartsWith => "^=",
         FilterOp.EndsWith => "$=",
         FilterOp.Fuzzy => "~=",
+        FilterOp.Exists => "",
         _ => throw new ArgumentOutOfRangeException(nameof(op), op, null),
     };
 

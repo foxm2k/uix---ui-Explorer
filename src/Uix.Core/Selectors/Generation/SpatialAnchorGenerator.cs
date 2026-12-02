@@ -45,16 +45,23 @@ public static class SpatialAnchorGenerator
             throw new SpatialAnchorException("The anchor is the element itself.");
         }
 
-        var (relation, maxDistance) = RelationOf(target.Bounds!.Value, anchor.Bounds!.Value);
-
-        if (context is null)
+        if (!CrossTech.SameTech(anchor.Tech, target.Tech))
         {
-            var targetPath = await driver.GetPathAsync(target, cancellationToken).ConfigureAwait(false);
-            context = targetPath.Count >= 2 ? targetPath[1] : targetPath[0];
+            throw new SpatialAnchorException(
+                $"The anchor ({anchor.Tech}) and the element ({target.Tech}) belong to different technologies; a spatial anchor stays in the element's technology.");
         }
 
-        var anchorPath = await driver.GetPathAsync(anchor, cancellationToken).ConfigureAwait(false);
-        if (!anchorPath.Take(anchorPath.Count - 1).Any(n => n.Identity == context.Identity))
+        var (relation, maxDistance) = RelationOf(target.Bounds!.Value, anchor.Bounds!.Value);
+
+        // Chains across technologies (SPEC-PHASE3 §5.1): the default context is the top-level window, also for foreign elements.
+        if (context is null)
+        {
+            var (targetRoot, targetChain) = await CrossTech.GetChainAsync(target, drivers, cancellationToken).ConfigureAwait(false);
+            context = targetChain.Count >= 1 ? targetChain[0] : targetRoot;
+        }
+
+        var (anchorRoot, anchorChain) = await CrossTech.GetChainAsync(anchor, drivers, cancellationToken).ConfigureAwait(false);
+        if (anchorRoot.Identity != context.Identity && !anchorChain.Take(anchorChain.Count - 1).Any(n => n.Identity == context.Identity))
         {
             throw new SpatialAnchorException("The anchor is not inside the context; pick an anchor in the same window (or a wider context).");
         }
@@ -62,8 +69,8 @@ public static class SpatialAnchorGenerator
         var profile = driver.Generation;
         var role = driver.Vocabulary.CanonicalRole(anchor.Role);
         var stable = profile.TargetKeys.Where(k => profile.IsStable(k, anchor.GetAttribute(k))).ToArray();
-        var found = await driver.FindAsync(context, new Segment(null, role, [], null, default, default), Combinator.Descendant, stable, cancellationToken)
-            .ConfigureAwait(false);
+        var found = (await CrossTech.FindAsync(driver, context, new Segment(null, role, [], null, default, default), Combinator.Descendant, stable, cancellationToken)
+            .ConfigureAwait(false)).Result;
         var candidates = found.Candidates.Where(c => driver.Vocabulary.Comparer.Equals(c.Role, role)).ToArray();
 
         var sets = stable.Select(k => new[] { k }).ToList();

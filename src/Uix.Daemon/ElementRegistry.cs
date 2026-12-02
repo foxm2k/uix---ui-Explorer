@@ -8,6 +8,8 @@ namespace Uix.Daemon;
 /// element, so its COM proxy can be released by the runtime.</item>
 /// <item>One id per element identity (UIA RuntimeId): re-finding an element returns the same id.</item>
 /// <item>Ids are never reused. An evicted, removed or never issued id is simply unknown → <c>ElementStale</c>.</item>
+/// <item>Native handles that implement <see cref="Elements.IReleasableHandle"/> are released when their entry is evicted,
+/// removed, cleared or replaced by a new handle of the same identity – outside the lock (SPEC-PHASE3 §3.3).</item>
 /// </list>
 /// Thread-safe.
 /// </summary>
@@ -57,26 +59,40 @@ public sealed class ElementRegistry
     {
         ArgumentNullException.ThrowIfNull(identityKey);
         ArgumentNullException.ThrowIfNull(element);
-        lock (_gate)
+        var released = new List<object?>();
+        try
         {
-            if (_byIdentity.TryGetValue(identityKey, out var existing))
+            lock (_gate)
             {
-                existing.Value.Element = element; // refresh the native reference
-                Touch(existing);
-                return existing.Value.Id;
-            }
+                if (_byIdentity.TryGetValue(identityKey, out var existing))
+                {
+                    // Value equality: the router wraps handles in records, so the same handle in a new wrapper is no replacement.
+                    if (!Equals(existing.Value.Element, element) && existing.Value.Element is { } previous)
+                    {
+                        released.Add(previous);
+                    }
 
-            while (_byId.Count >= Capacity && _lru.Last is { } oldest)
-            {
-                RemoveNode(oldest);
-                _evicted++;
-            }
+                    existing.Value.Element = element; // refresh the native reference
+                    Touch(existing);
+                    return existing.Value.Id;
+                }
 
-            var id = $"{IdPrefix}{++_next}";
-            var node = _lru.AddFirst(new Entry(id, identityKey, element));
-            _byId[id] = node;
-            _byIdentity[identityKey] = node;
-            return id;
+                while (_byId.Count >= Capacity && _lru.Last is { } oldest)
+                {
+                    released.Add(RemoveNode(oldest));
+                    _evicted++;
+                }
+
+                var id = $"{IdPrefix}{++_next}";
+                var node = _lru.AddFirst(new Entry(id, identityKey, element));
+                _byId[id] = node;
+                _byIdentity[identityKey] = node;
+                return id;
+            }
+        }
+        finally
+        {
+            ReleaseAll(released);
         }
     }
 
@@ -101,6 +117,7 @@ public sealed class ElementRegistry
     public bool Remove(string elementId)
     {
         ArgumentNullException.ThrowIfNull(elementId);
+        object? released;
         lock (_gate)
         {
             if (!_byId.TryGetValue(elementId, out var node))
@@ -108,27 +125,55 @@ public sealed class ElementRegistry
                 return false;
             }
 
-            RemoveNode(node);
-            return true;
+            released = RemoveNode(node);
         }
+
+        ReleaseAll([released]);
+        return true;
     }
 
     public void Clear()
     {
+        List<object?> released;
         lock (_gate)
         {
+            released = _lru.Select(e => e.Element).ToList();
             _byId.Clear();
             _byIdentity.Clear();
             _lru.Clear();
         }
+
+        ReleaseAll(released);
     }
 
-    private void RemoveNode(LinkedListNode<Entry> node)
+    /// <returns>The dropped native element (to release outside the lock).</returns>
+    private object? RemoveNode(LinkedListNode<Entry> node)
     {
         _lru.Remove(node);
         _byId.Remove(node.Value.Id);
         _byIdentity.Remove(node.Value.IdentityKey);
+        var element = node.Value.Element;
         node.Value.Element = null;
+        return element;
+    }
+
+    /// <summary>Releases dropped handles; a failing release never breaks the registry.</summary>
+    private static void ReleaseAll(IEnumerable<object?> elements)
+    {
+        foreach (var element in elements)
+        {
+            if (element is Elements.IReleasableHandle releasable)
+            {
+                try
+                {
+                    releasable.Release();
+                }
+                catch (Exception)
+                {
+                    // best effort: the handle is gone from the registry either way
+                }
+            }
+        }
     }
 
     private void Touch(LinkedListNode<Entry> node)

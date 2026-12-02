@@ -14,10 +14,15 @@ public sealed class DriverVocabulary
     /// <param name="roles">Known roles in their canonical spelling.</param>
     /// <param name="keys">Known attribute keys in canonical spelling and canonical order (formatter, generator priority).</param>
     /// <param name="caseInsensitive">Roles and keys compare case-insensitively; the canonical form of unknown ones is lower case.</param>
-    public DriverVocabulary(IEnumerable<string> roles, IEnumerable<string> keys, bool caseInsensitive)
+    /// <param name="namespaces">
+    /// Key namespaces (SPEC-PHASE3 §4.3, e.g. <c>attr</c>): every key <c>ns.&lt;rest&gt;</c> of a declared namespace is known.
+    /// Namespaced keys sort after the fixed keys, alphabetically.
+    /// </param>
+    public DriverVocabulary(IEnumerable<string> roles, IEnumerable<string> keys, bool caseInsensitive, IEnumerable<string>? namespaces = null)
     {
         ArgumentNullException.ThrowIfNull(roles);
         ArgumentNullException.ThrowIfNull(keys);
+        Namespaces = (namespaces ?? []).Select(n => caseInsensitive ? n.ToLowerInvariant() : n).Distinct().ToArray();
         CaseInsensitive = caseInsensitive;
         Comparer = caseInsensitive ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         _roles = new Dictionary<string, string>(Comparer);
@@ -36,6 +41,9 @@ public sealed class DriverVocabulary
 
     public bool CaseInsensitive { get; }
 
+    /// <summary>Declared key namespaces (e.g. <c>attr</c>); empty for drivers without free attributes (UIA).</summary>
+    public IReadOnlyList<string> Namespaces { get; }
+
     /// <summary>Comparer for roles and keys.</summary>
     public StringComparer Comparer { get; }
 
@@ -46,7 +54,14 @@ public sealed class DriverVocabulary
 
     public bool IsKnownRole(string role) => role == Segment.AnyRole || _roles.ContainsKey(role);
 
-    public bool IsKnownKey(string key) => _keyOrder.ContainsKey(key);
+    public bool IsKnownKey(string key) => _keyOrder.ContainsKey(key) || IsNamespacedKey(key);
+
+    /// <summary><c>ns.&lt;rest&gt;</c> with a declared namespace and a non-empty rest.</summary>
+    public bool IsNamespacedKey(string key)
+    {
+        var dot = key.IndexOf('.', StringComparison.Ordinal);
+        return dot > 0 && dot < key.Length - 1 && Namespaces.Contains(key[..dot], Comparer);
+    }
 
     public string CanonicalRole(string role) =>
         role == Segment.AnyRole ? role : _roles.TryGetValue(role, out var canonical) ? canonical : Normalize(role);
@@ -71,8 +86,9 @@ public sealed class DriverVocabulary
         {
             if (!IsKnownKey(filter.Key))
             {
+                var known = string.Join(", ", Keys.Concat(Namespaces.Select(n => n + ".*")));
                 yield return SelectorDiagnostic.Error(DiagnosticCodes.UnknownKey,
-                    $"Unknown {tech} attribute '{filter.Key}'. Known: {string.Join(", ", Keys)}.", filter.KeySpan);
+                    $"Unknown {tech} attribute '{filter.Key}'. Known: {known}.", filter.KeySpan);
             }
         }
     }

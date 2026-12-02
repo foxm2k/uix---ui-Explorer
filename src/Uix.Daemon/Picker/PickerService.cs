@@ -52,9 +52,25 @@ public sealed class PickerService(IPickerPlatform platform, IElementService elem
         }
     }
 
-    public async Task StartAsync(IPickerClient owner)
+    /// <param name="tech">
+    /// Preferred driver while hovering (SPEC-PHASE3 §3.5, <c>picker.start { tech }</c>): where it has nothing, the host's element
+    /// is shown. <c>null</c> = the router decides.
+    /// </param>
+    /// <exception cref="UnsupportedTechException">No such driver, or it is not ready (checked before the hooks are installed).</exception>
+    public async Task StartAsync(IPickerClient owner, string? tech = null)
     {
         ArgumentNullException.ThrowIfNull(owner);
+        if (tech is not null && !elements.Drivers.TryGet(tech, out _))
+        {
+            throw new UnsupportedTechException($"No driver for tech '{tech}'. Available: {string.Join(", ", elements.Drivers.All.Select(d => d.Tech))}.");
+        }
+
+        if (tech is not null && elements.DriverStatuses.FirstOrDefault(s => string.Equals(s.Tech, tech, StringComparison.OrdinalIgnoreCase)) is
+            { State: not DriverState.Ready } status)
+        {
+            throw new UnsupportedTechException($"The '{status.Tech}' driver is not available: {status.Detail ?? status.State.ToString()}");
+        }
+
         Session session;
         lock (_gate)
         {
@@ -70,7 +86,7 @@ public sealed class PickerService(IPickerPlatform platform, IElementService elem
                     : "The picker is already in use by another client.");
             }
 
-            session = _active = new Session(owner);
+            session = _active = new Session(owner) { Tech = tech };
         }
 
         try
@@ -196,7 +212,7 @@ public sealed class PickerService(IPickerPlatform platform, IElementService elem
                         continue;
 
                     case PickerInputKind.Click:
-                        var located = await LocateAsync(input.X, input.Y, ct).ConfigureAwait(false);
+                        var located = await LocateAsync(session, input.X, input.Y, ct).ConfigureAwait(false);
                         if (located is null)
                         {
                             log.Warn($"picker: no element at {input.X},{input.Y}; click ignored");
@@ -261,7 +277,7 @@ public sealed class PickerService(IPickerPlatform platform, IElementService elem
     /// <returns><c>false</c> if the owner is unreachable (the session is then being cancelled).</returns>
     private async Task<bool> HoverAsync(Session session, int x, int y, CancellationToken ct)
     {
-        var located = await LocateAsync(x, y, ct).ConfigureAwait(false);
+        var located = await LocateAsync(session, x, y, ct).ConfigureAwait(false);
         if (located is null || session.IsPaused || !session.TrySetHovered(located))
         {
             return true;
@@ -349,11 +365,13 @@ public sealed class PickerService(IPickerPlatform platform, IElementService elem
         }
     }
 
-    private async Task<LocatedNode?> LocateAsync(int x, int y, CancellationToken ct)
+    private async Task<LocatedNode?> LocateAsync(Session session, int x, int y, CancellationToken ct)
     {
         try
         {
-            return await elements.FromPointAsync(x, y, ct).ConfigureAwait(false);
+            return session.Tech is null
+                ? await elements.FromPointAsync(x, y, ct).ConfigureAwait(false)
+                : await elements.FromPointAsync(x, y, session.Tech, strict: false, ct).ConfigureAwait(false);
         }
         catch (TimeoutException ex)
         {
@@ -557,6 +575,9 @@ public sealed class PickerService(IPickerPlatform platform, IElementService elem
         private string? _hoveredIdentity;
 
         public IPickerClient Owner { get; } = owner;
+
+        /// <summary>Preferred driver (<c>picker.start { tech }</c>), <c>null</c> = the router decides.</summary>
+        public string? Tech { get; init; }
 
         /// <summary>Latest mouse position (also during a pause, to resume there).</summary>
         public PickerInputEvent? LastMove { get; set; }

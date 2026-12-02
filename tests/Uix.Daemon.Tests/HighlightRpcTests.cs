@@ -21,7 +21,7 @@ public sealed class HighlightRpcTests : IAsyncDisposable
 
     public HighlightRpcTests()
     {
-        _server = new DaemonServer(new DaemonServerOptions(_pipe, "9.9.9-test", ["uia"], ["highlight"]), new FakePickerPlatform(), _elements,
+        _server = new DaemonServer(new DaemonServerOptions(_pipe, "9.9.9-test", ["highlight"]), new FakePickerPlatform(), _elements,
             highlight: _highlight);
         _run = _server.RunAsync(CancellationToken.None);
     }

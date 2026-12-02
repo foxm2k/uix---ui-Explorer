@@ -22,7 +22,7 @@ public sealed class DaemonRpcTests : IAsyncDisposable
 
     public DaemonRpcTests()
     {
-        _server = new DaemonServer(new DaemonServerOptions(_pipe, "9.9.9-test", ["uia"], ["picker"]), _platform, _elements,
+        _server = new DaemonServer(new DaemonServerOptions(_pipe, "9.9.9-test", ["picker"]), _platform, _elements,
             new TextWriterLog(TextWriter.Synchronized(_logText)));
         _run = _server.RunAsync(CancellationToken.None);
     }
@@ -198,7 +198,7 @@ public sealed class DaemonRpcTests : IAsyncDisposable
     public async Task Client_that_connects_during_shutdown_is_closed()
     {
         var pipe = $"uix.test.{Guid.NewGuid():N}";
-        var server = new DaemonServer(new DaemonServerOptions(pipe, "9.9.9-test", ["uia"], ["picker"]), new FakePickerPlatform(), new FakeElementService());
+        var server = new DaemonServer(new DaemonServerOptions(pipe, "9.9.9-test", ["picker"]), new FakePickerPlatform(), new FakeElementService());
         Task? disposal = null;
         server.OnConnectionAccepted = async () =>
         {

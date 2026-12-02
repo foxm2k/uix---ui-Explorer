@@ -1,6 +1,7 @@
 using System.IO.Pipes;
 using System.Text.Json;
 using Uix.Client;
+using Uix.Core.Drivers;
 using Uix.Daemon.Screenshots;
 using Uix.Daemon.Tests.Fakes;
 using Uix.Platform.Windows;
@@ -21,7 +22,7 @@ public sealed class ScreenshotRpcTests : IAsyncDisposable
 
     public ScreenshotRpcTests()
     {
-        _server = new DaemonServer(new DaemonServerOptions(_pipe, "9.9.9-test", ["uia"], ["screenshot"]), new FakePickerPlatform(), _elements,
+        _server = new DaemonServer(new DaemonServerOptions(_pipe, "9.9.9-test", ["screenshot"]), new FakePickerPlatform(), _elements,
             capture: _screen);
         _run = _server.RunAsync(CancellationToken.None);
     }
@@ -173,7 +174,7 @@ public sealed class ScreenshotRpcTests : IAsyncDisposable
     [Fact]
     public async Task Stale_and_hung_elements_map_to_their_protocol_errors()
     {
-        _elements.Failures["e:101"] = new Driver.Uia.ElementStaleException("vanished");
+        _elements.Failures["e:101"] = new ElementStaleException("vanished");
         _elements.Failures["e:102"] = new TimeoutException("hung");
         await using var client = await ConnectAsync();
         Assert.Equal(UixErrorCodes.ElementStale, (await Assert.ThrowsAsync<UixRpcException>(() =>
@@ -208,7 +209,7 @@ public sealed class ScreenshotRpcTests : IAsyncDisposable
     public async Task Daemon_without_screen_reports_NotCapturable()
     {
         var pipe = $"uix.test.{Guid.NewGuid():N}";
-        await using var server = new DaemonServer(new DaemonServerOptions(pipe, "9.9.9-test", ["uia"], []), new FakePickerPlatform(), new FakeElementService());
+        await using var server = new DaemonServer(new DaemonServerOptions(pipe, "9.9.9-test", []), new FakePickerPlatform(), new FakeElementService());
         var run = server.RunAsync(CancellationToken.None);
         await using (var client = await UixClient.ConnectAsync(new UixClientOptions { PipeName = pipe, AutoStart = false }, Ct))
         {

@@ -367,6 +367,14 @@ public static class SelectorParser
 
             var keySpan = new TextSpan(start, _pos);
             SkipWhitespace();
+
+            // Presence filter [key] (SPEC-PHASE3 §4.4): no operator, no value, no flags.
+            if (!AtEnd && Current is ',' or ']')
+            {
+                return new Filter(key, FilterOp.Exists, "", false, keySpan, keySpan, new TextSpan(keySpan.End, keySpan.End), null,
+                    new TextSpan(keySpan.End, keySpan.End));
+            }
+
             var opStart = _pos;
             var op = ParseOperator();
             var opSpan = new TextSpan(opStart, _pos);
@@ -498,7 +506,7 @@ public static class SelectorParser
                 }
             }
 
-            throw Unexpected("'='", "'!='", "'=~'", "'*='", "'^='", "'$='", "'~='");
+            throw Unexpected("'='", "'!='", "'=~'", "'*='", "'^='", "'$='", "'~='", "','", "']'");
         }
 
         private string ReadString()

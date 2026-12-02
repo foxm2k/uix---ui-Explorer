@@ -34,7 +34,7 @@ public sealed class CliAutomationDesktopTests : IDisposable
 
         var status = Run("status");
         Assert.Equal(0, status.Exit);
-        Assert.Contains("generator, pause, screenshot, fuzzy, spatial, uia2", status.Out);
+        Assert.Contains("generator, pause, screenshot, fuzzy, spatial, multitech, uia2", status.Out);
 
         var validate = Run("validate", "window[process=\"Uix.TestApp.Wpf.exe\"] >> button[aid=\"ClickTargetButton\"]");
         Assert.Equal(0, validate.Exit);

@@ -122,6 +122,49 @@ public static class WindowProbe
         return windows;
     }
 
+    /// <summary>The deepest window under a physical screen point (overlays skipped like <see cref="ProcessIdAt"/>), 0 = none.</summary>
+    public static nint WindowAt(int x, int y) => PInvoke.WindowFromPoint(new System.Drawing.Point(x, y));
+
+    /// <summary>The window and its parents up to the top-level window (inclusive), innermost first; empty if it is gone.</summary>
+    public static unsafe IReadOnlyList<nint> WindowAndAncestors(nint windowHandle)
+    {
+        var result = new List<nint>();
+        var hwnd = new HWND(windowHandle);
+        if (hwnd.IsNull || !PInvoke.IsWindow(hwnd))
+        {
+            return result;
+        }
+
+        var root = PInvoke.GetAncestor(hwnd, GET_ANCESTOR_FLAGS.GA_ROOT);
+        for (var i = 0; i < 64 && !hwnd.IsNull; i++)
+        {
+            result.Add(hwnd);
+            if (hwnd == root)
+            {
+                break;
+            }
+
+            hwnd = PInvoke.GetAncestor(hwnd, GET_ANCESTOR_FLAGS.GA_PARENT);
+        }
+
+        return result;
+    }
+
+    /// <summary>Owning process and window class of a live window; <c>null</c> if it no longer exists.</summary>
+    public static unsafe (int ProcessId, string ClassName)? Describe(nint windowHandle)
+    {
+        var hwnd = new HWND(windowHandle);
+        if (hwnd.IsNull || !PInvoke.IsWindow(hwnd))
+        {
+            return null;
+        }
+
+        const int capacity = 256;
+        var buffer = stackalloc char[capacity];
+        var length = PInvoke.GetClassName(hwnd, buffer, capacity);
+        return (ProcessIdOf(hwnd), length > 0 ? new string(buffer, 0, length) : "");
+    }
+
     private static unsafe int ProcessIdOf(HWND hwnd)
     {
         uint pid = 0;

@@ -75,8 +75,11 @@ public sealed class UixClient : IAsyncDisposable
         }
     }
 
-    public Task PickerStartAsync(CancellationToken cancellationToken = default) =>
-        InvokeAsync<EmptyResult>(UixMethods.PickerStart, new PickerStartParams(), cancellationToken);
+    public Task PickerStartAsync(CancellationToken cancellationToken = default) => PickerStartAsync(null, cancellationToken);
+
+    /// <param name="tech">Preferred driver while hovering (SPEC-PHASE3 §3.5); <c>null</c> = the router decides.</param>
+    public Task PickerStartAsync(string? tech, CancellationToken cancellationToken = default) =>
+        InvokeAsync<EmptyResult>(UixMethods.PickerStart, new PickerStartParams { Tech = tech }, cancellationToken);
 
     public Task PickerCancelAsync(CancellationToken cancellationToken = default) =>
         InvokeAsync<EmptyResult>(UixMethods.PickerCancel, new PickerCancelParams(), cancellationToken);
@@ -97,7 +100,11 @@ public sealed class UixClient : IAsyncDisposable
         InvokeAsync<ElementPropertiesResult>(UixMethods.ElementProperties, new ElementPropertiesParams { ElementId = elementId }, cancellationToken);
 
     public Task<ElementFromPointResult> ElementFromPointAsync(int x, int y, CancellationToken cancellationToken = default) =>
-        InvokeAsync<ElementFromPointResult>(UixMethods.ElementFromPoint, new ElementFromPointParams { X = x, Y = y }, cancellationToken);
+        ElementFromPointAsync(x, y, null, cancellationToken);
+
+    /// <param name="tech">Only this driver's element (SPEC-PHASE3 §3.5); <c>null</c> = the router decides.</param>
+    public Task<ElementFromPointResult> ElementFromPointAsync(int x, int y, string? tech, CancellationToken cancellationToken = default) =>
+        InvokeAsync<ElementFromPointResult>(UixMethods.ElementFromPoint, new ElementFromPointParams { X = x, Y = y, Tech = tech }, cancellationToken);
 
     public Task<ElementScreenshotResult> ElementScreenshotAsync(ElementScreenshotParams request, CancellationToken cancellationToken = default) =>
         InvokeAsync<ElementScreenshotResult>(UixMethods.ElementScreenshot, request, cancellationToken);

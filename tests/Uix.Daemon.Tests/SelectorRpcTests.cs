@@ -19,7 +19,7 @@ public sealed class SelectorRpcTests : IAsyncDisposable
 
     public SelectorRpcTests()
     {
-        _server = new DaemonServer(new DaemonServerOptions(_pipe, "9.9.9-test", ["uia"], ["selectors"]), new FakePickerPlatform(), _elements,
+        _server = new DaemonServer(new DaemonServerOptions(_pipe, "9.9.9-test", ["selectors"]), new FakePickerPlatform(), _elements,
             highlight: _highlight);
         _run = _server.RunAsync(CancellationToken.None);
     }

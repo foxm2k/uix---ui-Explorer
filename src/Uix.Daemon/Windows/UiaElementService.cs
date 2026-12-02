@@ -1,76 +1,49 @@
 using Uix.Core.Drivers;
 using Uix.Daemon.Elements;
+using Uix.Daemon.Routing;
 using Uix.Driver.Uia;
 using Uix.Protocol.Dtos;
 
 namespace Uix.Daemon.Windows;
 
-/// <summary>Element lookups via the UIA driver; every returned element is registered and gets an <c>elementId</c>.</summary>
+/// <summary>
+/// The daemon's element service: the router (<see cref="RoutedElementService"/>) with UIA as host driver plus the given foreign
+/// drivers (S14: none in production; tests add a fake). Every returned element is registered and gets an <c>elementId</c>.
+/// </summary>
 /// <param name="hoverTimeout">Budget for picker hit tests (short: a hung target must not freeze the picker).</param>
 /// <param name="requestTimeout">Budget for RPC requests; <c>null</c> = the driver's watchdog default.</param>
-public sealed class UiaElementService(UiaDriver driver, ElementRegistry registry, TimeSpan? hoverTimeout = null, TimeSpan? requestTimeout = null)
-    : IElementService
+public sealed class UiaElementService(
+    UiaDriver driver, ElementRegistry registry, TimeSpan? hoverTimeout = null, TimeSpan? requestTimeout = null,
+    IEnumerable<IInspectionDriver>? foreign = null, IWindowProbe? probe = null, IDaemonLog? log = null)
+    : RoutedElementService(new UiaInspectionDriver(driver, hoverTimeout, requestTimeout), foreign ?? [], registry, probe ?? WindowsWindowProbe.Instance, log)
+{
+    internal static NodeSummary ToNodeSummary(string elementId, UiaElementInfo info) => UiaInspectionDriver.ToNodeSummary(elementId, info);
+}
+
+/// <summary>The UIA driver as the router's host driver (ARCHITECTURE §6.3); all calls go through the driver's worker lanes.</summary>
+public sealed class UiaInspectionDriver(UiaDriver driver, TimeSpan? hoverTimeout = null, TimeSpan? requestTimeout = null) : IInspectionDriver
 {
     private readonly TimeSpan _hoverTimeout = hoverTimeout ?? TimeSpan.FromSeconds(3);
 
-    public DriverRegistry Drivers { get; } = new([new UiaSelectorDriver(driver, requestTimeout)], UiaDriver.TechName);
+    public string Tech => UiaDriver.TechName;
 
-    public NodeSummary Register(INode node) =>
-        node is UiaNode uia ? Register(uia.Element) : throw new ArgumentException($"Not a UIA node: {node?.GetType().Name ?? "null"}.", nameof(node));
+    public IDriver SelectorDriver { get; } = new UiaSelectorDriver(driver, requestTimeout);
 
-    public async Task<INode> ResolveNodeAsync(string elementId, CancellationToken cancellationToken)
+    public async Task<InspectedNode> GetRootAsync(TreeView view, CancellationToken cancellationToken) =>
+        Inspected(await driver.GetRootAsync(requestTimeout, cancellationToken).ConfigureAwait(false));
+
+    public async Task<IReadOnlyList<InspectedNode>> GetChildrenAsync(object handle, TreeView view, CancellationToken cancellationToken) =>
+        (await driver.GetChildrenAsync(handle, ToDriverView(view), requestTimeout, cancellationToken).ConfigureAwait(false)).Select(Inspected).ToArray();
+
+    public async Task<IReadOnlyList<InspectedNode>> GetPathAsync(object handle, TreeView view, CancellationToken cancellationToken) =>
+        (await driver.GetPathAsync(handle, ToDriverView(view), requestTimeout, cancellationToken).ConfigureAwait(false)).Select(Inspected).ToArray();
+
+    public async Task<InspectedNode> DescribeAsync(object handle, CancellationToken cancellationToken) =>
+        Inspected(await driver.DescribeAsync(handle, requestTimeout, cancellationToken).ConfigureAwait(false));
+
+    public async Task<ElementPropertiesResult> GetPropertiesAsync(object handle, CancellationToken cancellationToken)
     {
-        var element = Resolve(elementId);
-        return new UiaNode(await ForgetIfStale(elementId, driver.DescribeAsync(element, requestTimeout, cancellationToken)).ConfigureAwait(false));
-    }
-
-    public async Task<NodeSummary> DescribeAsync(string elementId, CancellationToken cancellationToken)
-    {
-        var element = Resolve(elementId);
-        return Register(await ForgetIfStale(elementId, driver.DescribeAsync(element, requestTimeout, cancellationToken)).ConfigureAwait(false));
-    }
-
-    public async Task<LocatedNode?> FromPointAsync(int x, int y, CancellationToken cancellationToken)
-    {
-        var located = await driver.ElementFromPointAsync(x, y, _hoverTimeout, cancellationToken).ConfigureAwait(false);
-        return located is null ? null : new LocatedNode(Register(located), located.IdentityKey);
-    }
-
-    public async Task<IReadOnlyList<NodeSummary>> GetRootsAsync(TreeView view, CancellationToken cancellationToken)
-    {
-        var root = await driver.GetRootAsync(requestTimeout, cancellationToken).ConfigureAwait(false);
-        return [Register(root)];
-    }
-
-    public async Task<ChildrenPage> GetChildrenAsync(string elementId, TreeView view, int offset, int limit, CancellationToken cancellationToken)
-    {
-        var element = Resolve(elementId);
-        var children = await ForgetIfStale(elementId,
-            driver.GetChildrenAsync(element, ToDriverView(view), requestTimeout, cancellationToken)).ConfigureAwait(false);
-
-        // All children come from one cached UIA call; only the requested page gets ids.
-        var page = new List<NodeSummary>(Math.Max(0, Math.Min(limit, children.Count - offset)));
-        for (var i = offset; i < children.Count && page.Count < limit; i++)
-        {
-            page.Add(Register(children[i]));
-        }
-
-        return new ChildrenPage(page, children.Count);
-    }
-
-    public async Task<IReadOnlyList<NodeSummary>> GetPathAsync(string elementId, TreeView view, CancellationToken cancellationToken)
-    {
-        var element = Resolve(elementId);
-        var path = await ForgetIfStale(elementId,
-            driver.GetPathAsync(element, ToDriverView(view), requestTimeout, cancellationToken)).ConfigureAwait(false);
-        return path.Select(Register).ToArray();
-    }
-
-    public async Task<ElementPropertiesResult> GetPropertiesAsync(string elementId, CancellationToken cancellationToken)
-    {
-        var element = Resolve(elementId);
-        var result = await ForgetIfStale(elementId,
-            driver.GetPropertiesAsync(element, requestTimeout, cancellationToken)).ConfigureAwait(false);
+        var result = await driver.GetPropertiesAsync(handle, requestTimeout, cancellationToken).ConfigureAwait(false);
         return new ElementPropertiesResult
         {
             Properties = result.Properties
@@ -79,6 +52,18 @@ public sealed class UiaElementService(UiaDriver driver, ElementRegistry registry
             Patterns = result.Patterns,
         };
     }
+
+    public async Task<InspectedNode?> FromPointAsync(int x, int y, CancellationToken cancellationToken) =>
+        await driver.ElementFromPointAsync(x, y, _hoverTimeout, cancellationToken).ConfigureAwait(false) is { } located ? Inspected(located) : null;
+
+    public InspectedNode FromSelectorNode(INode node) =>
+        node is UiaNode uia ? Inspected(uia.Element) : throw new ArgumentException($"Not a UIA node: {node?.GetType().Name ?? "null"}.", nameof(node));
+
+    public async Task<INode> ToSelectorNodeAsync(object handle, CancellationToken cancellationToken) =>
+        new UiaNode(await driver.DescribeAsync(handle, requestTimeout, cancellationToken).ConfigureAwait(false));
+
+    public async Task<InspectedNode?> FromNativeWindowAsync(long windowHandle, CancellationToken cancellationToken) =>
+        await driver.ElementFromHandleAsync((nint)windowHandle, requestTimeout, cancellationToken).ConfigureAwait(false) is { } located ? Inspected(located) : null;
 
     internal static NodeSummary ToNodeSummary(string elementId, UiaElementInfo info) => new()
     {
@@ -102,6 +87,12 @@ public sealed class UiaElementService(UiaDriver driver, ElementRegistry registry
         _ => UiaTreeView.Control,
     };
 
+    private static InspectedNode Inspected(LocatedElement located) => new(
+        located.IdentityKey,
+        located.NativeElement,
+        ToNodeSummary("", located.Info),
+        located.NativeElement is UiaElementHandle handle ? handle.WindowHandle : 0);
+
     private static PropertyValueType ToValueType(UiaValueKind kind) => kind switch
     {
         UiaValueKind.String => PropertyValueType.String,
@@ -112,27 +103,4 @@ public sealed class UiaElementService(UiaDriver driver, ElementRegistry registry
         UiaValueKind.Enum => PropertyValueType.Enum,
         _ => PropertyValueType.Other,
     };
-
-    private NodeSummary Register(LocatedElement located) =>
-        ToNodeSummary(registry.Register(located.IdentityKey, located.NativeElement), located.Info);
-
-    private object Resolve(string elementId) =>
-        registry.TryGet(elementId, out var element) && element is not null
-            ? element
-            : throw new ElementStaleException(
-                $"Unknown or expired elementId '{elementId}'. Ids are valid only while the element exists and the daemon runs; query the tree again.");
-
-    /// <summary>A vanished element is removed from the registry right away, so later calls fail fast.</summary>
-    private async Task<T> ForgetIfStale<T>(string elementId, Task<T> call)
-    {
-        try
-        {
-            return await call.ConfigureAwait(false);
-        }
-        catch (ElementStaleException)
-        {
-            registry.Remove(elementId);
-            throw;
-        }
-    }
 }

@@ -37,7 +37,8 @@ public sealed class UiaElementHandle
 
     public WorkerLane Lane { get; }
 
-    internal nint WindowHandle { get; }
+    /// <summary>The element's own <c>NativeWindowHandle</c> (0 if it has none); S14: attach point of foreign drivers.</summary>
+    public nint WindowHandle { get; }
 }
 
 /// <param name="Elements">Hits in document order.</param>

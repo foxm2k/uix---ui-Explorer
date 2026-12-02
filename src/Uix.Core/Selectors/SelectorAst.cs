@@ -41,9 +41,18 @@ public enum FilterOp
 
     /// <summary><c>~=</c>: similarity score at least the threshold (SPEC-PHASE2 §4.2, <see cref="FuzzySimilarity"/>).</summary>
     Fuzzy,
+
+    /// <summary>
+    /// <c>[key]</c> without operator: the element has the attribute, even with an empty value (SPEC-PHASE3 §4.4). Absent means
+    /// <see cref="Drivers.INode.GetAttribute"/> returns <c>null</c>; the value of the filter is always empty.
+    /// </summary>
+    Exists,
 }
 
-/// <summary>One <c>key op "value" [threshold] [i]</c> filter. <see cref="Key"/> is an open string (driver vocabulary).</summary>
+/// <summary>
+/// One <c>key op "value" [threshold] [i]</c> filter, or a presence filter <c>[key]</c> (<see cref="FilterOp.Exists"/>, empty value).
+/// <see cref="Key"/> is an open string (driver vocabulary), possibly with a namespace (<c>attr.data-testid</c>).
+/// </summary>
 /// <param name="Threshold">Only for <see cref="FilterOp.Fuzzy"/>: the written threshold, <c>null</c> = default 0.8.</param>
 /// <param name="OpSpan">Position of the operator (e.g. for the <see cref="DiagnosticCodes.FuzzyLooksLikeRegex"/> warning).</param>
 public sealed record Filter(

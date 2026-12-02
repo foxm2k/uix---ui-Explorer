@@ -24,8 +24,13 @@ import { summary, type FakeElement, type FakeRect } from './fakeDaemon.ts';
 
 const KNOWN_KEYS = ['aid', 'name', 'labeledby', 'class', 'fw', 'process'];
 
-const OP_TEXT: Record<FilterOp, string> = { eq: '=', ne: '!=', regex: '=~', contains: '*=', prefix: '^=', suffix: '$=', fuzzy: '~=' };
-const OP_BY_TEXT = new Map(Object.entries(OP_TEXT).map(([op, text]) => [text, op as FilterOp]));
+// `exists` (presence filter `[key]`, S14) has no operator text; the fake parser never produces it.
+const OP_TEXT: Record<FilterOp, string> = { eq: '=', ne: '!=', regex: '=~', contains: '*=', prefix: '^=', suffix: '$=', fuzzy: '~=', exists: '' };
+const OP_BY_TEXT = new Map(
+  Object.entries(OP_TEXT)
+    .filter(([, text]) => text !== '')
+    .map(([op, text]) => [text, op as FilterOp]),
+);
 
 /** Spatial pseudo-classes (SPEC-PHASE2 §4.1) ↔ model relations. */
 export const RELATION_TEXT: Record<SpatialRelation, string> = { rightOf: 'right-of', leftOf: 'left-of', above: 'above', below: 'below', near: 'near' };
@@ -331,6 +336,8 @@ function filterMatches(element: FakeElement, filter: FakeFilter): boolean {
       return new RegExp(filter.value, filter.ci ? 'i' : '').test(attributeValue(element, filter.key));
     case 'fuzzy':
       return similarity(value.trim(), wanted.trim()) >= (filter.threshold ?? 0.8);
+    case 'exists':
+      return value !== '';
   }
 }
 
@@ -591,6 +598,10 @@ export function fakeSelectorBuild(model: SelectorModel): SelectorBuildResult {
     const filters = segment.attributes
       .filter((a) => a.included)
       .map((a) => {
+        if (a.op === 'exists') {
+          return a.key;
+        }
+
         const threshold = a.op === 'fuzzy' && a.threshold !== undefined && a.threshold !== 0.8 ? ` ${String(a.threshold)}` : '';
         return `${a.key}${OP_TEXT[a.op]}"${a.value.replace(/(["\\])/g, '\\$1')}"${threshold}${a.caseInsensitive ? ' i' : ''}`;
       });

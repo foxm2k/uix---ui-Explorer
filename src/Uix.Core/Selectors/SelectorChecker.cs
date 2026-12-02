@@ -4,9 +4,11 @@ using Uix.Core.Drivers;
 namespace Uix.Core.Selectors;
 
 /// <summary>
-/// Semantic checks (SPEC §5.2): every <c>tech</c> must have a driver and v1 must not switch technology; the driver
-/// checks its vocabulary (unknown role → warning, unknown key → error); <c>=~</c> values must be valid .NET regexes;
-/// <c>~=</c> values that look like a regex get a <see cref="DiagnosticCodes.FuzzyLooksLikeRegex"/> warning.
+/// Semantic checks (SPEC §5.2, SPEC-PHASE3 §4.2): every <c>tech</c> must have a driver; a switch is allowed only where the new
+/// driver can attach to the previous tech (<see cref="IDriver.CanAttachTo"/>), a driver that is not ready gives
+/// <see cref="DiagnosticCodes.TechUnavailable"/>, and spatial anchors stay in the tech of their segment. The driver checks its
+/// vocabulary (unknown role → warning, unknown key → error); <c>=~</c> values must be valid .NET regexes; <c>~=</c> values that
+/// look like a regex get a <see cref="DiagnosticCodes.FuzzyLooksLikeRegex"/> warning.
 /// </summary>
 public static class SelectorChecker
 {
@@ -17,16 +19,19 @@ public static class SelectorChecker
         ArgumentNullException.ThrowIfNull(ast);
         ArgumentNullException.ThrowIfNull(drivers);
         var diagnostics = new List<SelectorDiagnostic>();
-        CheckSteps(ast.Steps, drivers, drivers.DefaultTech, diagnostics);
+        CheckSteps(ast.Steps, drivers, drivers.DefaultTech, anchor: false, diagnostics);
         return diagnostics.OrderBy(d => d.Span.Start).ThenBy(d => d.Span.End).ToArray();
     }
 
-    /// <summary>Checks the steps of a selector or of an anchor (whose first segment inherits the tech of its carrier).</summary>
-    private static void CheckSteps(IReadOnlyList<Step> steps, DriverRegistry drivers, string inherited, List<SelectorDiagnostic> diagnostics)
+    /// <summary>
+    /// Checks the steps of a selector or of a spatial anchor (<paramref name="anchor"/>: its first segment inherits the tech of
+    /// its carrier, which it must not leave). The first segment of a selector may name any tech (it starts at that driver's root).
+    /// </summary>
+    private static void CheckSteps(IReadOnlyList<Step> steps, DriverRegistry drivers, string inherited, bool anchor, List<SelectorDiagnostic> diagnostics)
     {
-        foreach (var step in steps)
+        for (var i = 0; i < steps.Count; i++)
         {
-            var segment = step.Segment;
+            var segment = steps[i].Segment;
             var tech = segment.Tech ?? inherited;
             var techSpan = segment.TechSpan ?? segment.RoleSpan;
             if (!drivers.TryGet(tech, out var driver))
@@ -36,10 +41,22 @@ public static class SelectorChecker
             }
             else
             {
-                if (!string.Equals(tech, inherited, StringComparison.OrdinalIgnoreCase))
+                var switched = !CrossTech.SameTech(tech, inherited);
+                if (switched && anchor)
                 {
                     diagnostics.Add(SelectorDiagnostic.Error(DiagnosticCodes.UnsupportedTech,
-                        $"Switching from '{inherited}' to '{tech}' within a selector is reserved for Phase 3 (SPEC §5.3).", techSpan));
+                        $"A spatial anchor stays in the technology of its segment ('{inherited}'); '{tech}::' is not allowed here.", techSpan));
+                }
+                else if (switched && i > 0 && !driver.CanAttachTo(inherited))
+                {
+                    diagnostics.Add(SelectorDiagnostic.Error(DiagnosticCodes.UnsupportedTech,
+                        $"Switching from '{inherited}' to '{tech}' is not supported: '{tech}' content cannot be found below '{inherited}' elements.", techSpan));
+                }
+
+                if (segment.Tech is not null && driver.Availability is { IsReady: false } availability)
+                {
+                    diagnostics.Add(SelectorDiagnostic.Error(DiagnosticCodes.TechUnavailable,
+                        $"The '{driver.Tech}' driver is not available: {availability.Reason}", techSpan));
                 }
 
                 diagnostics.AddRange(driver.Check(segment));
@@ -59,12 +76,13 @@ public static class SelectorChecker
                     "'~=' compares by similarity, but the value looks like a regular expression. Did you mean '=~'?", filter.OpSpan));
             }
 
-            inherited = drivers.TryGet(tech, out _) ? tech.ToLowerInvariant() : inherited;
+            // Inside an anchor the carrier's tech stays in force even after a (reported) foreign prefix.
+            inherited = !anchor && drivers.TryGet(tech, out _) ? tech.ToLowerInvariant() : inherited;
             foreach (var pseudo in segment.Anchors)
             {
-                if (pseudo.Anchor is { } anchor)
+                if (pseudo.Anchor is { } anchorAst)
                 {
-                    CheckSteps(anchor.Steps, drivers, inherited, diagnostics);
+                    CheckSteps(anchorAst.Steps, drivers, inherited, anchor: true, diagnostics);
                 }
             }
         }

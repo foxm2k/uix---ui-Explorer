@@ -4,16 +4,18 @@ namespace Uix.Daemon.Elements;
 
 internal static class NodeLabels
 {
-    /// <summary>Overlay label <c>role · name</c> (falls back to aid/class), single line, at most 60 characters of detail.</summary>
+    /// <summary>Overlay label <c>role · name</c> (falls back to aid/class; other techs first: <c>java · button · OK</c>), single line, at most 60 characters of detail.</summary>
     public static string For(NodeSummary node)
     {
+        // Elements of other drivers name their tech first (SPEC-PHASE3 §3.5): "java · button · OK".
+        var role = string.Equals(node.Tech, "uia", StringComparison.OrdinalIgnoreCase) ? node.Role : $"{node.Tech} · {node.Role}";
         var detail = node.Name ?? node.AutomationId ?? node.ClassName;
         if (string.IsNullOrWhiteSpace(detail))
         {
-            return node.Role;
+            return role;
         }
 
         detail = detail.ReplaceLineEndings(" ");
-        return $"{node.Role} · {(detail.Length > 60 ? detail[..57] + "…" : detail)}";
+        return $"{role} · {(detail.Length > 60 ? detail[..57] + "…" : detail)}";
     }
 }

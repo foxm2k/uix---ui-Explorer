@@ -1,6 +1,13 @@
 namespace Uix.Protocol.Dtos;
 
-public sealed record PickerStartParams;
+public sealed record PickerStartParams
+{
+    /// <summary>
+    /// Preferred driver while hovering (SPEC-PHASE3 §3.5, capability <c>multitech</c>): where it has no element, the picker shows
+    /// the UIA element. Absent = the router decides (a <c>primary</c> claim, else UIA).
+    /// </summary>
+    public string? Tech { get; init; }
+}
 
 public sealed record PickerCancelParams;
 

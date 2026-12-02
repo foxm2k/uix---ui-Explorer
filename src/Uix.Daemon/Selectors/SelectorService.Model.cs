@@ -67,26 +67,29 @@ public sealed partial class SelectorService
         }
 
         var node = await elements.ResolveNodeAsync(elementId, cancellationToken).ConfigureAwait(false);
-        var driver = elements.Drivers.TryGet(node.Tech, out var d) ? d : throw new SelectorTargetException($"No driver for tech '{node.Tech}'.");
+        if (!elements.Drivers.TryGet(node.Tech, out _))
+        {
+            throw new SelectorTargetException($"No driver for tech '{node.Tech}'.");
+        }
+
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         budget.CancelAfter(timeout);
-        IReadOnlyList<INode> path;
+        IReadOnlyList<INode> chain;
         try
         {
-            path = await driver.GetPathAsync(node, budget.Token).ConfigureAwait(false);
+            // Across technologies: host path to the attach point, then the foreign path (SPEC-PHASE3 §5.1).
+            (_, chain) = await CrossTech.GetChainAsync(node, elements.Drivers, budget.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             throw new SelectorTimeoutException($"Reading the element's ancestors took longer than {timeout.TotalMilliseconds:0} ms.");
         }
-
-        if (path.Count < 2)
+        catch (UnaddressableElementException ex)
         {
-            throw new SelectorTargetException("The root element itself cannot be addressed by a selector.");
+            throw new SelectorTargetException(ex.Message);
         }
 
-        var chain = path.Skip(1).ToArray();
-        var empty = SelectorModelMapper.Create(chain, driver);
+        var empty = SelectorModelMapper.Create(chain, elements.Drivers);
         var analysis = SelectorEngine.Analyze(text, elements.Drivers);
         if (analysis.Ast is not { } ast || !analysis.Ok)
         {
@@ -94,7 +97,7 @@ public sealed partial class SelectorService
             return new SelectorModelResult { Model = ToDto(empty, chain), Diagnostics = analysis.Diagnostics.Select(ToDto).ToArray() };
         }
 
-        var (model, findings) = SelectorModelMapper.Map(ast, chain, empty, driver);
+        var (model, findings) = SelectorModelMapper.Map(ast, chain, empty, elements.Drivers);
         return new SelectorModelResult
         {
             Model = ToDto(model, chain),
@@ -222,6 +225,7 @@ public sealed partial class SelectorService
         CoreFilterOp.StartsWith => FilterOp.Prefix,
         CoreFilterOp.EndsWith => FilterOp.Suffix,
         CoreFilterOp.Fuzzy => FilterOp.Fuzzy,
+        CoreFilterOp.Exists => FilterOp.Exists,
         _ => throw new ArgumentOutOfRangeException(nameof(op), op, null),
     };
 
@@ -234,6 +238,7 @@ public sealed partial class SelectorService
         FilterOp.Prefix => CoreFilterOp.StartsWith,
         FilterOp.Suffix => CoreFilterOp.EndsWith,
         FilterOp.Fuzzy => CoreFilterOp.Fuzzy,
+        FilterOp.Exists => CoreFilterOp.Exists,
         _ => throw new ArgumentOutOfRangeException(nameof(op), op, null),
     };
 }

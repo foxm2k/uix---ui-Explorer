@@ -64,13 +64,15 @@ internal static class ElementCommands
         var x = new Argument<int>("x") { Description = "Physical screen x." };
         var y = new Argument<int>("y") { Description = "Physical screen y." };
         var json = CliOutput.JsonOption();
+        var tech = new Option<string?>("--tech") { Description = "Only an element of this driver (e.g. java, cdp); default: UIA or the driver that owns the window." };
         var command = new Command("at", "Print the element at a physical screen point (element.fromPoint), without hooks.");
         command.Arguments.Add(x);
         command.Arguments.Add(y);
         command.Options.Add(json);
+        command.Options.Add(tech);
         command.SetAction((parse, ct) => CliOutput.RunAsync("at", async (client, token) =>
         {
-            var result = await client.ElementFromPointAsync(parse.GetValue(x), parse.GetValue(y), token);
+            var result = await client.ElementFromPointAsync(parse.GetValue(x), parse.GetValue(y), parse.GetValue(tech), token);
             Console.Out.WriteLine(parse.GetValue(json) ? CliOutput.Json(result) : CliOutput.Describe(result.Node));
             return CliOutput.ExitOk;
         }, ct));

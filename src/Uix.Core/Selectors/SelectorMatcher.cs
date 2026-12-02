@@ -84,10 +84,23 @@ public static class SelectorMatcher
             }
             else
             {
-                await run.ChildrenAsync(contexts, nesting).ConfigureAwait(false);
+                // Across a tech switch the children come from entry roots: placing them by the hosts' nesting would need the
+                // hosts' paths in the new driver, so they stay per host, one after the other (SPEC-PHASE3 §4.2).
+                var crossing = contexts.Any(c => !CrossTech.SameTech(c.Tech, step.Driver.Tech));
+                await run.ChildrenAsync(contexts, crossing ? null : nesting).ConfigureAwait(false);
             }
 
             anchorCounts.Add(run.AnchorCounts);
+
+            // Once per evaluation: anchors of the same segment cross the same way and would only repeat it.
+            if (run.Crossed && run.EntryRoots == 0 && !diagnostics.Any(d => d.Code == DiagnosticCodes.NoForeignContent))
+            {
+                var segment = step.Segment;
+                diagnostics.Add(SelectorDiagnostic.Warning(DiagnosticCodes.NoForeignContent,
+                    $"No {step.Driver.Tech} content was found below the matches of the previous segment" +
+                    (step.Driver.Availability.Reason is { } hint ? $" ({hint})." : "."),
+                    segment.TechSpan ?? segment.RoleSpan));
+            }
 
             if (run.Skipped.Count > 0)
             {
@@ -124,6 +137,12 @@ public static class SelectorMatcher
         public List<INode> Next { get; } = [];
 
         public List<string> Skipped { get; } = [];
+
+        /// <summary>At least one context belonged to another tech (the search went through entry roots).</summary>
+        public bool Crossed { get; private set; }
+
+        /// <summary>Entry roots found below crossed contexts.</summary>
+        public int EntryRoots { get; private set; }
 
         /// <summary>Per spatial pseudo-class: anchors found, summed over the contexts.</summary>
         public int[] AnchorCounts { get; } = new int[step.Anchors.Count];
@@ -278,7 +297,10 @@ public static class SelectorMatcher
         public async Task DescendantsAsync(IReadOnlyList<INode> contexts, IReadOnlyList<int>? nesting)
         {
             // Without :nth the descendants of a nested context are a subset of its container's: search outer contexts only.
-            var skipNested = step.Segment.Nth is null && nesting is not null;
+            // Not across a tech switch: an outer host without its own window may have no entry roots although a nested
+            // host (e.g. a WebView2 pane inside a windowless WPF pane) has some (review S14); duplicates are de-duplicated.
+            var crossing = contexts.Any(c => !CrossTech.SameTech(c.Tech, step.Driver.Tech));
+            var skipNested = step.Segment.Nth is null && nesting is not null && !crossing;
             var searched = 0;
             var disjoint = true;
             for (var i = 0; i < contexts.Count && !Full; i++)
@@ -402,7 +424,10 @@ public static class SelectorMatcher
 
         private async Task<FindResult> FindAsync(INode context)
         {
-            var found = await step.Driver.FindAsync(context, step.Segment, step.Combinator, cancellationToken).ConfigureAwait(false);
+            var (found, crossed, entryRoots) = await CrossTech.FindAsync(step.Driver, context, step.Segment, step.Combinator, null, cancellationToken)
+                .ConfigureAwait(false);
+            Crossed |= crossed;
+            EntryRoots += entryRoots;
             Skipped.AddRange(found.Skipped);
             return found;
         }
@@ -514,9 +539,10 @@ public static class SelectorMatcher
                 throw new NotSupportedException($"No driver for tech '{tech}'.");
             }
 
-            if (!string.Equals(tech, inherited, StringComparison.OrdinalIgnoreCase))
+            // The first segment may start at any driver's root; later switches need a driver that attaches (SPEC-PHASE3 §4.2).
+            if (plan.Count > 0 && !CrossTech.SameTech(tech, inherited) && !driver.CanAttachTo(inherited))
             {
-                throw new NotSupportedException($"Switching from '{inherited}' to '{tech}' is reserved for Phase 3 (SPEC §5.3).");
+                throw new NotSupportedException($"Switching from '{inherited}' to '{tech}' is not supported.");
             }
 
             plan.Add(new CompiledStep(step, driver, options));
@@ -584,9 +610,9 @@ public static class SelectorMatcher
         var plan = new List<CompiledStep>(anchor.Steps.Count);
         foreach (var step in anchor.Steps)
         {
-            if (step.Segment.Tech is { } tech && !string.Equals(tech, driver.Tech, StringComparison.OrdinalIgnoreCase))
+            if (step.Segment.Tech is { } tech && !CrossTech.SameTech(tech, driver.Tech))
             {
-                throw new NotSupportedException($"Switching from '{driver.Tech}' to '{tech}' is reserved for Phase 3 (SPEC §5.3).");
+                throw new NotSupportedException($"A spatial anchor stays in the technology of its segment ('{driver.Tech}'), not '{tech}'.");
             }
 
             plan.Add(new CompiledStep(step, driver, options));
@@ -627,6 +653,11 @@ public static class SelectorMatcher
 
         public bool Matches(INode node, List<SelectorDiagnostic> diagnostics)
         {
+            if (_filter.Op == FilterOp.Exists)
+            {
+                return node.GetAttribute(_key) is not null;
+            }
+
             var value = node.GetAttribute(_key) ?? string.Empty;
             return _filter.Op switch
             {

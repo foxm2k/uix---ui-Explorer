@@ -205,6 +205,12 @@ public sealed class McpServerTests : IAsyncDisposable
         var point = await client.CallToolAsync("uix_element_from_point", new JsonObject { ["x"] = 5, ["y"] = 250 }, ct: Ct);
         Assert.Contains("Element at 5,250:\ne:102 button \"Element 2\"", point.Text);
 
+        // S14: an explicit driver that the daemon does not have is a tool error with a hint.
+        var foreign = await client.CallToolAsync("uix_element_from_point", new JsonObject { ["x"] = 5, ["y"] = 250, ["tech"] = "java" }, ct: Ct);
+        Assert.True(foreign.IsError);
+        Assert.Contains("UnsupportedTech", foreign.Text);
+        Assert.Contains("omit 'tech'", foreign.Text);
+
         var generated = await client.CallToolAsync("uix_selector_generate", new JsonObject { ["elementId"] = "e:101" }, ct: Ct);
         Assert.False(generated.IsError, generated.Text);
         Assert.StartsWith("Selector for e:101 (unique, validated):", generated.Text);

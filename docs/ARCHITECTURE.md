@@ -345,7 +345,7 @@ mit derselben Hash-Kopfzeile; `--check` und `PythonClientContractTests` decken a
                                         │ ElementRegistry: e:N → (tech, identity, Handle, NativeWindow)
                                         │ ClaimCache: HWND → Claims der Fremdtreiber (primary/supplement, Stitching ja/nein)
                                         │ IWindowProbe (Platform): WindowFromPoint, Fenster-Vorfahren, Klasse, PID, IsWindow
-                                        ├─► IInspectionDriver "uia"  (UiaInspectionDriver, ehemals UiaElementService)
+                                        ├─► IInspectionDriver "uia"  (UiaInspectionDriver; UiaElementService = Router mit UIA als Host)
                                         └─► IInspectionDriver "cdp" | "msaa" | "java" | Fakes (Tests)
 ```
 - `IInspectionDriver` (Daemon) adaptiert einen Treiber für Baum, Properties, Hit-Test und Registrierung: Wurzel, Kinder, Pfad ab der
@@ -429,7 +429,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S12a Anker: Engine, Protokoll, CLI, Generator** | `INode`-Rechteck, Anker-Pseudos in Parser/Matcher (Abstandssortierung, Warnungen), UIA-Key `labeledby`, Generator-Schritt 4b, `selector.anchor`, `SegmentResult.anchors`, `uix validate`-Ausgabe, Tokenizer, Formular in den TestApps | Core-Tests (`FakeTree` mit Rechtecken), Driver-/CLI-Desktop-Tests, AK3-Audit; AK-A1 |
 | ✅ | **S12b Anker: Inspector** | Anker im Attribut-Panel, „Pick anchor“ über `selector.anchor`, Anker-Zählung im Validate-Ergebnis | Vitest gegen `fakeDaemon`, Inspector-Desktop-Test mit Fake-Picker; AK-A2 |
 | ✅ | **S13 Python-Client** | `python/` (`uix-client`, Import `uix`), Codegen in `tools/SchemaExport`, `ctypes`-Overlapped-Pipe, Autostart, typisierte Exceptions, `$/cancelRequest`, `wait_for`/`wait_for_gone`, opt-in `uix.pytest` | `unittest` gegen `TestDaemon` und TestApp (aus .NET-Tests gestartet), Contract-Test der generierten Typen; AK-P1, AK-P2 |
-| ⬜ | **S14 Router & Core (Phase 3)** | Tech-Wechsel in Checker/Matcher (`AttachAsync`, `CrossTech`), Namensräume, `[key]`/`FilterOp.exists`, Generator/Modell über Tech-Grenzen; `IInspectionDriver`, `RoutedElementService`, Registry `(tech, identity)` mit Freigabe, Claims, Stitching, Picker-Übergabe, `driverStatus`, `fromPoint`/`picker.start { tech }`, `alternateTechs`; Schema-Export TS + Python, MCP-Argumente | Core-Tests gegen `FakeTree` mit zwei Techs, Daemon-Tests mit Fakes, Desktop: echtes UIA + `FakeForeignDriver` auf einem HWND der WinForms-TestApp; AK-T1, AK-T2 |
+| ✅ | **S14 Router & Core (Phase 3)** | Tech-Wechsel in Checker/Matcher (`AttachAsync`, `CrossTech`), Namensräume, `[key]`/`FilterOp.exists`, Generator/Modell über Tech-Grenzen; `IInspectionDriver`, `RoutedElementService`, Registry `(tech, identity)` mit Freigabe, Claims, Stitching, Picker-Übergabe, `driverStatus`, `fromPoint`/`picker.start { tech }`, `alternateTechs`; Schema-Export TS + Python, MCP-Argumente | Core-Tests gegen `FakeTree` mit zwei Techs, Daemon-Tests mit Fakes, Desktop: echtes UIA + `FakeForeignDriver` auf einem HWND der WinForms-TestApp; AK-T1, AK-T2 |
 | ⬜ | **S15 Chromium/CDP** | `Uix.Driver.Cdp`: CDP-Client, Discovery, DOM/Shadow/Frames/OOPIF, `attr.*`, Koordinaten, Allowlist | Edge-Fixture (eigenes Profil, `--app`, `--remote-debugging-port=0`), lokale Testseite, UIA als Vergleichswert; AK-C1…C3 |
 | ⬜ | **S16 MSAA/IA2** | `Uix.Driver.Msaa`, generischer `WorkerPool` mit STA, IA2 per `[GeneratedComInterface]`, `Uix.TestApp.Msaa` | Desktop gegen die TestApp (prozessübergreifend über `ia2comproxy.dll`); AK-M1 |
 | ⬜ | **S17 Java Access Bridge** | `Uix.Driver.Java` hinter `IJabApi`, Message-Loop-Thread, Claims für `SunAwt*`, DPI-Kalibrierung, Diagnosen | `FakeJab` (mit Leck-Zählung), Swing-TestApp per `javac` (übersprungen ohne JDK), `-Dsun.java2d.uiScale=1.5`; AK-J1, AK-J2 |
@@ -449,6 +449,42 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   reines UIA. Keine neuen NuGet-Abhängigkeiten (CDP über .NET-Bordmittel, COM-Source-Generator, JAB per `NativeLibrary`). Uix startet
   oder konfiguriert nie Browser/JVMs; Tests aktivieren die Access Bridge pro JVM (System-Property), nie per `jabswitch`. Der manuelle
   Endtest von Phase 1–3 findet gesammelt am Ende statt.
+
+### Übergabe (Stand nach S14 · 2026-12-02)
+- **Stand:** S14 (Driver-Router und Multi-Tech-Selektoren, `docs/SPEC-PHASE3.md` §2–§5, §9) ist fertig und committet. Vorher liefen die
+  Probes (§14.3). Tests nach einem Clean-Build: `dotnet build` warnungsfrei, `tools/SchemaExport --check` aktuell, voller sequenzieller
+  Lauf nach den Review-Fixes 977 .NET-Tests grün, 0 übersprungen (zwei exakte Capability-Listen in `Uix.Cli.Tests` um `multitech`
+  ergänzt; auch der sonst wackelige Hänger-Timing-Test war in beiden vollen Läufen grün), Web (Vitest) 242, `npm run lint` sauber. Neu: `MultiTechSelectorTests` (Core, inkl. AK-T1 auf
+  Engine-Ebene), `MultiTechRoutingTests` (Router mit Fakes, RPC), `MultiTechDesktopTests` (AK-T2: echtes UIA, `FakeForeignDriver` am
+  Panel `ForeignHostPanel` der WinForms-TestApp, Picker-Übergabe über die Fake-Plattform, AK-T1 auf dem echten Desktop), CLI-/MCP-Tests
+  für `tech`. Bekannt: `PngEncoderTests.Full_hd_encodes_within_the_budget` reißt sein Zeitbudget gelegentlich unter paralleler Last
+  (isoliert grün, von S14 unberührt).
+  Review per Sub-Agent gegen `CLAUDE.md`/`SPEC-PHASE3.md`: keine Regression ohne `tech::`; behoben (je mit Regressionstest): (1) die
+  Registry gab ein *wiedergefundenes* Handle frei, weil der Router jedes Mal einen neuen Wrapper übergab – jetzt Wertgleichheit
+  (Blocker für JAB/COM ab S16/S17); (2) die negative Claim-Antwort eines Treibers verfiel nie, sobald ein anderer Treiber das Fenster
+  beanspruchte – jetzt Ablauf pro Treiber; (3) nur unerreichbare Einstiegswurzeln ergaben zusätzlich `NoForeignContent` – jetzt nur
+  `PartialResult`; (4) `>>` über die Grenze übersprang verschachtelte Hosts, obwohl ein äußerer Host ohne eigenes Fenster keine
+  Einstiegswurzeln hat (WebView2 in einem fensterlosen WPF-Pane) – über eine Grenze wird jetzt jeder Host durchsucht; (5) ein
+  treibereigener Timeout (`TaskCanceledException`) umging den UIA-Fallback – Filter jetzt auf den Abbruch des Aufrufers;
+  (6) `ElementFromHandleAsync` normalisiert auf die Control View wie der Hit-Test; (7) `alternateTechs` nennt nur bereite Treiber.
+- **Entscheidungen S14:** (a) **Kreuzung in der Suche, nicht in den Kontexten:** `CrossTech.FindAsync` holt pro Host die
+  Einstiegswurzeln (`AttachAsync`) und sucht darunter; Kontexte bleiben die Hosts (`:nth` pro Host, Anker erben den Fremd-Tech und
+  kreuzen genauso). Bei `>` über die Grenze ist die Verschachtelung unbekannt (Treffer pro Host nacheinander). (b) **Einstiegswurzeln**
+  sind im Baum sichtbar, in Selektoren transparent und nicht adressierbar; die Generator-Kette ist Host-Pfad bis zum Andockpunkt plus
+  Fremdpfad ohne Wurzeln, deshalb passt `andockpunkt > tech::kind` zur `>`-Semantik. (c) **`[key]`** prüft `GetAttribute(key) is not
+  null`; UIA meldet leere Werte als `null`, das Modell bietet leere Namensraum-Attribute als `exists` an. (d) **Router als
+  `IElementService`** (`RoutedElementService`, plattformneutral; `UiaElementService` ist der Router mit UIA als Host); Treiber hinter
+  `IInspectionDriver`, Fensterfakten hinter `IWindowProbe`; Claims gecacht (positive solange das Fenster mit gleicher PID/Klasse lebt,
+  negative 5 s); `ForgetIfStale` nimmt einen Delegaten (auch synchron werfende Treiber). (e) **`ElementStaleException`/
+  `ElementAccessDeniedException`** liegen jetzt in `Uix.Core.Drivers` (Fremdtreiber referenzieren `Uix.Driver.Uia` nicht).
+  (f) **`DaemonServerOptions` ohne `Drivers`:** `system.hello` leitet `drivers` (bereite) und `driverStatus` aus dem Element-Service ab.
+  (g) `uix.exe` registriert in S14 noch keinen Fremdtreiber; `FakeForeignDriver` gibt es nur in Tests.
+- **Offen nach S14:** (1) Manuell: `docs/manual-tests.md` S14-01/02. (2) Konfiguration (`config.json`, Treiberliste) kommt mit dem ersten
+  echten Fremdtreiber in S15. (3) `alternateTechs` wird nur bei Registrierung über Baum/Pfad/Hit-Test/Describe gesetzt, nicht bei
+  Selektor-Treffern (synchron, ohne Claims). (4) Für JAB (S17): eine Freigabe kann mit einem laufenden Aufruf auf dem alten Handle
+  konkurrieren – der Treiber braucht kanonische Handles bzw. Referenzzählung. (5) Die Normalisierung des Andockpunkts (Review (6)) ist
+  ohne reines Raw-View-Fenster in den TestApps nicht per Desktop-Test belegt. **Als Nächstes:** S15 Chromium/CDP (`Uix.Driver.Cdp`, `docs/SPEC-PHASE3.md` §6, Probe-Ergebnisse
+  §14.3, AK-C1…C3).
 
 ### Übergabe (Stand nach S13 · Phase 2 abgeschlossen · 2026-12-01)
 - **Stand:** S13 (Python-Client `uix-client`, §13, `docs/SPEC-PHASE2.md` §9/§9.6) ist fertig und committet; damit sind **alle Slices

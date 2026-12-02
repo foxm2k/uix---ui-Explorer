@@ -1,5 +1,6 @@
 using System.Drawing;
 using FlaUI.Core.AutomationElements;
+using Uix.Core.Drivers;
 using Uix.Platform.Windows;
 
 namespace Uix.Driver.Uia;
@@ -83,6 +84,38 @@ public sealed class UiaDriver : IDisposable
                 return IsExcluded(located) ? null : located;
             }
         }, timeout, cancellationToken);
+
+    /// <summary>
+    /// The Control-View element of a window handle (<c>ElementFromHandle</c> on the lane of the window's process; a raw-only
+    /// element is normalised to its nearest control-view ancestor), or <c>null</c> if the window is gone or belongs to an
+    /// excluded process. S14: the attach point of a foreign
+    /// driver's entry root (SPEC-PHASE3 §3.4).
+    /// </summary>
+    public async Task<LocatedElement?> ElementFromHandleAsync(nint windowHandle, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        var pid = WindowProbe.ProcessIdOf(windowHandle);
+        if (windowHandle == 0 || pid == 0 || _options.ExcludedProcessIds.Contains(pid))
+        {
+            return null;
+        }
+
+        try
+        {
+            return await RunAsync(WorkerLane.ForProcess(pid), ctx =>
+            {
+                using (ctx.ElementCache.Activate())
+                {
+                    // Normalised like hit tests: an attach point must be an element that control-view searches return (review S14).
+                    var element = ctx.Automation.FromHandle(windowHandle);
+                    return element is null ? null : Describe(ctx, NormalizeToControlView(ctx, element));
+                }
+            }, timeout, cancellationToken).ConfigureAwait(false);
+        }
+        catch (ElementStaleException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>The desktop root element (identical in every view).</summary>
     public Task<LocatedElement> GetRootAsync(TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>

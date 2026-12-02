@@ -26,10 +26,11 @@ public static class DaemonHost
 
     /// <summary>
     /// Feature flags reported by <c>system.hello</c> (S8: <c>pause</c> = F2 pause with <c>picker.paused</c>; S10: <c>screenshot</c> =
-    /// <c>element.screenshot</c>).
+    /// <c>element.screenshot</c>; S11 <c>fuzzy</c>; S12a <c>spatial</c>; S14 <c>multitech</c> = <c>tech::</c> switches, namespaces, <c>[key]</c>,
+    /// stitching and <c>driverStatus</c>).
     /// </summary>
     public static IReadOnlyList<string> Capabilities { get; } =
-        ["picker", "tree", "properties", "selectors", "highlight", "generator", "pause", "screenshot", "fuzzy", "spatial"];
+        ["picker", "tree", "properties", "selectors", "highlight", "generator", "pause", "screenshot", "fuzzy", "spatial", "multitech"];
 
     /// <summary>Capabilities of a daemon with the given backend: UIA2 adds <c>uia2</c>.</summary>
     public static IReadOnlyList<string> CapabilitiesFor(UiaAutomationKind automation) =>
@@ -74,9 +75,9 @@ public static class DaemonHost
         log.Info($"UI Automation backend: {(options.Automation == UiaAutomationKind.Uia2 ? "UIA2 (managed)" : "UIA3 (COM)")}, one worker lane per target process");
 
         var registry = new ElementRegistry();
-        var serverOptions = new DaemonServerOptions(pipeName, ServerVersion, [UiaDriver.TechName], CapabilitiesFor(options.Automation));
+        var serverOptions = new DaemonServerOptions(pipeName, ServerVersion, CapabilitiesFor(options.Automation));
         await using var server = new DaemonServer(
-            serverOptions, new WindowsPickerPlatform(ui, overlay), new UiaElementService(driver, registry), log,
+            serverOptions, new WindowsPickerPlatform(ui, overlay), new UiaElementService(driver, registry, log: log), log,
             new WindowsHighlightPlatform(highlightPool), new WindowsScreenCapturePlatform());
 
         var run = server.RunAsync(cancellationToken);

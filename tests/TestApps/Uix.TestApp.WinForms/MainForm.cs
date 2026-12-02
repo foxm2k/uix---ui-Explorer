@@ -54,7 +54,11 @@ internal sealed class MainForm : Form
         tree.Nodes.Add("Archiv");
         documents.Expand();
 
-        Controls.AddRange([intro, ok, counter, nameLabel, nameBox, newsletter, mode, items, tree]);
+        // S14: an empty panel with its own window handle, the attach point of the fake foreign driver in multi-tech tests
+        // (stands in for a browser's render widget or a Java canvas).
+        var foreignHost = new Panel { Name = "ForeignHostPanel", Location = new Point(300, 40), Size = new Size(128, 128), BorderStyle = BorderStyle.FixedSingle };
+
+        Controls.AddRange([intro, ok, counter, nameLabel, nameBox, newsletter, mode, items, tree, foreignHost]);
     }
 
     protected override CreateParams CreateParams

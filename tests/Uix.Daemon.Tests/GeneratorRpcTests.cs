@@ -20,7 +20,7 @@ public sealed class GeneratorRpcTests : IAsyncDisposable
 
     public GeneratorRpcTests()
     {
-        _server = new DaemonServer(new DaemonServerOptions(_pipe, "9.9.9-test", ["uia"], ["generator"]), new FakePickerPlatform(), _elements);
+        _server = new DaemonServer(new DaemonServerOptions(_pipe, "9.9.9-test", ["generator"]), new FakePickerPlatform(), _elements);
         _run = _server.RunAsync(CancellationToken.None);
     }
 

@@ -15,7 +15,7 @@ internal sealed class TestDaemon : IAsyncDisposable
     {
         PipeName = pipeName ?? $"uix.test.{Guid.NewGuid():N}";
         Server = new DaemonServer(
-            new DaemonServerOptions(PipeName, "9.9.9-test", ["uia"], screenshots ? ["picker", "tree", "fuzzy", "spatial", "screenshot"] : ["picker", "tree", "fuzzy", "spatial"]),
+            new DaemonServerOptions(PipeName, "9.9.9-test", screenshots ? ["picker", "tree", "fuzzy", "spatial", "screenshot"] : ["picker", "tree", "fuzzy", "spatial"]),
             Platform, Elements, new TextWriterLog(TextWriter.Synchronized(_log)), capture: screenshots ? Screen : null);
         _run = Server.RunAsync(CancellationToken.None);
     }

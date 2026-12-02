@@ -213,7 +213,7 @@ public class SerializationContractTests
             """{"segments":[{"elementId":"e:2","included":true,"tech":"uia","role":"window","attributes":[{"key":"aid","op":"eq","value":"Main","included":true,"caseInsensitive":false}]},""" +
             """{"elementId":"e:9","included":false,"tech":"uia","role":"button","nth":2,"attributes":[{"key":"aid","op":"regex","value":"x","included":false,"caseInsensitive":true,"volatile":true}]}]}""",
             Json(model));
-        Assert.Equal(["eq", "ne", "regex", "contains", "prefix", "suffix", "fuzzy"], Enum.GetValues<FilterOp>().Select(v => Json(v).Trim('"')));
+        Assert.Equal(["eq", "ne", "regex", "contains", "prefix", "suffix", "fuzzy", "exists"], Enum.GetValues<FilterOp>().Select(v => Json(v).Trim('"')));
         Assert.Throws<JsonException>(() => Parse<ModelAttribute>("""{"key":"aid","op":"equals","value":"x","included":true,"caseInsensitive":false}"""));
         Assert.Throws<JsonException>(() => Parse<ModelSegment>("""{"included":true,"tech":"uia","role":"window","attributes":[]}"""));
     }

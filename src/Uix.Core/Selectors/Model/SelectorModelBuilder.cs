@@ -59,7 +59,9 @@ public static class SelectorModelBuilder
             var combinator = previous == i - 1 ? Combinator.Child : Combinator.Descendant;
             var filters = segment.Attributes
                 .Where(a => a.Included)
-                .Select(a => new Filter(a.Key, a.Op, a.Value, a.CaseInsensitive, default, default, default, a.Op == FilterOp.Fuzzy ? a.Threshold : null))
+                .Select(a => a.Op == FilterOp.Exists
+                    ? new Filter(a.Key, FilterOp.Exists, "", false, default, default, default)
+                    : new Filter(a.Key, a.Op, a.Value, a.CaseInsensitive, default, default, default, a.Op == FilterOp.Fuzzy ? a.Threshold : null))
                 .ToArray();
             var tech = string.Equals(segment.Tech, inheritedTech, StringComparison.OrdinalIgnoreCase) ? null : segment.Tech;
             var spatial = segment.Anchors?.Where(a => a.Included).Select(ToPseudo).ToArray();

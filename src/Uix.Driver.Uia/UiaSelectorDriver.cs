@@ -20,6 +20,8 @@ public sealed class UiaNode(LocatedElement element) : INode
 
     public bool IsOffscreen => Element.Info.IsOffscreen;
 
+    public long NativeWindow => Element.NativeElement is UiaElementHandle handle ? handle.WindowHandle : 0;
+
     public string? GetAttribute(string key) => key switch
     {
         UiaVocabulary.AutomationId => Element.Info.AutomationId,
@@ -141,6 +143,10 @@ public sealed class UiaSelectorDriver(UiaDriver driver, TimeSpan? callTimeout = 
     }
 
     public IEnumerable<SelectorDiagnostic> Check(Segment segment) => Vocabulary.Check(segment, Tech);
+
+    /// <summary>Host side of SPEC-PHASE3 §3.4: the UIA element of a window handle (attach point of a foreign entry root).</summary>
+    public async ValueTask<INode?> FromNativeWindowAsync(long handle, CancellationToken cancellationToken) =>
+        await driver.ElementFromHandleAsync((nint)handle, callTimeout, cancellationToken).ConfigureAwait(false) is { } located ? new UiaNode(located) : null;
 
     public async ValueTask<INode> GetRootAsync(CancellationToken cancellationToken)
     {

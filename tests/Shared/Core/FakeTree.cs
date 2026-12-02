@@ -21,7 +21,32 @@ public sealed class FakeNode : INode
         }
     }
 
-    public string Tech { get; init; } = "uia";
+    public string Tech { get; set; } = "uia";
+
+    /// <summary>Opaque window handle of the element itself (S14: attach points and foreign entry roots); 0 = none.</summary>
+    public long NativeWindow { get; set; }
+
+    /// <summary>Attribute keys with a namespace (e.g. <c>attr.id</c>), in insertion order.</summary>
+    public IReadOnlyList<string> NamespacedKeys => _attributes.Keys.Where(k => k.Contains('.', StringComparison.Ordinal)).ToArray();
+
+    /// <summary>Sets <see cref="Tech"/> of this node and all its descendants (foreign trees).</summary>
+    public FakeNode AsTech(string tech)
+    {
+        Tech = tech;
+        foreach (var node in Descendants())
+        {
+            node.Tech = tech;
+        }
+
+        return this;
+    }
+
+    /// <summary>Sets <see cref="NativeWindow"/> fluently.</summary>
+    public FakeNode Hwnd(long handle)
+    {
+        NativeWindow = handle;
+        return this;
+    }
 
     public string Role { get; }
 
@@ -149,6 +174,10 @@ public sealed class FakeDriver(FakeNode root, string tech = "uia", DriverVocabul
 
     public ValueTask<INode> GetRootAsync(CancellationToken cancellationToken) => ValueTask.FromResult<INode>(Root);
 
+    /// <summary>Host side of S14 attachments: the first node (pre-order) whose <see cref="FakeNode.NativeWindow"/> is the handle.</summary>
+    public ValueTask<INode?> FromNativeWindowAsync(long handle, CancellationToken cancellationToken) =>
+        ValueTask.FromResult<INode?>(handle == 0 ? null : new[] { Root }.Concat(Root.Descendants()).FirstOrDefault(n => n.NativeWindow == handle));
+
     public async ValueTask<FindResult> FindAsync(INode context, Segment segment, Combinator combinator, CancellationToken cancellationToken)
     {
         FindCalls.Enqueue((context, segment, combinator));
@@ -178,6 +207,110 @@ public sealed class FakeDriver(FakeNode root, string tech = "uia", DriverVocabul
         var containers = descendants.Select(n => n.Parent is { } p && p != node && index.TryGetValue(p, out var pi) ? pi : -1).ToArray();
         return new FindResult(descendants, [], containers);
     }
+}
+
+/// <summary>
+/// S14: a deterministic foreign driver (default tech <c>fake</c>) over its own <see cref="FakeNode"/> tree. The root's children
+/// are the entry roots; each carries the window handle of its attach point. It attaches to <c>uia</c> hosts: <c>&gt;</c> = entry
+/// roots whose handle is the host's own, <c>&gt;&gt;</c> = entry roots whose handle belongs to the host or any of its descendants
+/// (the host's "window subtree").
+/// </summary>
+public sealed class FakeForeignDriver : IDriver
+{
+    public static DriverVocabulary WebLikeVocabulary { get; } = new(
+        ["#root", "document", "html", "body", "div", "span", "button", "input", "label", "a", "shadow-root", "iframe"],
+        ["name", "text"],
+        caseInsensitive: true,
+        namespaces: ["attr"]);
+
+    public static GeneratorProfile WebLikeGeneration { get; } = new()
+    {
+        TargetKeys = ["attr.data-testid", "attr.id", "name", "text"],
+        AnchorBaseKeys = [],
+        AnchorKeys = ["attr.id", "name"],
+        LabelRoles = ["label"],
+        LabelKeys = ["attr.id", "text"],
+    };
+
+    public FakeForeignDriver(FakeNode root, string tech = "fake", string hostTech = "uia")
+    {
+        Root = root.AsTech(tech);
+        HostTech = hostTech;
+        Inner = new FakeDriver(Root, tech, WebLikeVocabulary, WebLikeGeneration);
+    }
+
+    public FakeNode Root { get; }
+
+    public string HostTech { get; }
+
+    /// <summary>The plain driver over the foreign tree (find calls, path failures, …).</summary>
+    public FakeDriver Inner { get; }
+
+    public string Tech => Inner.Tech;
+
+    public DriverVocabulary Vocabulary => Inner.Vocabulary;
+
+    public GeneratorProfile Generation => Inner.Generation;
+
+    public DriverAvailability Availability { get; set; } = DriverAvailability.Ready;
+
+    /// <summary>Entry roots that "do not respond": left out of attachments and named as skipped.</summary>
+    public Func<FakeNode, bool>? UnreachableRoot { get; set; }
+
+    public ConcurrentQueue<(INode Host, Combinator Combinator)> AttachCalls { get; } = new();
+
+    /// <summary>
+    /// Whether an entry root attached to window (arg 2) lies below the host (arg 1) for the combinator; default: the host's
+    /// <see cref="FakeNode"/> subtree. Desktop tests with a real UIA host check real window ancestry instead.
+    /// </summary>
+    public Func<INode, long, Combinator, bool>? AttachedBelow { get; set; }
+
+    public IReadOnlyList<FakeNode> EntryRoots => Root.Children;
+
+    public bool CanAttachTo(string hostTech) => string.Equals(hostTech, HostTech, StringComparison.OrdinalIgnoreCase);
+
+    public ValueTask<FindResult> AttachAsync(INode host, Combinator combinator, CancellationToken cancellationToken)
+    {
+        AttachCalls.Enqueue((host, combinator));
+        Func<long, bool> attached;
+        if (AttachedBelow is { } check)
+        {
+            attached = window => check(host, window, combinator);
+        }
+        else
+        {
+            var node = (FakeNode)host;
+            var handles = combinator == Combinator.Child
+                ? [node.NativeWindow]
+                : new[] { node }.Concat(node.Descendants()).Select(n => n.NativeWindow).ToHashSet();
+            attached = handles.Contains;
+        }
+
+        var roots = new List<INode>();
+        var skipped = new List<string>();
+        foreach (var root in EntryRoots.Where(r => r.NativeWindow != 0 && attached(r.NativeWindow)))
+        {
+            if (UnreachableRoot?.Invoke(root) == true)
+            {
+                skipped.Add($"{Tech} {root.Role} '{root.GetAttribute("name")}'");
+            }
+            else
+            {
+                roots.Add(root);
+            }
+        }
+
+        return ValueTask.FromResult(new FindResult(roots, skipped, roots.Select(_ => -1).ToArray()));
+    }
+
+    public IEnumerable<SelectorDiagnostic> Check(Segment segment) => Inner.Check(segment);
+
+    public ValueTask<INode> GetRootAsync(CancellationToken cancellationToken) => Inner.GetRootAsync(cancellationToken);
+
+    public ValueTask<IReadOnlyList<INode>> GetPathAsync(INode node, CancellationToken cancellationToken) => Inner.GetPathAsync(node, cancellationToken);
+
+    public ValueTask<FindResult> FindAsync(INode context, Segment segment, Combinator combinator, CancellationToken cancellationToken) =>
+        Inner.FindAsync(context, segment, combinator, cancellationToken);
 }
 
 /// <summary>A desktop resembling the TestApps (WPF, WinForms) plus a Notepad window.</summary>
@@ -286,6 +419,45 @@ public static class FakeTree
                 new FakeNode("checkbox", ("class", "CheckBox")).At(430, 310, 20, 20)));
         desktop.Add(window);
         return desktop;
+    }
+
+    /// <summary>
+    /// S14: <see cref="Desktop"/> plus a window with web-like foreign content (SPEC-PHASE3). UIA: window <c>ForeignWindow</c>
+    /// (handle 0x100) → toolbar with a UIA button, pane <c>ForeignHost</c> (0x101) and pane <c>SecondHost</c> (0x102). Foreign
+    /// entry roots: a form page attached to <c>ForeignHost</c>, a second page attached to the window itself, and a page of a
+    /// window that is not on the desktop (0x999).
+    /// </summary>
+    public static (FakeNode Desktop, FakeNode ForeignRoot) WithForeign()
+    {
+        var desktop = Desktop();
+        desktop.Add(new FakeNode("window", ("aid", "ForeignWindow"), ("name", "Foreign App"), ("process", "foreign.exe"), ("class", "ForeignFrame"))
+            .Hwnd(0x100).At(0, 0, 1000, 800).Add(
+                new FakeNode("pane", ("aid", "ToolBar")).At(0, 0, 1000, 40).Add(
+                    new FakeNode("button", ("aid", "UiaSave"), ("name", "Speichern")).At(10, 5, 80, 30)),
+                new FakeNode("pane", ("aid", "ForeignHost"), ("class", "Chrome_RenderWidgetHostHWND")).Hwnd(0x101).At(0, 40, 1000, 500),
+                new FakeNode("pane", ("aid", "SecondHost")).Hwnd(0x102).At(0, 540, 1000, 260)));
+
+        var form = new FakeNode("document", ("name", "Formular"), ("text", "")).Hwnd(0x101).At(0, 40, 1000, 500).Add(
+            new FakeNode("html").At(0, 40, 1000, 500).Add(
+                new FakeNode("body").At(0, 40, 1000, 500).Add(
+                    new FakeNode("div", ("attr.id", "main"), ("attr.class", "form wide")).At(0, 40, 1000, 300).Add(
+                        new FakeNode("label", ("text", "E-Mail:"), ("attr.for", "email")).At(10, 60, 80, 20),
+                        new FakeNode("input", ("attr.id", "email"), ("attr.type", "text")).At(100, 60, 200, 20),
+                        new FakeNode("button", ("attr.data-testid", "save"), ("name", "Speichern"), ("text", "Speichern")).At(10, 100, 100, 30),
+                        new FakeNode("button", ("name", "Abbrechen"), ("text", "Abbrechen")).At(120, 100, 100, 30),
+                        new FakeNode("input", ("attr.id", "agree"), ("attr.type", "checkbox"), ("attr.disabled", "")).At(10, 150, 20, 20),
+                        new FakeNode("input", ("attr.id", "news"), ("attr.type", "checkbox")).At(40, 150, 20, 20)),
+                    new FakeNode("div", ("attr.id", "host")).At(0, 350, 400, 60).Add(
+                        new FakeNode("shadow-root").At(0, 350, 400, 60).Add(
+                            new FakeNode("button", ("attr.id", "shadowbtn"), ("name", "Im Schatten")).At(10, 360, 120, 30))))));
+        var second = new FakeNode("document", ("name", "Zweite Seite")).Hwnd(0x100).At(0, 600, 400, 100).Add(
+            new FakeNode("html").At(0, 600, 400, 100).Add(
+                new FakeNode("body").At(0, 600, 400, 100).Add(
+                    new FakeNode("button", ("attr.data-testid", "save"), ("name", "Speichern")).At(10, 610, 100, 30))));
+        var elsewhere = new FakeNode("document", ("name", "Woanders")).Hwnd(0x999).Add(
+            new FakeNode("html").Add(new FakeNode("body").Add(new FakeNode("button", ("name", "Fremd")))));
+        var root = new FakeNode("#root").Add(form, second, elsewhere);
+        return (desktop, root);
     }
 
     private static FakeNode Item(string name) => new FakeNode("listitem", ("name", name)).Add(new FakeNode("text", ("name", name)));

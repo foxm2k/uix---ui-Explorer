@@ -174,6 +174,25 @@ public sealed class CliDesktopTests : IDisposable
         }
     }
 
+    /// <summary>S14: <c>--tech</c> reaches the daemon; <c>uix status</c> names the multi-tech capability.</summary>
+    [Fact]
+    public void At_with_tech_is_strict_and_status_reports_multitech()
+    {
+        var bounds = _app.BoundsOf("ClickTargetButton");
+        var x = bounds.Center.X.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var y = bounds.Center.Y.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var uia = Uix("at", x, y, "--tech", "uia");
+        Assert.Equal(0, uia.Exit);
+        Assert.Contains("aid=ClickTargetButton", uia.Out);
+
+        var unknown = Uix("at", x, y, "--tech", "java");
+        Assert.Equal(1, unknown.Exit);
+        Assert.Contains("UnsupportedTech", unknown.Err);
+        Assert.Contains("'java'", unknown.Err);
+
+        Assert.Contains("multitech", Uix("status").Out);
+    }
+
     private string ElementIdAt(string automationId)
     {
         var bounds = _app.BoundsOf(automationId);

@@ -1,13 +1,8 @@
 using System.Runtime.InteropServices;
 using FlaUI.Core.Exceptions;
+using Uix.Core.Drivers;
 
 namespace Uix.Driver.Uia;
-
-/// <summary>The element no longer exists (window closed, control removed, process ended).</summary>
-public sealed class ElementStaleException(string message, Exception? inner = null) : Exception(message, inner);
-
-/// <summary>The target cannot be automated from this process (UIPI: it runs with higher privileges).</summary>
-public sealed class ElementAccessDeniedException(string message, Exception? inner = null) : Exception(message, inner);
 
 /// <summary>Maps UIA/COM failures to the driver's error vocabulary (stale, access denied, timeout).</summary>
 internal static class UiaErrors

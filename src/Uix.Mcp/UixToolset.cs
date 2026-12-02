@@ -18,6 +18,9 @@ public sealed record PickToolParams
 {
     /// <summary>How long to wait for the user's click (default 60 s).</summary>
     public int? TimeoutMs { get; init; }
+
+    /// <summary>Preferred driver while hovering (<c>picker.start { tech }</c>, SPEC-PHASE3 §3.5).</summary>
+    public string? Tech { get; init; }
 }
 
 /// <summary>Defaults and limits of the MCP tools – deliberately smaller than the protocol's, to spare the agent's context.</summary>
@@ -145,7 +148,8 @@ internal sealed class UixToolset
         Define<ElementFromPointParams>(
             "uix_element_from_point", "Element at point",
             "The element at a screen point (physical pixels), normalized like the picker (control view; text inside a button gives the button).",
-            [new ToolArgument("x", "Screen x in physical pixels."), new ToolArgument("y", "Screen y in physical pixels.")],
+            [new ToolArgument("x", "Screen x in physical pixels."), new ToolArgument("y", "Screen y in physical pixels."),
+             new ToolArgument("tech", "Only an element of this driver (e.g. \"java\", \"cdp\"); absent = the default choice (UIA, or the driver that owns the window).")],
             ReadOnly("Element at point"), _ => McpLimits.CallBudget, ElementFromPointAsync);
 
         Define<ElementScreenshotParams>(
@@ -233,7 +237,8 @@ internal sealed class UixToolset
             "F2 pauses 3 s so menus can be opened). Tell the user what to click before calling. Returns the element, its path " +
             "and a generated selector.",
             [new ToolArgument("timeoutMs", "How long to wait for the click; the picker is cancelled afterwards.",
-                McpLimits.DefaultPickTimeoutMs, McpLimits.MinPickTimeoutMs, McpLimits.MaxPickTimeoutMs)],
+                McpLimits.DefaultPickTimeoutMs, McpLimits.MinPickTimeoutMs, McpLimits.MaxPickTimeoutMs),
+             new ToolArgument("tech", "Preferred driver while hovering (e.g. \"cdp\" for web content); where it has nothing, the UIA element is used.")],
             Annotate("Let the user pick an element", readOnly: false, idempotent: false),
             p => McpLimits.BudgetFor(p.TimeoutMs ?? McpLimits.DefaultPickTimeoutMs),
             PickAsync,
@@ -258,6 +263,10 @@ internal sealed class UixToolset
         "tolerates typos and umlaut variants; not the same as =~). After a ~= string an optional threshold 0-1 (default " +
         "0.8, at most 3 decimals) sets how similar the value must be: [name~=\"Speichern\" 0.7]. A trailing ' i' makes the " +
         "comparison case-insensitive (after the threshold: [name~=\"rechnung\" 0.7 i]). Strings escape only \\\" and \\\\. " +
+        "A filter without operator, [key], only requires the attribute to exist (also empty, e.g. [attr.disabled]). " +
+        "Other technologies: a 'tech::' prefix switches the driver for that segment and the following ones, e.g. " +
+        "window[process=\"msedge.exe\"] >> cdp::button[attr.data-testid=\"save\"]; foreign drivers have free attributes " +
+        "under attr.* (HTML attributes for cdp). Without a prefix everything is UIA. " +
         "Example: window[process=\"Uix.TestApp.Wpf.exe\"] >> button[aid=\"SaveButton\"]";
 
     // ----- handlers -------------------------------------------------------------------------------------------------
@@ -339,7 +348,7 @@ internal sealed class UixToolset
 
     private static async Task<ToolResult> ElementFromPointAsync(UixClient client, ElementFromPointParams p, CancellationToken ct)
     {
-        var result = await client.ElementFromPointAsync(p.X, p.Y, ct).ConfigureAwait(false);
+        var result = await client.ElementFromPointAsync(p.X, p.Y, p.Tech, ct).ConfigureAwait(false);
         return new ToolResult(string.Create(CultureInfo.InvariantCulture, $"Element at {p.X},{p.Y}:\n{ToolText.Node(result.Node)}"), result);
     }
 
@@ -500,7 +509,7 @@ internal sealed class UixToolset
         var cancelSent = false;
         try
         {
-            await client.PickerStartAsync(ct).ConfigureAwait(false);
+            await client.PickerStartAsync(p.Tech, ct).ConfigureAwait(false);
             _log.Info("picker started, waiting for the user's click");
             var timeout = TimeSpan.FromMilliseconds(p.TimeoutMs ?? McpLimits.DefaultPickTimeoutMs);
             using (var wait = CancellationTokenSource.CreateLinkedTokenSource(ct))
@@ -751,6 +760,7 @@ internal sealed class UixToolset
             UixErrorCodes.Timeout => " The target application did not respond in time (busy or hung). Other applications are not affected; retry later.",
             UixErrorCodes.PickerBusy => " Another client (e.g. the Uix Inspector) is picking right now.",
             UixErrorCodes.NotFound => " There is no element at this point.",
+            UixErrorCodes.UnsupportedTech => " That driver is unknown or not ready here; omit 'tech' to use the default driver (UIA).",
             UixErrorCodes.NotCapturable => " Nothing visible to capture: scroll the element into view or bring its window to the front (minimized windows cannot be captured).",
             _ => "",
         };

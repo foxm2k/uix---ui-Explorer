@@ -10,49 +10,95 @@ public static class SelectorModelMapper
     public const string LooseMapping = "LooseMapping";
     public const string TargetNotMapped = "TargetNotMapped";
 
+    /// <summary>Most namespaced attributes (e.g. <c>attr.*</c>) listed per segment (SPEC-PHASE3 §4.3).</summary>
+    public const int MaxNamespacedAttributes = 32;
+
+    /// <summary>Longer namespaced values are left out of the model (they make poor selectors).</summary>
+    public const int MaxNamespacedValueLength = 1024;
+
     /// <summary>
     /// Model of <paramref name="chain"/> (top-level → target) with nothing selected: every segment lists all known keys
-    /// for which the element has a value, in canonical key order, with <c>=</c> and the element's value.
+    /// for which the element has a value, in canonical key order, with <c>=</c> and the element's value, followed by the
+    /// element's namespaced attributes (alphabetically, at most <see cref="MaxNamespacedAttributes"/>).
     /// </summary>
     public static SelectorModel Create(IReadOnlyList<INode> chain, IDriver driver)
     {
-        ArgumentNullException.ThrowIfNull(chain);
         ArgumentNullException.ThrowIfNull(driver);
-        var vocabulary = driver.Vocabulary;
-        return new SelectorModel(chain.Select(node => new ModelSegment(
-            Included: false,
-            Tech: node.Tech,
-            Role: vocabulary.CanonicalRole(node.Role),
-            Nth: null,
-            Attributes: vocabulary.Keys
+        return Create(chain, new DriverRegistry([driver], driver.Tech));
+    }
+
+    /// <summary>Like <see cref="Create(IReadOnlyList{INode}, IDriver)"/> for a chain across technologies (each node's own driver).</summary>
+    public static SelectorModel Create(IReadOnlyList<INode> chain, DriverRegistry drivers)
+    {
+        ArgumentNullException.ThrowIfNull(chain);
+        ArgumentNullException.ThrowIfNull(drivers);
+        return new SelectorModel(chain.Select(node =>
+        {
+            var driver = DriverOf(drivers, node.Tech);
+            var vocabulary = driver.Vocabulary;
+            var fixedKeys = vocabulary.Keys
                 .Select(key => (Key: key, Value: node.GetAttribute(key)))
-                .Where(a => !string.IsNullOrEmpty(a.Value))
-                .Select(a => new ModelAttribute(a.Key, FilterOp.Equals, a.Value!, Included: false, Volatile: driver.Generation.IsVolatile(a.Key, a.Value!)))
-                .ToArray())).ToArray());
+                .Where(a => !string.IsNullOrEmpty(a.Value));
+            var namespaced = node.NamespacedKeys
+                .Select(vocabulary.CanonicalKey)
+                .Where(key => vocabulary.IsNamespacedKey(key))
+                .Distinct(vocabulary.Comparer)
+                .Order(StringComparer.Ordinal)
+                .Select(key => (Key: key, Value: node.GetAttribute(key)))
+                .Where(a => a.Value is { Length: <= MaxNamespacedValueLength })
+                .Take(MaxNamespacedAttributes);
+            return new ModelSegment(
+                Included: false,
+                Tech: node.Tech,
+                Role: vocabulary.CanonicalRole(node.Role),
+                Nth: null,
+                Attributes: fixedKeys.Concat(namespaced)
+                    // An empty namespaced value (boolean HTML attribute such as 'disabled') is offered as presence filter.
+                    .Select(a => a.Value!.Length == 0
+                        ? new ModelAttribute(a.Key, FilterOp.Exists, "", Included: false)
+                        : new ModelAttribute(a.Key, FilterOp.Equals, a.Value!, Included: false, Volatile: driver.Generation.IsVolatile(a.Key, a.Value!)))
+                    .ToArray());
+        }).ToArray());
     }
 
     /// <summary>
     /// Best-effort mapping of <paramref name="ast"/> onto the element's chain. First a strict mapping is searched: the last
-    /// segment is the element itself, every segment matches its chain element (role and filters), <c>&gt;</c> means the
+    /// segment is the element itself, every segment matches its chain element (tech, role and filters), <c>&gt;</c> means the
     /// parent, <c>&gt;&gt;</c> any ancestor (the nearest is preferred), and without a leading <c>&gt;&gt;</c> the first segment is
-    /// the top-level element. If there is none, segments are mapped right to left by role alone, and whatever cannot be
+    /// the top-level element. If there is none, segments are mapped right to left by tech and role alone, and whatever cannot be
     /// mapped is reported (<see cref="UnmappedSegment"/>, <see cref="UnmappedFilter"/> warnings).
     /// </summary>
     public static (SelectorModel Model, IReadOnlyList<SelectorDiagnostic> Diagnostics) Map(
         SelectorAst ast, IReadOnlyList<INode> chain, SelectorModel baseModel, IDriver driver)
     {
+        ArgumentNullException.ThrowIfNull(driver);
+        return Map(ast, chain, baseModel, new DriverRegistry([driver], driver.Tech));
+    }
+
+    /// <summary>Like <see cref="Map(SelectorAst, IReadOnlyList{INode}, SelectorModel, IDriver)"/> across technologies.</summary>
+    public static (SelectorModel Model, IReadOnlyList<SelectorDiagnostic> Diagnostics) Map(
+        SelectorAst ast, IReadOnlyList<INode> chain, SelectorModel baseModel, DriverRegistry drivers)
+    {
         ArgumentNullException.ThrowIfNull(ast);
         ArgumentNullException.ThrowIfNull(chain);
         ArgumentNullException.ThrowIfNull(baseModel);
-        ArgumentNullException.ThrowIfNull(driver);
+        ArgumentNullException.ThrowIfNull(drivers);
         var diagnostics = new List<SelectorDiagnostic>();
-        var predicates = ast.Steps.Select(s => new SelectorMatcher.CompiledStep(new Step(Combinator.Descendant, s.Segment), driver, MatchOptions.Default)).ToArray();
+        var stepDrivers = new IDriver[ast.Steps.Count];
+        var inherited = drivers.DefaultTech;
+        for (var k = 0; k < ast.Steps.Count; k++)
+        {
+            inherited = ast.Steps[k].Segment.Tech ?? inherited;
+            stepDrivers[k] = DriverOf(drivers, inherited);
+        }
+
+        var predicates = ast.Steps.Select((s, k) => new SelectorMatcher.CompiledStep(new Step(Combinator.Descendant, s.Segment), stepDrivers[k], MatchOptions.Default)).ToArray();
 
         var mapping = new int[ast.Steps.Count];
         var failed = new HashSet<(int, int)>();
         if (!Strict(ast, chain, predicates, ast.Steps.Count - 1, chain.Count - 1, mapping, diagnostics, failed))
         {
-            mapping = Loose(ast, chain, driver.Vocabulary);
+            mapping = Loose(ast, chain, stepDrivers);
             var whole = new TextSpan(ast.Steps[0].Segment.Span.Start, ast.Steps[^1].Segment.Span.End);
             diagnostics.Add(mapping[^1] == chain.Count - 1
                 ? SelectorDiagnostic.Warning(LooseMapping,
@@ -72,11 +118,15 @@ public static class SelectorModelMapper
                 continue;
             }
 
+            var driver = stepDrivers[k];
             model = model.With(mapping[k], s => Apply(s, segment, driver, diagnostics));
         }
 
         return (model, diagnostics.OrderBy(d => d.Span.Start).ToArray());
     }
+
+    private static IDriver DriverOf(DriverRegistry drivers, string tech) =>
+        drivers.TryGet(tech, out var driver) ? driver : throw new NotSupportedException($"No driver for tech '{tech}'.");
 
     private static ModelSegment Apply(ModelSegment target, Segment segment, IDriver driver, List<SelectorDiagnostic> diagnostics)
     {
@@ -143,7 +193,7 @@ public static class SelectorModelMapper
                 continue; // without a leading '>>' the first segment is the top-level element
             }
 
-            if (predicates[k].Matches(chain[i], diagnostics))
+            if (CrossTech.SameTech(chain[i].Tech, predicates[k].Driver.Tech) && predicates[k].Matches(chain[i], diagnostics))
             {
                 mapping[k] = i;
                 if (Strict(ast, chain, predicates, k - 1, i - 1, mapping, diagnostics, failed))
@@ -157,17 +207,23 @@ public static class SelectorModelMapper
         return false;
     }
 
-    /// <summary>Right to left by role only; unmatched segments get -1.</summary>
-    private static int[] Loose(SelectorAst ast, IReadOnlyList<INode> chain, DriverVocabulary vocabulary)
+    /// <summary>Right to left by tech and role only; unmatched segments get -1.</summary>
+    private static int[] Loose(SelectorAst ast, IReadOnlyList<INode> chain, IDriver[] stepDrivers)
     {
         var mapping = new int[ast.Steps.Count];
         var upper = chain.Count - 1;
         for (var k = ast.Steps.Count - 1; k >= 0; k--)
         {
             var segment = ast.Steps[k].Segment;
+            var vocabulary = stepDrivers[k].Vocabulary;
             mapping[k] = -1;
             for (var i = upper; i >= 0; i--)
             {
+                if (!CrossTech.SameTech(chain[i].Tech, stepDrivers[k].Tech))
+                {
+                    continue;
+                }
+
                 if (segment.IsAnyRole || vocabulary.Comparer.Equals(vocabulary.CanonicalRole(segment.Role), chain[i].Role))
                 {
                     mapping[k] = i;

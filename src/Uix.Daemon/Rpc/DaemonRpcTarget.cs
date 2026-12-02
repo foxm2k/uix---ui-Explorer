@@ -1,11 +1,11 @@
 using System.Globalization;
 using StreamJsonRpc;
+using Uix.Core.Drivers;
 using Uix.Daemon.Elements;
 using Uix.Daemon.Highlight;
 using Uix.Daemon.Picker;
 using Uix.Daemon.Screenshots;
 using Uix.Daemon.Selectors;
-using Uix.Driver.Uia;
 using Uix.Platform.Windows.Overlay;
 using Uix.Protocol;
 using Uix.Protocol.Dtos;
@@ -29,12 +29,15 @@ internal sealed class DaemonRpcTarget(ClientSession session, DaemonServer server
 
         session.ClientName = request.Client;
         server.Log.Info($"client #{session.Id} is '{request.Client}'");
+        // Drivers = the ready ones (SPEC-PHASE3 §2); driverStatus names every configured driver with its state.
+        var statuses = server.Elements.DriverStatuses;
         return new HelloResult
         {
             ServerVersion = server.Options.ServerVersion,
             ProtocolVersion = ProtocolInfo.Version,
-            Drivers = server.Options.Drivers,
+            Drivers = statuses.Where(s => s.State == DriverState.Ready).Select(s => s.Tech).ToArray(),
             Capabilities = server.Options.Capabilities,
+            DriverStatus = statuses,
         };
     }
 
@@ -98,8 +101,10 @@ internal sealed class DaemonRpcTarget(ClientSession session, DaemonServer server
     public Task<ElementFromPointResult> ElementFromPointAsync(ElementFromPointParams request, CancellationToken cancellationToken = default) =>
         GuardAsync(UixMethods.ElementFromPoint, async () =>
         {
-            var located = await server.Elements.FromPointAsync(request.X, request.Y, cancellationToken).ConfigureAwait(false)
-                ?? throw new LocalRpcException($"No element at {request.X},{request.Y}.") { ErrorCode = UixErrorCodes.NotFound };
+            var located = await server.Elements.FromPointAsync(request.X, request.Y, request.Tech, strict: true, cancellationToken).ConfigureAwait(false)
+                ?? throw new LocalRpcException(request.Tech is null
+                    ? $"No element at {request.X},{request.Y}."
+                    : $"No {request.Tech} element at {request.X},{request.Y}.") { ErrorCode = UixErrorCodes.NotFound };
             return new ElementFromPointResult { Node = located.Node };
         });
 
@@ -152,12 +157,16 @@ internal sealed class DaemonRpcTarget(ClientSession session, DaemonServer server
     {
         try
         {
-            await server.Picker.StartAsync(session).ConfigureAwait(false);
+            await server.Picker.StartAsync(session, request?.Tech).ConfigureAwait(false);
             return EmptyResult.Instance;
         }
         catch (PickerBusyException ex)
         {
             throw new LocalRpcException(ex.Message) { ErrorCode = UixErrorCodes.PickerBusy };
+        }
+        catch (UnsupportedTechException ex)
+        {
+            throw new LocalRpcException(ex.Message) { ErrorCode = UixErrorCodes.UnsupportedTech };
         }
     }
 
@@ -403,6 +412,10 @@ internal sealed class DaemonRpcTarget(ClientSession session, DaemonServer server
         catch (ElementAccessDeniedException ex)
         {
             throw new LocalRpcException(ex.Message) { ErrorCode = UixErrorCodes.AccessDenied };
+        }
+        catch (UnsupportedTechException ex)
+        {
+            throw new LocalRpcException(ex.Message) { ErrorCode = UixErrorCodes.UnsupportedTech };
         }
         catch (TimeoutException ex)
         {

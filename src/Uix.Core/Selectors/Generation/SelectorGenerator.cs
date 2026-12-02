@@ -62,35 +62,43 @@ public static class SelectorGenerator
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(drivers);
-        if (!drivers.TryGet(target.Tech, out var driver))
+        if (!drivers.TryGet(target.Tech, out _))
         {
             throw new NotSupportedException($"No driver for tech '{target.Tech}'.");
         }
 
-        var path = await driver.GetPathAsync(target, cancellationToken).ConfigureAwait(false);
-        if (path.Count < 2)
-        {
-            throw new UnaddressableElementException("The root element itself cannot be addressed by a selector.");
-        }
-
-        return await new Run(driver, drivers, path[0], path.Skip(1).ToArray(), cancellationToken).ExecuteAsync().ConfigureAwait(false);
+        // Across technologies: host path to the attach point, then the foreign path (SPEC-PHASE3 §5.1).
+        var (root, chain) = await CrossTech.GetChainAsync(target, drivers, cancellationToken).ConfigureAwait(false);
+        return await new Run(drivers, root, chain, cancellationToken).ExecuteAsync().ConfigureAwait(false);
     }
 
-    private sealed class Run(IDriver driver, DriverRegistry drivers, INode root, IReadOnlyList<INode> chain, CancellationToken ct)
+    /// <remarks>
+    /// Every chain element is handled by its own driver and profile (SPEC-PHASE3 §5.2): the anchor (top-level window) by the
+    /// host profile, the target and its attribute sets by the target's. Searches go through <see cref="CrossTech.FindAsync"/>, so
+    /// a context of the host tech reaches foreign candidates through the entry roots.
+    /// </remarks>
+    private sealed class Run(DriverRegistry drivers, INode root, IReadOnlyList<INode> chain, CancellationToken ct)
     {
-        private readonly GeneratorProfile _profile = driver.Generation;
+        private readonly GeneratorProfile _profile = DriverOf(drivers, chain[^1]).Generation;
+        private readonly GeneratorProfile _anchorProfile = DriverOf(drivers, chain[0]).Generation;
         private readonly Dictionary<string, IReadOnlyList<INode>> _candidates = new(StringComparer.Ordinal);
         private readonly List<SelectorDiagnostic> _ignored = [];
-        private SelectorModel _model = SelectorModelMapper.Create(chain, driver);
+        private SelectorModel _model = SelectorModelMapper.Create(chain, drivers);
 
         private int Target => chain.Count - 1;
 
+        private IDriver Driver(int index) => DriverOf(drivers, chain[index]);
+
+        private GeneratorProfile ProfileOf(INode node) => DriverOf(drivers, node).Generation;
+
         public async Task<GenerationResult> ExecuteAsync()
         {
-            var anchor = Math.Clamp(_profile.FindAnchor(chain), 0, Target);
+            // The anchor rule (UWP frame → content window) only looks at the host part of the chain.
+            var hostPart = chain.TakeWhile(n => CrossTech.SameTech(n.Tech, chain[0].Tech)).ToArray();
+            var anchor = Math.Clamp(_anchorProfile.FindAnchor(hostPart), 0, Math.Min(Target, hostPart.Length - 1));
             if (anchor > 0)
             {
-                Include(0, StableKeys(chain[0], _profile.FrameKeys));
+                Include(0, StableKeys(chain[0], _anchorProfile.FrameKeys));
             }
 
             var anchorKeys = AnchorKeys(chain[anchor]);
@@ -98,7 +106,7 @@ public static class SelectorGenerator
             var contexts = await MatchPrefixAsync(anchor).ConfigureAwait(false);
 
             // An ambiguous anchor (two windows of the same app) is narrowed with further stable keys, e.g. the title.
-            foreach (var key in _profile.AnchorKeys.Where(k => !anchorKeys.Contains(k) && _profile.IsStable(k, chain[anchor].GetAttribute(k))))
+            foreach (var key in _anchorProfile.AnchorKeys.Where(k => !anchorKeys.Contains(k) && _anchorProfile.IsStable(k, chain[anchor].GetAttribute(k))))
             {
                 if (contexts.Count <= 1)
                 {
@@ -191,7 +199,7 @@ public static class SelectorGenerator
         {
             for (var i = Target - 1; i > anchor; i--)
             {
-                foreach (var key in StableKeys(chain[i], _profile.TargetKeys))
+                foreach (var key in StableKeys(chain[i], ProfileOf(chain[i]).TargetKeys))
                 {
                     ct.ThrowIfCancellationRequested();
                     var middle = await MatchNodesAsync(contexts, anchor, i, [key]).ConfigureAwait(false);
@@ -281,10 +289,11 @@ public static class SelectorGenerator
         private async Task<List<Label>> LabelCandidatesAsync(INode context, INode target)
         {
             var labels = new List<Label>();
+            var driver = Driver(Target);
             foreach (var role in _profile.LabelRoles)
             {
                 var segment = new Segment(null, role, [], null, default, default);
-                var nodes = (await driver.FindAsync(context, segment, Combinator.Descendant, _profile.LabelKeys, ct).ConfigureAwait(false)).Candidates
+                var nodes = (await CrossTech.FindAsync(driver, context, segment, Combinator.Descendant, _profile.LabelKeys, ct).ConfigureAwait(false)).Result.Candidates
                     .Where(n => driver.Vocabulary.Comparer.Equals(n.Role, driver.Vocabulary.CanonicalRole(role)))
                     .ToArray();
                 foreach (var node in nodes)
@@ -314,7 +323,7 @@ public static class SelectorGenerator
         {
             var anchorAst = new SelectorAst([new Step(Combinator.Descendant, new Segment(null, label.Role,
                 [new Filter(label.Key, FilterOp.Equals, label.Value, false, default, default, default)], null, default, default))]);
-            var text = SelectorFormatter.FormatAnchor(anchorAst, drivers, driver.Tech);
+            var text = SelectorFormatter.FormatAnchor(anchorAst, drivers, Driver(Target).Tech);
             Include(Target, keys, nth);
             _model = _model.With(Target, s => s with { Anchors = [new ModelAnchor(relation, text, null, Included: true, label.Node)] });
         }
@@ -389,7 +398,7 @@ public static class SelectorGenerator
             foreach (var context in contexts)
             {
                 ct.ThrowIfCancellationRequested();
-                var found = await driver.FindAsync(context, predicate.Segment, combinator, ct).ConfigureAwait(false);
+                var found = (await CrossTech.FindAsync(Driver(index), context, predicate.Segment, combinator, null, ct).ConfigureAwait(false)).Result;
                 foreach (var candidate in found.Candidates)
                 {
                     if (predicate.Matches(candidate, _ignored) && seen.Add(candidate.Identity))
@@ -415,8 +424,8 @@ public static class SelectorGenerator
                 ct.ThrowIfCancellationRequested();
                 var segment = new Segment(null, _model.Segments[index].Role, [], null, default, default);
                 // On-demand keys (UIA: labeledby) only if the element has a value for them: the sets are evaluated locally.
-                var keys = StableKeys(chain[index], _profile.TargetKeys);
-                candidates = (await driver.FindAsync(context, segment, combinator, keys, ct).ConfigureAwait(false)).Candidates;
+                var keys = StableKeys(chain[index], ProfileOf(chain[index]).TargetKeys);
+                candidates = (await CrossTech.FindAsync(Driver(index), context, segment, combinator, keys, ct).ConfigureAwait(false)).Result.Candidates;
                 _candidates[cacheKey] = candidates;
             }
 
@@ -434,7 +443,7 @@ public static class SelectorGenerator
             var node = chain[index];
             var filters = keys.Select(k => new Filter(k, FilterOp.Equals, node.GetAttribute(k) ?? "", false, default, default, default)).ToArray();
             var segment = new Segment(null, _model.Segments[index].Role, filters, null, default, default);
-            return new SelectorMatcher.CompiledStep(new Step(Combinator.Descendant, segment), driver, MatchOptions.Default);
+            return new SelectorMatcher.CompiledStep(new Step(Combinator.Descendant, segment), Driver(index), MatchOptions.Default);
         }
 
         /// <summary>Single keys in priority order, then role only, then pairs, then all three (SPEC §5.5: minimal set).</summary>
@@ -461,8 +470,8 @@ public static class SelectorGenerator
 
         private string[] AnchorKeys(INode node)
         {
-            var keys = _profile.AnchorBaseKeys.Where(k => !string.IsNullOrEmpty(node.GetAttribute(k))).ToList();
-            if (_profile.AnchorKeys.FirstOrDefault(k => !keys.Contains(k) && _profile.IsStable(k, node.GetAttribute(k))) is { } extra)
+            var keys = _anchorProfile.AnchorBaseKeys.Where(k => !string.IsNullOrEmpty(node.GetAttribute(k))).ToList();
+            if (_anchorProfile.AnchorKeys.FirstOrDefault(k => !keys.Contains(k) && _anchorProfile.IsStable(k, node.GetAttribute(k))) is { } extra)
             {
                 keys.Add(extra);
             }
@@ -471,7 +480,7 @@ public static class SelectorGenerator
         }
 
         private string[] StableKeys(INode node, IEnumerable<string> keys) =>
-            keys.Where(k => _profile.IsStable(k, node.GetAttribute(k))).ToArray();
+            keys.Where(k => ProfileOf(node).IsStable(k, node.GetAttribute(k))).ToArray();
 
         private void Include(int index, IReadOnlyCollection<string> keys, int? nth = null) =>
             _model = _model.With(index, s => s.WithAttributes(a => a with { Included = keys.Contains(a.Key) }) with { Included = true, Nth = nth });
@@ -500,6 +509,9 @@ public static class SelectorGenerator
 
         private static bool Contains(IReadOnlyList<INode> nodes, INode node) => nodes.Any(n => n.Identity == node.Identity);
     }
+
+    private static IDriver DriverOf(DriverRegistry drivers, INode node) =>
+        drivers.TryGet(node.Tech, out var driver) ? driver : throw new NotSupportedException($"No driver for tech '{node.Tech}'.");
 
     /// <param name="Position">1-based position of the target among the matches in its own context (0 = not found there).</param>
     private sealed record Evaluation(string[] Keys, int Count, bool ContainsTarget, int Position);

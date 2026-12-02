@@ -343,3 +343,16 @@ Exceptions gegen die echte WPF-TestApp (`PythonClientDesktopTests`).
 - [ ] S13-04 **pytest im eigenen Projekt:** Ordner mit `conftest.py` (`pytest_plugins = ["uix.pytest"]`) und einem Test
   `def test_ok(wait_for): assert wait_for('window[process="Uix.TestApp.Wpf.exe"]').name` → `pytest` grün; ohne die `conftest.py`
   meldet pytest „fixture 'wait_for' not found“ (kein Auto-Plugin)
+
+## S14 – Driver-Router und Multi-Tech-Selektoren (Phase 3)
+Automatisch abgesichert: Tech-Wechsel, Namensräume, `[key]`, Anker-Scoping, Kette und Generator über die Tech-Grenze gegen `FakeTree` mit
+`FakeForeignDriver` (`MultiTechSelectorTests`, inkl. AK-T1 „ohne Präfix unverändert“); Router mit Fakes: Stitching, `alternateTechs`, Pfade,
+Claims und Cache, Hit-Test mit `primary`/`tech`, Fallback mit einmaligem Log, `UnsupportedTech`, Registry-Freigabe, `driverStatus`,
+Picker-Vorliebe, Validate/Generate/Build/Model über RPC (`MultiTechRoutingTests`); AK-T2 mit echtem UIA und dem Panel `ForeignHostPanel`
+der WinForms-TestApp als Andockpunkt, inkl. Picker-Übergabe über die Fake-Plattform (`MultiTechDesktopTests`); `uix at --tech`,
+`uix status` (`CliDesktopTests`); MCP-Argument `tech` (`McpServerTests`).
+
+- [ ] S14-01 **Picker unverändert:** `uix pick` über WPF-/WinForms-TestApp, Notepad und Edge → Overlay und Labels wie in Phase 2 (keine
+  Fremdtreiber in `uix.exe` bis S15, also nirgends ein Tech-Präfix im Label)
+- [ ] S14-02 **`uix status`** zeigt `capabilities: …, multitech`; `uix pick --tech java` endet sofort mit `UnsupportedTech` und hinterlässt
+  keine Hooks (der nächste Klick erreicht die App)

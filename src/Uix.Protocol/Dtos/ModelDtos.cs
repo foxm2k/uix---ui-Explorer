@@ -23,6 +23,12 @@ public enum FilterOp
 
     /// <summary><c>~=</c>: similarity at least <see cref="ModelAttribute.Threshold"/> (capability <c>fuzzy</c>, SPEC-PHASE2 §4.2).</summary>
     Fuzzy,
+
+    /// <summary>
+    /// <c>[key]</c>: the element has the attribute, even with an empty value; <see cref="ModelAttribute.Value"/> is empty
+    /// (capability <c>multitech</c>, SPEC-PHASE3 §4.4).
+    /// </summary>
+    Exists,
 }
 
 /// <summary>One candidate attribute of a segment; listed whether used or not, so a panel can switch it on and off.</summary>

@@ -3,6 +3,7 @@ using FlaUI.Core;
 using FlaUI.Core.Conditions;
 using FlaUI.Core.Definitions;
 using FlaUI.UIA3;
+using Uix.Core.Drivers;
 using Uix.Tests.Shared;
 
 namespace Uix.Driver.Uia.Tests;

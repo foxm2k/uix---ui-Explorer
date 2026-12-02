@@ -58,6 +58,36 @@
         "warning"
       ]
     },
+    "DriverState": {
+      "title": "DriverState",
+      "enum": [
+        "ready",
+        "unavailable",
+        "disabled"
+      ]
+    },
+    "DriverStatus": {
+      "title": "DriverStatus",
+      "type": "object",
+      "properties": {
+        "tech": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/DriverState"
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "tech",
+        "state"
+      ]
+    },
     "ElementFromPointParams": {
       "title": "ElementFromPointParams",
       "type": "object",
@@ -67,6 +97,12 @@
         },
         "y": {
           "type": "integer"
+        },
+        "tech": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -205,7 +241,8 @@
         "contains",
         "prefix",
         "suffix",
-        "fuzzy"
+        "fuzzy",
+        "exists"
       ]
     },
     "HelloParams": {
@@ -244,6 +281,15 @@
           "type": "array",
           "items": {
             "type": "string"
+          }
+        },
+        "driverStatus": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/DriverStatus"
           }
         }
       },
@@ -515,6 +561,15 @@
             "boolean",
             "null"
           ]
+        },
+        "alternateTechs": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
@@ -616,7 +671,15 @@
     },
     "PickerStartParams": {
       "title": "PickerStartParams",
-      "type": "object"
+      "type": "object",
+      "properties": {
+        "tech": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
     },
     "Property": {
       "title": "Property",

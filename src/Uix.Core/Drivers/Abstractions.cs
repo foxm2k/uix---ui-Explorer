@@ -25,6 +25,28 @@ public interface INode
 
     /// <summary>The element is not visible on screen (e.g. scrolled away or in a minimised window).</summary>
     bool IsOffscreen { get; }
+
+    /// <summary>
+    /// Opaque platform window handle of the element itself (UIA: its <c>NativeWindowHandle</c>; a foreign entry root: the
+    /// window it is attached to), 0 = none. The engine never interprets it; drivers use it to attach across technologies
+    /// (SPEC-PHASE3 §3.4).
+    /// </summary>
+    long NativeWindow => 0;
+
+    /// <summary>
+    /// Keys of a namespace (e.g. <c>attr.id</c>) this element has a value for, so a model can list them (SPEC-PHASE3 §4.3).
+    /// Empty for drivers without namespaces.
+    /// </summary>
+    IReadOnlyList<string> NamespacedKeys => [];
+}
+
+/// <summary>Whether a driver can work right now (SPEC-PHASE3 §3.1: missing prerequisites never stop the daemon).</summary>
+/// <param name="Reason">Why it is not ready, with a hint (e.g. how to enable the Java Access Bridge).</param>
+public sealed record DriverAvailability(bool IsReady, string? Reason = null)
+{
+    public static DriverAvailability Ready { get; } = new(true);
+
+    public static DriverAvailability Unavailable(string reason) => new(false, reason);
 }
 
 /// <summary>A technology driver (SPEC §5.2: the driver gives roles and keys their meaning).</summary>
@@ -66,6 +88,32 @@ public interface IDriver
     /// </summary>
     ValueTask<FindResult> FindAsync(INode context, Segment segment, Combinator combinator, IReadOnlyCollection<string> keys, CancellationToken cancellationToken) =>
         FindAsync(context, segment, combinator, cancellationToken);
+
+    /// <summary>Ready, or why not (a selector using this tech then gets <see cref="DiagnosticCodes.TechUnavailable"/>).</summary>
+    DriverAvailability Availability => DriverAvailability.Ready;
+
+    /// <summary>
+    /// Whether this driver can attach to elements of <paramref name="hostTech"/> (SPEC-PHASE3 §4.2), i.e. whether a selector may
+    /// switch from <paramref name="hostTech"/> to this tech. The host driver (UIA) attaches to nothing.
+    /// </summary>
+    bool CanAttachTo(string hostTech) => false;
+
+    /// <summary>
+    /// The entry roots of this driver below a host element of another tech (SPEC-PHASE3 §4.2): for
+    /// <see cref="Combinator.Child"/> only those attached to <paramref name="host"/> itself, for
+    /// <see cref="Combinator.Descendant"/> all attached anywhere in the host's window subtree (a host without its own window
+    /// may have none; the engine then still searches nested hosts that have one). Entry roots are disjoint
+    /// (never nested in each other); they are contexts, never matches. Unreachable content is named in
+    /// <see cref="FindResult.Skipped"/>.
+    /// </summary>
+    ValueTask<FindResult> AttachAsync(INode host, Combinator combinator, CancellationToken cancellationToken) =>
+        ValueTask.FromResult(FindResult.Empty);
+
+    /// <summary>
+    /// Host side of an attachment: this driver's element for a platform window handle (UIA: <c>ElementFromHandle</c>), i.e.
+    /// the attach point of a foreign entry root; <c>null</c> if there is none (window gone, not a control element).
+    /// </summary>
+    ValueTask<INode?> FromNativeWindowAsync(long handle, CancellationToken cancellationToken) => ValueTask.FromResult<INode?>(null);
 }
 
 /// <param name="Candidates">In document order; may be a superset of the matches.</param>
@@ -83,7 +131,10 @@ public sealed record FindResult(IReadOnlyList<INode> Candidates, IReadOnlyList<s
     public static FindResult Of(IReadOnlyList<INode> candidates) => new(candidates, []);
 }
 
-/// <summary>Drivers by tech. In v1 only <c>uia</c> exists; it is the default tech of the first segment.</summary>
+/// <summary>
+/// Drivers by tech. The default tech (<c>uia</c>) is the host: the first segment's tech and the driver foreign drivers attach
+/// to (SPEC-PHASE3 §3.1).
+/// </summary>
 public sealed class DriverRegistry
 {
     private readonly Dictionary<string, IDriver> _drivers = new(StringComparer.OrdinalIgnoreCase);

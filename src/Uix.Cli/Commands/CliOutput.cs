@@ -33,7 +33,8 @@ internal static class CliOutput
     /// <summary>One-line description: <c>role "name" aid=… class=… @x,y wxh process[pid] e:N</c>.</summary>
     public static string Describe(NodeSummary n)
     {
-        var parts = new List<string> { n.Role };
+        // Elements of other drivers carry their tech (SPEC-PHASE3 §10): cdp:button "OK" …
+        var parts = new List<string> { string.Equals(n.Tech, "uia", StringComparison.OrdinalIgnoreCase) ? n.Role : $"{n.Tech}:{n.Role}" };
         if (n.Name is { } name)
         {
             parts.Add($"\"{Truncate(name, 50)}\"");

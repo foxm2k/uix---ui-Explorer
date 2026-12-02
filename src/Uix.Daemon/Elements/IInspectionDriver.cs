@@ -1,0 +1,109 @@
+using Uix.Core.Drivers;
+using Uix.Protocol.Dtos;
+
+namespace Uix.Daemon.Elements;
+
+/// <summary>
+/// An element as one driver reports it for the tree, the picker and the registry (ARCHITECTURE §6.3).
+/// </summary>
+/// <param name="Identity">Unique per element within the driver, stable for its lifetime (registry key together with the tech).</param>
+/// <param name="Handle">The driver's native reference; only passed back to the same driver.</param>
+/// <param name="Summary">Protocol view of the element; <see cref="NodeSummary.ElementId"/> is assigned by the router.</param>
+/// <param name="NativeWindow">The element's own window handle (UIA attach points) or the attach window of an entry root; 0 = none.</param>
+public sealed record InspectedNode(string Identity, object Handle, NodeSummary Summary, long NativeWindow = 0);
+
+/// <summary>How strongly a foreign driver wants a window (SPEC-PHASE3 §3.2).</summary>
+public enum ClaimLevel
+{
+    None,
+
+    /// <summary>The driver sees the content in addition to UIA (CDP, MSAA): only on request, or stitched into the tree.</summary>
+    Supplement,
+
+    /// <summary>UIA cannot see the content in a useful way (Java): the driver wins hit tests without an explicit tech.</summary>
+    Primary,
+}
+
+/// <param name="Stitch">The driver's entry roots appear as extra children of the window's UIA element (CDP, Java; not MSAA).</param>
+public sealed record WindowClaim(ClaimLevel Level, bool Stitch)
+{
+    public static WindowClaim None { get; } = new(ClaimLevel.None, false);
+}
+
+/// <summary>A window the router asks claims for (cheap Win32 facts, no call into the target).</summary>
+public sealed record WindowInfo(long Handle, int ProcessId, string ClassName);
+
+/// <summary>
+/// A native handle that must be released explicitly once the registry drops it (SPEC-PHASE3 §3.3, CLAUDE.md invariant 15),
+/// e.g. a Java Access Bridge reference. <see cref="Release"/> must not block; the driver marshals the release to its own thread.
+/// </summary>
+public interface IReleasableHandle
+{
+    void Release();
+}
+
+/// <summary>
+/// One driver as the router sees it (ARCHITECTURE §6.3): tree, properties, hit test and registration on top of the
+/// selector driver (<see cref="SelectorDriver"/>). The host driver (UIA) answers <see cref="FromNativeWindowAsync"/>; foreign
+/// drivers answer <see cref="ClaimAsync"/> and <see cref="GetEntryRootsAsync"/>. Failures use the driver-neutral exceptions
+/// (<see cref="ElementStaleException"/>, <see cref="ElementAccessDeniedException"/>, <see cref="TimeoutException"/>).
+/// </summary>
+public interface IInspectionDriver
+{
+    string Tech { get; }
+
+    /// <summary>The driver of the selector engine (same tech, same nodes).</summary>
+    IDriver SelectorDriver { get; }
+
+    /// <summary>State for <c>system.hello</c> (<c>driverStatus</c>).</summary>
+    DriverStatus Status => new() { Tech = Tech, State = SelectorDriver.Availability.IsReady ? DriverState.Ready : DriverState.Unavailable, Detail = SelectorDriver.Availability.Reason };
+
+    /// <summary>The driver's root (UIA: the desktop; foreign drivers: a virtual root, never shown in the tree).</summary>
+    Task<InspectedNode> GetRootAsync(TreeView view, CancellationToken cancellationToken);
+
+    Task<IReadOnlyList<InspectedNode>> GetChildrenAsync(object handle, TreeView view, CancellationToken cancellationToken);
+
+    /// <summary>Path from the driver's root down to and including the element (foreign: root, entry root, …).</summary>
+    Task<IReadOnlyList<InspectedNode>> GetPathAsync(object handle, TreeView view, CancellationToken cancellationToken);
+
+    Task<InspectedNode> DescribeAsync(object handle, CancellationToken cancellationToken);
+
+    Task<ElementPropertiesResult> GetPropertiesAsync(object handle, CancellationToken cancellationToken);
+
+    /// <summary>The driver's element at a physical screen point, or <c>null</c>.</summary>
+    Task<InspectedNode?> FromPointAsync(int x, int y, CancellationToken cancellationToken);
+
+    /// <summary>A node found by <see cref="SelectorDriver"/> as registrable element.</summary>
+    InspectedNode FromSelectorNode(INode node);
+
+    /// <summary>Fresh snapshot of an element as a node of <see cref="SelectorDriver"/> (generator, models).</summary>
+    Task<INode> ToSelectorNodeAsync(object handle, CancellationToken cancellationToken);
+
+    /// <summary>Foreign drivers: how strongly they want this window. Must be cheap; the router caches the answer.</summary>
+    Task<WindowClaim> ClaimAsync(WindowInfo window, CancellationToken cancellationToken) => Task.FromResult(WindowClaim.None);
+
+    /// <summary>Foreign drivers: the entry roots attached to exactly this window (stitched below its UIA element).</summary>
+    Task<IReadOnlyList<InspectedNode>> GetEntryRootsAsync(long windowHandle, TreeView view, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<InspectedNode>>([]);
+
+    /// <summary>Host driver: its element of a window handle (attach point), or <c>null</c>.</summary>
+    Task<InspectedNode?> FromNativeWindowAsync(long windowHandle, CancellationToken cancellationToken) => Task.FromResult<InspectedNode?>(null);
+}
+
+/// <summary>Cheap window facts for the router (real implementation: Win32, never UIA; tests: fakes).</summary>
+public interface IWindowProbe
+{
+    /// <summary>The deepest window under a physical screen point (overlays skipped), 0 = none.</summary>
+    long WindowAt(int x, int y);
+
+    /// <summary>The window and its ancestors up to the top-level window (inclusive), innermost first; empty if it is gone.</summary>
+    IReadOnlyList<long> WindowAndAncestors(long handle);
+
+    /// <summary>Facts of a live window, <c>null</c> if it no longer exists.</summary>
+    WindowInfo? Describe(long handle);
+}
+
+/// <summary>
+/// A tech that has no driver, or whose driver is not ready (→ <c>UnsupportedTech</c>, -32007; SPEC-PHASE3 §3.5).
+/// </summary>
+public sealed class UnsupportedTechException(string message) : Exception(message);

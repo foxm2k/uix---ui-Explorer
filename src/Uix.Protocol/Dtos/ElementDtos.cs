@@ -43,6 +43,12 @@ public sealed record ElementFromPointParams
     public required int X { get; init; }
 
     public required int Y { get; init; }
+
+    /// <summary>
+    /// Only this driver's element (SPEC-PHASE3 §3.5, capability <c>multitech</c>): <c>NotFound</c> if it has none there,
+    /// <c>UnsupportedTech</c> if the driver is unknown or not ready. Absent = the router decides (a <c>primary</c> claim, else UIA).
+    /// </summary>
+    public string? Tech { get; init; }
 }
 
 public sealed record ElementFromPointResult

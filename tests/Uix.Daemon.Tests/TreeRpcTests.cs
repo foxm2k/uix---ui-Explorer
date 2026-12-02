@@ -2,8 +2,8 @@ using System.IO.Pipes;
 using System.Text.Json;
 using StreamJsonRpc;
 using Uix.Client;
+using Uix.Core.Drivers;
 using Uix.Daemon.Tests.Fakes;
-using Uix.Driver.Uia;
 using Uix.Protocol;
 using Uix.Protocol.Dtos;
 
@@ -19,7 +19,7 @@ public sealed class TreeRpcTests : IAsyncDisposable
 
     public TreeRpcTests()
     {
-        _server = new DaemonServer(new DaemonServerOptions(_pipe, "9.9.9-test", ["uia"], ["picker", "tree"]), new FakePickerPlatform(), _elements);
+        _server = new DaemonServer(new DaemonServerOptions(_pipe, "9.9.9-test", ["picker", "tree"]), new FakePickerPlatform(), _elements);
         _run = _server.RunAsync(CancellationToken.None);
     }
 

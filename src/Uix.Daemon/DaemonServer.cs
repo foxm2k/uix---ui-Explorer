@@ -10,10 +10,10 @@ using Uix.Daemon.Selectors;
 namespace Uix.Daemon;
 
 /// <param name="PipeName">Pipe name without the <c>\\.\pipe\</c> prefix.</param>
+/// <remarks>The drivers of <c>system.hello</c> come from the element service (S14: <c>drivers</c> + <c>driverStatus</c>).</remarks>
 public sealed record DaemonServerOptions(
     string PipeName,
     string ServerVersion,
-    IReadOnlyList<string> Drivers,
     IReadOnlyList<string> Capabilities);
 
 /// <summary>

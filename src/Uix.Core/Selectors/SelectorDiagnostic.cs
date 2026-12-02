@@ -36,8 +36,17 @@ public static class DiagnosticCodes
     /// <summary>The attribute key is not known to the driver (error).</summary>
     public const string UnknownKey = "UnknownKey";
 
-    /// <summary>The <c>tech::</c> prefix names no available driver, or switches technology (reserved for Phase 3).</summary>
+    /// <summary>
+    /// The <c>tech::</c> prefix names no driver, switches to a driver that cannot attach to the previous tech, or leaves the
+    /// carrier's tech inside a spatial anchor (error; SPEC-PHASE3 §4.2, §4.5).
+    /// </summary>
     public const string UnsupportedTech = "UnsupportedTech";
+
+    /// <summary>The driver of a <c>tech::</c> prefix is known but not ready, e.g. no Java Access Bridge (error; SPEC-PHASE3 §4.2).</summary>
+    public const string TechUnavailable = "TechUnavailable";
+
+    /// <summary>After a technology switch no host had any content of the new technology (warning; SPEC-PHASE3 §4.2).</summary>
+    public const string NoForeignContent = "NoForeignContent";
 
     /// <summary>The value of a <c>=~</c> filter is not a valid .NET regular expression (error).</summary>
     public const string InvalidRegex = "InvalidRegex";

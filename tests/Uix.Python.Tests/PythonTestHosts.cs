@@ -45,7 +45,7 @@ internal sealed class PythonTestDaemon : IAsyncDisposable
             }
         };
         Server = new DaemonServer(
-            new DaemonServerOptions(PipeName, "9.9.9-test", ["uia"],
+            new DaemonServerOptions(PipeName, "9.9.9-test",
                 ["picker", "tree", "properties", "selectors", "highlight", "generator", "screenshot", "fuzzy", "spatial"]),
             Platform, Elements, new TextWriterLog(TextWriter.Synchronized(_log)), new ControlChannel(this), Screen);
         _run = Server.RunAsync(CancellationToken.None);

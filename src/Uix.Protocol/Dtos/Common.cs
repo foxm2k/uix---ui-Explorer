@@ -45,4 +45,10 @@ public sealed record NodeSummary
 
     /// <summary>Absent = unknown.</summary>
     public bool? HasChildren { get; init; }
+
+    /// <summary>
+    /// Other drivers that can inspect this element's window (SPEC-PHASE3 §3.4, only at attach points, e.g. <c>["cdp"]</c>);
+    /// absent = none.
+    /// </summary>
+    public IReadOnlyList<string>? AlternateTechs { get; init; }
 }

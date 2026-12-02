@@ -1,5 +1,5 @@
 # SPEC – Uix Phase 1 (MVP) & Phase 1.5 (MCP)
-Status: v0.7 · 2026-11-29 · Basis für die Umsetzung (Phase 1 umgesetzt bis S8, Phase 1.5 in S9; Phase 2 in S10–S13 umgesetzt, spezifiziert in `docs/SPEC-PHASE2.md`)
+Status: v0.8 · 2026-12-02 · Basis für die Umsetzung (Phase 1 umgesetzt bis S8, Phase 1.5 in S9; Phase 2 in S10–S13 umgesetzt, spezifiziert in `docs/SPEC-PHASE2.md`; Phase 3 ab S14, spezifiziert in `docs/SPEC-PHASE3.md`)
 
 ## 1. Vision & Abgrenzung
 Uix ist ein moderner UI-Explorer und Selector-Daemon. Er macht UI-Elemente beliebiger Desktop-Technologien
@@ -188,7 +188,8 @@ uia::window[class="CabinetWClass"] >> treeitem[name="Dieser PC" i]
 ```
 Rect            { x: int, y: int, width: int, height: int }                     // physische Pixel
 NodeSummary     { elementId, tech, role, name?, aid?, class?, fw?, pid, process?, rect?: Rect,
-                  isOffscreen: bool, hasChildren?: bool }                       // hasChildren fehlt = unbekannt
+                  isOffscreen: bool, hasChildren?: bool,                        // hasChildren fehlt = unbekannt
+                  alternateTechs?: string[] }                                   // ab S14: weitere Treiber am Andockpunkt (SPEC-PHASE3 §3.4)
 Property        { name, value?: string, valueType: PropertyValueType }          // value = Anzeige-String (fehlt bei leerem Wert;
                                                                                 // rect als "x,y,width,height", Enums als Name)
 PropertyValueType = "string" | "bool" | "int" | "double" | "rect" | "enum" | "other"
@@ -199,7 +200,9 @@ Diagnostic      { severity: "error" | "warning", code: string, message: string, 
                 // code: SyntaxError | UnknownRole (warning) | UnknownKey | UnsupportedTech | InvalidRegex
                 //       | RegexTimeout (warning) | PartialResult (warning) | FuzzyLooksLikeRegex (warning, ab S11)
                 //       | AmbiguousAnchor | AnchorNotFound | MissingBounds (je warning, ab S12a)
-FilterOp        = "eq" | "ne" | "regex" | "contains" | "prefix" | "suffix" | "fuzzy" (ab S11, `~=`)
+                //       | TechUnavailable (error) | NoForeignContent (warning) (ab S14, SPEC-PHASE3 §4.2)
+FilterOp        = "eq" | "ne" | "regex" | "contains" | "prefix" | "suffix" | "fuzzy" (ab S11, `~=`) | "exists" (ab S14, `[key]`, value "")
+DriverStatus    { tech, state: "ready" | "unavailable" | "disabled", detail? }  // ab S14
 ModelAttribute  { key, op: FilterOp, value, included: bool, caseInsensitive: bool, volatile?: bool,    // volatile: Generator meidet den Wert
                   threshold?: double }                                          // ab S11, nur bei "fuzzy": 0 < t ≤ 1, fehlt = 0.8
 ModelSegment    { elementId, included: bool, tech, role, nth?: int, attributes: ModelAttribute[], anchors?: ModelAnchor[] }   // anchors ab S12a
@@ -212,15 +215,15 @@ TreeView        = "control" | "raw" | "content"                                 
 ### 6.4 Methoden
 | Methode | Params | Result |
 |---|---|---|
-| `system.hello` | `{ client, protocolVersion: int }` | `{ serverVersion, protocolVersion: int, drivers: string[], capabilities: string[] }` |
+| `system.hello` | `{ client, protocolVersion: int }` | `{ serverVersion, protocolVersion: int, drivers: string[], capabilities: string[], driverStatus?: DriverStatus[] }` (ab S14: `drivers` = bereite Treiber, `driverStatus` = alle mit Zustand) |
 | `system.shutdown` | `{}` | `{}` (Daemon beendet sich kurz nach der Antwort; ein aktiver Picker meldet `cancelled` mit `reason: "shutdown"`) |
 | `tree.roots` | `{ view? }` | `{ nodes: NodeSummary[] }` (eine Wurzel pro Treiber; UIA: der Desktop) |
 | `tree.children` | `{ elementId, view?, offset? = 0, limit? = 1000 }` (`limit` 1–5000) | `{ nodes: NodeSummary[], total: int }` (`total` = alle Kinder der View) |
 | `tree.ancestors` | `{ elementId, view? }` | `{ nodes: NodeSummary[] }` (Pfad Desktop → … → Element, **einschließlich** des Elements) |
 | `element.properties` | `{ elementId }` | `{ properties: Property[], patterns: string[] }` |
-| `element.fromPoint` | `{ x, y }` (physische Pixel) | `{ node: NodeSummary }` (Control View wie beim Picker; kein Element → `NotFound`) |
+| `element.fromPoint` | `{ x, y, tech? }` (physische Pixel; `tech` ab S14: nur Elemente dieses Treibers, unbekannt/nicht bereit → `UnsupportedTech`) | `{ node: NodeSummary }` (Control View wie beim Picker; kein Element → `NotFound`; ohne `tech` gewinnt ein `primary`-Claim, sonst UIA, SPEC-PHASE3 §3.5) |
 | `element.screenshot` (ab S10) | `{ elementId?, rect?, padding? = 0 (0–500), maxDimension? (16–8192) }` (genau eins von `elementId`/`rect`) | `{ mimeType: "image/png", data (base64), width, height, rect (aufgenommen), scale, occluded? }` (Details: `docs/SPEC-PHASE2.md` §3) |
-| `picker.start` | `{}` | `{}` |
+| `picker.start` | `{ tech? }` (ab S14: bevorzugter Treiber mit UIA-Fallback; unbekannt/nicht bereit → `UnsupportedTech`) | `{}` |
 | `picker.cancel` | `{}` | `{}` |
 | `highlight.show` | `{ targets: HighlightTarget[] (1–50), color? = "#0091FF", label?, durationMs? = 3000 (1–60000) }` | `{ highlightId }` (`"h:<n>"`) |
 | `highlight.clear` | `{ highlightId? }` | `{}` (ohne Id: alles; mit veralteter Id: nichts) |
@@ -247,8 +250,8 @@ Parameterlose Methoden akzeptieren `{}` oder fehlende `params`. `picker.cancel` 
   `isOffscreen` werden übersprungen (auch bei `selector.validate { highlight: true }`).
   Rechteck-Ziele haben nur mit `label` ein Label. Unbekannte oder veraltete `elementId` → `ElementStale`. `InvalidParams` bei:
   `color` nicht `#RRGGBB`, 0 oder mehr als 50 Ziele, Ziel ohne oder mit beiden Feldern, Rechteck mit Breite/Höhe ≤ 0.
-- `UnsupportedTech` (-32007) wird in v1 nicht als RPC-Fehler erzeugt; ein unbekannter oder wechselnder `tech` erscheint als Diagnose
-  gleichen Namens. Der Code bleibt für spätere Methoden reserviert.
+- `UnsupportedTech` (-32007) als RPC-Fehler ab S14 nur bei `element.fromPoint { tech }` und `picker.start { tech }`; in Selektoren
+  erscheint ein unbekannter oder nicht erlaubter `tech` weiter als Diagnose gleichen Namens (SPEC-PHASE3 §4.2).
 
 **Fehlercodes:** `-32602 InvalidParams` · `-32001 SelectorSyntax` (data: `start`, `end`, `expected`) · `-32002 ElementStale` · `-32003 Timeout` · `-32004 AccessDenied` · `-32005 PickerBusy` · `-32006 NotFound` · `-32007 UnsupportedTech` · `-32008 NotCapturable` (ab S10: `element.screenshot` ohne sichtbaren Bereich)
 
@@ -261,7 +264,8 @@ Parameterlose Methoden akzeptieren `{}` oder fehlende `params`. `picker.cancel` 
 
 `system.hello` meldet ab S2 die Capabilities `picker`, `tree` und `properties`, ab S3 zusätzlich `selectors` und `highlight`, ab S4 `generator`,
 ab S8 `pause` (`picker.paused`), ab S10 `screenshot` (`element.screenshot`), ab S11 `fuzzy` (Operator `~=`, `FilterOp.fuzzy`), ab S12a
-`spatial` (Anker-Pseudos, `labeledby`, `selector.anchor`) und mit
+`spatial` (Anker-Pseudos, `labeledby`, `selector.anchor`), ab S14 `multitech` (`tech::`-Wechsel, `attr.*`, `[key]`, Stitching, `driverStatus`;
+`docs/SPEC-PHASE3.md`) und mit
 `--automation uia2` außerdem `uia2`.
 
 ## 7. Phase 1.5 – MCP-Server (umgesetzt in S9)

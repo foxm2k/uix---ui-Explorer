@@ -18,13 +18,15 @@ internal static class PickCommand
     public static Command Create()
     {
         var json = new Option<bool>("--json") { Description = "Print every notification as one JSON line (NDJSON) instead of text." };
+        var tech = new Option<string?>("--tech") { Description = "Preferred driver while hovering (e.g. cdp); where it has nothing, the UIA element is shown." };
         var command = new Command("pick", "Start the live picker: hover to highlight, click to pick, Esc to cancel, F2 to pause 3 s (e.g. to open a menu).");
         command.Options.Add(json);
-        command.SetAction((parseResult, cancellationToken) => RunAsync(parseResult.GetValue(json), cancellationToken));
+        command.Options.Add(tech);
+        command.SetAction((parseResult, cancellationToken) => RunAsync(parseResult.GetValue(json), parseResult.GetValue(tech), cancellationToken));
         return command;
     }
 
-    private static async Task<int> RunAsync(bool json, CancellationToken cancellationToken)
+    private static async Task<int> RunAsync(bool json, string? tech, CancellationToken cancellationToken)
     {
         try
         {
@@ -56,7 +58,7 @@ internal static class PickCommand
                 }
             }, TaskScheduler.Default);
 
-            await client.PickerStartAsync(cancellationToken);
+            await client.PickerStartAsync(tech, cancellationToken);
             if (!json)
             {
                 Console.Error.WriteLine($"uix: picker active (daemon {client.Server.ServerVersion}) – hover to highlight, click to pick, F2 to pause 3 s, Esc to cancel, Ctrl+C to quit.");

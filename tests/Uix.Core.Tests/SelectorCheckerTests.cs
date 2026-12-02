@@ -50,12 +50,12 @@ public class SelectorCheckerTests
     }
 
     [Fact]
-    public void Switching_tech_is_reserved_even_if_the_driver_exists()
+    public void Switching_tech_needs_a_driver_that_can_attach_to_the_previous_one()
     {
         var two = new DriverRegistry([new FakeDriver(new FakeNode("pane")), new FakeDriver(new FakeNode("pane"), "cdp")], "uia");
         var diagnostic = Assert.Single(Check("window >> cdp::button", two));
         Assert.Equal(DiagnosticCodes.UnsupportedTech, diagnostic.Code);
-        Assert.Contains("Phase 3", diagnostic.Message);
+        Assert.Contains("not supported", diagnostic.Message);
     }
 
     [Theory]

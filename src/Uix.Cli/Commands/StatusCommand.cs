@@ -1,6 +1,7 @@
 using System.CommandLine;
 using Uix.Client;
 using Uix.Protocol;
+using Uix.Protocol.Dtos;
 
 namespace Uix.Cli.Commands;
 
@@ -17,6 +18,12 @@ internal static class StatusCommand
                 Console.Out.WriteLine($"running: Uix daemon {client.Server.ServerVersion}, protocol {client.Server.ProtocolVersion}");
                 Console.Out.WriteLine($"pipe:    \\\\.\\pipe\\{ProtocolInfo.CurrentPipeName}");
                 Console.Out.WriteLine($"drivers: {string.Join(", ", client.Server.Drivers)}; capabilities: {string.Join(", ", client.Server.Capabilities)}");
+                foreach (var driver in client.Server.DriverStatus?.Where(d => d.State != DriverState.Ready) ?? [])
+                {
+                    // e.g. "  java: unavailable – the Java Access Bridge is not enabled …" (SPEC-PHASE3 §10)
+                    Console.Out.WriteLine($"  {driver.Tech}: {driver.State.ToString().ToLowerInvariant()}{(driver.Detail is { } detail ? " – " + detail : "")}");
+                }
+
                 Console.Out.WriteLine($"log:     {DaemonCommand.LogFilePath} (background mode only)");
                 return 0;
             }

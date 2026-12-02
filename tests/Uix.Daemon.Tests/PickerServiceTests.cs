@@ -1,5 +1,6 @@
-using Uix.Daemon.Picker;
+using Uix.Core.Drivers;
 using Uix.Daemon.Elements;
+using Uix.Daemon.Picker;
 using Uix.Daemon.Tests.Fakes;
 using Uix.Platform.Windows;
 using Uix.Protocol.Dtos;
@@ -66,7 +67,7 @@ public sealed class PickerServiceTests : IAsyncDisposable
     [Fact]
     public async Task Pick_still_succeeds_if_the_path_cannot_be_resolved()
     {
-        _elements.Failures["e:102"] = new Driver.Uia.ElementStaleException("vanished right after the click");
+        _elements.Failures["e:102"] = new ElementStaleException("vanished right after the click");
         await _picker.StartAsync(_owner);
         _platform.Input!.Click(10, 250);
 

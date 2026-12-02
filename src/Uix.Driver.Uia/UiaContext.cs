@@ -5,6 +5,7 @@ using FlaUI.Core.Definitions;
 using FlaUI.Core.Identifiers;
 using FlaUI.UIA2;
 using FlaUI.UIA3;
+using Uix.Core.Drivers;
 using Uix.Platform.Windows;
 
 namespace Uix.Driver.Uia;

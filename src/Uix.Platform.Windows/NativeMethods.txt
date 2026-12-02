@@ -24,6 +24,8 @@ InvalidateRect
 GetWindowLong
 IsWindowVisible
 GetWindowThreadProcessId
+IsWindow
+GetClassName
 WindowFromPoint
 GetAncestor
 SendMessageTimeout
