@@ -1,5 +1,5 @@
 # Architektur – Uix
-Status: v1.0 · 2026-12-01 · Phase 2 umgesetzt, Phase 3 geplant (S14–S18) · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md` und
+Status: v1.1 · 2026-12-02 · Phase 2 umgesetzt, Phase 3 läuft (S14, S15 umgesetzt) · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md` und
 `docs/SPEC-PHASE3.md` (das *Was*) um das *Wie*
 
 ## 1. Überblick
@@ -71,10 +71,12 @@ MCP-Test-Client (`tests/Shared/Mcp`) prüft stdout Byte für Byte.
 Desktop-E2E-Test liegt in `Uix.Cli.Tests` (`PythonClientDesktopTests`), `tests/Shared/Python/PythonRunner.cs` findet Python ≥ 3.11.
 
 **Ab S14 (Phase 3, `docs/SPEC-PHASE3.md`):** `Uix.Daemon/Routing` (Driver-Router, plattformneutral, §6.3); Testtreiber
-`FakeForeignDriver` in `tests/Shared` (nur im In-Process-`TestDaemon`, nie in `uix.exe`). **Geplant:** `Uix.Driver.Cdp` (S15),
-`Uix.Driver.Msaa` (S16, mit `WorkerPool`/`WorkerDispatcher` aus `Uix.Driver.Uia` nach `Uix.Platform.Windows/Threading` verschoben und
-um STA mit Message-Pump erweitert), `Uix.Driver.Java` (S17), je mit Testprojekt; TestApps `tests/TestApps/Web` (HTML + Mini-HTTP-Server
-im Test), `Uix.TestApp.Msaa` (rohes Win32-Fenster mit eigenem `IAccessible`/IA2), `tests/TestApps/Swing` (Java-Quellen, zur Testzeit
+`FakeForeignDriver` in `tests/Shared` (nur im In-Process-`TestDaemon`, nie in `uix.exe`). **Ab S15:** `Uix.Driver.Cdp` (net10.0-windows,
+nur `Core` + `Platform.Windows`, keine NuGet-Abhängigkeit; §14.4), im Daemon `Windows/CdpInspectionDriver`; Win32-Helfer
+`Platform.Windows/ChromiumWindows` (Render-Widgets) und `TcpListeners` (`GetExtendedTcpTable`); Web-TestApp `tests/TestApps/Web` (HTML) mit
+`WebTestServer` und `EdgeSession` in `tests/Shared/Web`; Testprojekt `Uix.Driver.Cdp.Tests` (Unit, Protokoll gegen einen Fake-Browser,
+Desktop gegen ein privates Edge). **Geplant:** `Uix.Driver.Msaa` (S16, mit `WorkerPool`/`WorkerDispatcher` aus `Uix.Driver.Uia` nach `Uix.Platform.Windows/Threading` verschoben und
+um STA mit Message-Pump erweitert), `Uix.Driver.Java` (S17), je mit Testprojekt; TestApps `Uix.TestApp.Msaa` (rohes Win32-Fenster mit eigenem `IAccessible`/IA2), `tests/TestApps/Swing` (Java-Quellen, zur Testzeit
 mit `javac` gebaut). Fremdtreiber hängen an `Core` und `Platform.Windows`, der Daemon referenziert sie und adaptiert sie über
 `IInspectionDriver` (§6.3).
 
@@ -366,7 +368,7 @@ mit derselben Hash-Kopfzeile; `--check` und `PythonClientContractTests` decken a
 | Treiber | Modell | Hänger-Schutz | Handle |
 |---|---|---|---|
 | UIA | MTA-Lanes pro Prozess (§6, unverändert) | Watchdog, UIA-Timeouts | FlaUI-Element, an keine Lane gebunden |
-| CDP (S15) | async I/O, eine WebSocket pro Endpoint, Sessions im Flat-Modus gebündelt; kein UI-Thread | Timeout pro Kommando (2 s), betrifft nur das Target | `(endpoint, targetId, backendNodeId)` – reine Daten |
+| CDP (S15) | async I/O, eine WebSocket pro Endpoint (`CdpConnection`, Empfangsschleife auf dem Threadpool), Sessions im Flat-Modus gebündelt; kein UI-Thread, kein Win32-Aufruf in eine Ziel-App (nur `EnumChildWindows`/`GetClientRect`/TCP-Tabelle) | Timeout pro Kommando (2 s); eine Session mit abgelaufenem Kommando gilt als hängend und schlägt sofort fehl, bis sie antwortet – betrifft nur dieses Target | `CdpHandle(endpoint, pageTargetId, targetId, backendNodeId)` – reine Daten, nichts freizugeben |
 | MSAA/IA2 (S16) | STA-Lanes pro Prozess mit Message-Pump (generischer `WorkerPool`), getrennt von den UIA-Lanes | Watchdog; Objekte einer aufgegebenen Lane sind veraltet (Neuauflösung über den Strukturpfad) | `IAccessible` + `ChildId`, Release auf der eigenen Lane |
 | Java (S17) | eigener Thread mit Win32-Message-Loop für `Windows_run`; Aufteilung der Aufrufe laut Probe (§14.3) | Watchdog pro Aufruf; eine VM gilt danach als hängend und bricht sofort ab | `JOBJECT64` + `vmID`, `releaseJavaObject` Pflicht |
 
@@ -430,7 +432,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S12b Anker: Inspector** | Anker im Attribut-Panel, „Pick anchor“ über `selector.anchor`, Anker-Zählung im Validate-Ergebnis | Vitest gegen `fakeDaemon`, Inspector-Desktop-Test mit Fake-Picker; AK-A2 |
 | ✅ | **S13 Python-Client** | `python/` (`uix-client`, Import `uix`), Codegen in `tools/SchemaExport`, `ctypes`-Overlapped-Pipe, Autostart, typisierte Exceptions, `$/cancelRequest`, `wait_for`/`wait_for_gone`, opt-in `uix.pytest` | `unittest` gegen `TestDaemon` und TestApp (aus .NET-Tests gestartet), Contract-Test der generierten Typen; AK-P1, AK-P2 |
 | ✅ | **S14 Router & Core (Phase 3)** | Tech-Wechsel in Checker/Matcher (`AttachAsync`, `CrossTech`), Namensräume, `[key]`/`FilterOp.exists`, Generator/Modell über Tech-Grenzen; `IInspectionDriver`, `RoutedElementService`, Registry `(tech, identity)` mit Freigabe, Claims, Stitching, Picker-Übergabe, `driverStatus`, `fromPoint`/`picker.start { tech }`, `alternateTechs`; Schema-Export TS + Python, MCP-Argumente | Core-Tests gegen `FakeTree` mit zwei Techs, Daemon-Tests mit Fakes, Desktop: echtes UIA + `FakeForeignDriver` auf einem HWND der WinForms-TestApp; AK-T1, AK-T2 |
-| ⬜ | **S15 Chromium/CDP** | `Uix.Driver.Cdp`: CDP-Client, Discovery, DOM/Shadow/Frames/OOPIF, `attr.*`, Koordinaten, Allowlist | Edge-Fixture (eigenes Profil, `--app`, `--remote-debugging-port=0`), lokale Testseite, UIA als Vergleichswert; AK-C1…C3 |
+| ✅ | **S15 Chromium/CDP** | `Uix.Driver.Cdp`: CDP-Client, Discovery, DOM/Shadow/Frames/OOPIF, `attr.*`, Koordinaten, Allowlist | Fake-Browser (Protokoll), Edge-Fixture (eigenes Profil, `--app`, `--remote-debugging-port=0`, Skalierung/Zoom), lokale Testseite, UIA als Vergleichswert, CLI mit Auto-Discovery; AK-C1…C3 |
 | ⬜ | **S16 MSAA/IA2** | `Uix.Driver.Msaa`, generischer `WorkerPool` mit STA, IA2 per `[GeneratedComInterface]`, `Uix.TestApp.Msaa` | Desktop gegen die TestApp (prozessübergreifend über `ia2comproxy.dll`); AK-M1 |
 | ⬜ | **S17 Java Access Bridge** | `Uix.Driver.Java` hinter `IJabApi`, Message-Loop-Thread, Claims für `SunAwt*`, DPI-Kalibrierung, Diagnosen | `FakeJab` (mit Leck-Zählung), Swing-TestApp per `javac` (übersprungen ohne JDK), `-Dsun.java2d.uiScale=1.5`; AK-J1, AK-J2 |
 | ⬜ | **S18 Multi-Tech-Inspector & Abschluss** | Badges, „Inspect with …“, `attr.*`/`exists` im Panel, CDP-Alternative im Generator, MCP-Hilfe, Python, Phase-3-AKs | Vitest, Inspector-Desktop, MCP- und Python-Tests; AK-X1 |
@@ -449,6 +451,44 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   reines UIA. Keine neuen NuGet-Abhängigkeiten (CDP über .NET-Bordmittel, COM-Source-Generator, JAB per `NativeLibrary`). Uix startet
   oder konfiguriert nie Browser/JVMs; Tests aktivieren die Access Bridge pro JVM (System-Property), nie per `jabswitch`. Der manuelle
   Endtest von Phase 1–3 findet gesammelt am Ende statt.
+
+### Übergabe (Stand nach S15 · 2026-12-02)
+- **Stand:** S15 (Chromium/CDP-Treiber, `docs/SPEC-PHASE3.md` §6, AK-C1…C3) ist fertig (Commit „feat: add the Chromium/CDP driver (S15)“). Tests nach einem Clean-Build:
+  `dotnet build` warnungsfrei, `tools/SchemaExport --check` aktuell (keine Protokolländerung), `npm run lint`/`test` (242)/`build` sauber,
+  voller sequenzieller .NET-Lauf nach den Review-Fixes 1118 Tests grün, 0 übersprungen (NFR CDP: `tree.children` bei 500 Kindern ~31 ms,
+  Hit-Test p95 ~30 ms). Neu: `Uix.Driver.Cdp.Tests` – Unit/Vertrag/Protokoll ohne Browser
+  (`CdpMethodsContractTests`, `CdpConnectionTests`, `CdpDiscoveryTests`, `CdpGeometryTests`, `PageWindowMapperTests`,
+  `CdpDriverProtocolTests` gegen `FakeCdpBrowser`) und Desktop gegen ein privates Edge (`CdpDesktopTests` inkl. AK-C1/AK-C2 bei 1,0,
+  `CdpScaled…`/`CdpZoomed…`/`CdpScaledZoomed…` für AK-C2, `CdpTabsDesktopTests`, `CdpFailureDesktopTests` = AK-C3, `CdpNfrDesktopTests`);
+  `CliCdpDesktopTests` (echte `uix.exe`, Auto-Discovery), `TcpListenersTests`, Architektur-Regel für `Uix.Driver.Cdp`.
+  Review per Sub-Agent gegen `CLAUDE.md`/`SPEC-PHASE3.md`: Invarianten 12–15 eingehalten; behoben (je mit Regressionstest,
+  `CdpRegressionTests` u. a.): (1) tiefe DOMs überschritten die JSON-Tiefe 64 → Seite galt als hängend; (2) nach Navigation traf ein
+  alter Handle über eine wiederverwendete `backendNodeId` ein fremdes Element → `loaderId` im Handle; (3) ein abgebrochener Aufrufer
+  brach einen geteilten Snapshot für alle ab; (4) Wettlauf beim „hängend“-Flag; (5) nicht abgebildete Fehlertypen (geschlossene
+  Verbindung, unerwartetes JSON) bei Pfad/Describe/Hit-Test/Suche; (6) Discovery-Probe warf bei exotischen lokalen Servern;
+  (7) DOM-Agent blieb an (`DOM.disable` in die Allowlist); (8) abgebrochenes Send beendete die Verbindung; (9) doppeltes Dispose;
+  (10) AX-Fehler machte `name` still leer; (11)/(12) Status-Cache und kein Claim-Abruf für Nur-Ergänzungs-Treiber im Picker;
+  (13) Edge/Profil-Leck bei fehlschlagender Fixture-Initialisierung; (14) WebSocket ohne Proxy; (16) `EnsureAllowed` prüft auch
+  `waitForDebuggerOnStart: false` und `flatten: true`.
+- **Entscheidungen S15:** (a) **Andockpunkt = äußerstes Fenster des Browser-Prozesses** über dem Render-Widget (Edge/Chrome: Top-Level),
+  weil das Render-Widget kein UIA-Element hat (Befund, SPEC-PHASE3 §3.2 Fußnote); das Render-Widget liefert nur den Viewport-Ursprung.
+  (b) **Baum aus `DOM.getDocument { pierce }`, Rechtecke aus einem `DOMSnapshot` pro Session** (Geräte-Pixel, dokument-relativ, mit
+  Scroll und `overflow` fürs Clipping), Frame-Versatz über `DOM.getBoxModel` der Owner; OOPIFs über Auto-Attach (nur `iframe`, nie
+  pausiert), unter den Owner gehängt. (c) **Seiten↔Fenster ohne UIA:** Sichtbarkeit und Viewport-Größe gegen die Render-Widgets,
+  Gleichstand über `Browser.getWindowForTarget`-Bounds; Hintergrund-Tabs am selben Fenster, `isOffscreen` ohne Rechteck.
+  (d) **Snapshots kurz gecacht** (Suchen 300 ms, Describe/Properties ≤ 100 ms), AX-Name/-Rolle nur bei Bedarf. (e) **Hänger:** 2 s pro
+  Kommando, danach schlägt die Session sofort fehl, bis sie antwortet; in Suchen `PartialResult`. (f) **Verfügbarkeit** aus einem
+  Desktop-Scan (≤ 2 s alt; nur der allererste Aufruf wartet ≤ 1,5 s, der Daemon startet ihn im Hintergrund); konfigurierte, nicht
+  erreichbare Endpoints im `detail` und als `PartialResult`. (g) `uix status` zeigt den `detail` auch bei bereiten Treibern.
+- **Offen nach S15:** (1) Manuell: `docs/manual-tests.md` S15-01…06 (Alltagsbrowser, zwei Monitore, WebView2, Pinch-Zoom). (2) WebView2
+  ist nur über die generische Andock-Regel abgedeckt (lokal keine WebView2-App mit Debug-Port im Test). (3) `isOffscreen` clippt an
+  `overflow` ≠ `visible`, nicht an `clip-path`/Transforms; CSS-Transforms an iFrames best effort. (4) Hit-Test braucht das Fenster
+  oben (`WindowFromPoint`); Picker-Übergabe für CDP nur mit `--tech cdp` (Claim `supplement`). (6) Ein `attachToTarget`, das erst nach
+  seinem Timeout gelingt, hinterlässt eine Session im Browser, bis die Verbindung endet (selten, harmlos). (5) S18: CDP-Alternative im Generator für
+  UIA-Elemente in Chromium-Inhalt, Badges/„Inspect with …“ im Inspector. **Als Nächstes:** S16 MSAA/IA2 (`Uix.Driver.Msaa`,
+  `docs/SPEC-PHASE3.md` §7, AK-M1): generischer `WorkerPool` mit STA-Lanes nach `Uix.Platform.Windows/Threading`, IA2 als
+  `[GeneratedComInterface]`, `Uix.TestApp.Msaa`; Vorbild für Router-Anbindung und Tests ist `CdpInspectionDriver` + `Uix.Driver.Cdp.Tests`
+  (Fake-Transport → für MSAA eine Fake-`IAccessible`-Schicht).
 
 ### Übergabe (Stand nach S14 · 2026-12-02)
 - **Stand:** S14 (Driver-Router und Multi-Tech-Selektoren, `docs/SPEC-PHASE3.md` §2–§5, §9) ist fertig und committet. Vorher liefen die
@@ -984,3 +1024,58 @@ Eine `WM_NULL`-Probe erkennt den Hänger nicht: Die Fensternachrichten verarbeit
   nach der ersten UIA-Anfrage (Tests warten darauf). Edges `--app`-Fenster hat UIA-Titelleisten-Buttons (`Minimieren`, …).
 - **Folgen für S15:** Formel und Rundung wie oben; OOPIF über Auto-Attach + `getFrameOwner`; kein Spezialfall für same-origin-iFrames
   und geschlossene Shadow-Roots. `IInspectionDriver` braucht dafür keine zusätzlichen Schnittstellen (die Umrechnung bleibt im Treiber).
+
+### 14.4 CDP-Treiber `Uix.Driver.Cdp` (S15)
+```
+ RoutedElementService ── CdpInspectionDriver (Daemon/Windows) ── CdpDriver : IDriver (Selektoren) + Inspektion (Baum, Props, Hit-Test, Claims)
+                                                                   │ CdpDiscovery: config/UIX_CDP_ENDPOINTS/userDataDirs + Loopback-Ports
+                                                                   │               der Render-Widget-Prozesse → GET /json/version (300 ms)
+                                                                   │ ICdpHost (WindowsCdpHost: ChromiumWindows, TcpListeners, HttpClient, WebSocket)
+                                                                   └─ CdpBrowser pro Endpoint ── CdpConnection (eine WebSocket, Flat-Sessions, Allowlist)
+                                                                        ├─ Seiten ↔ Fenster (PageWindowMapper, 500 ms Cache)
+                                                                        └─ PageSnapshot pro Seite (DomSnapshotBuilder, 300 ms Cache)
+```
+- **Nur lesend:** `CdpMethods.EnsureAllowed` prüft jede Anfrage vor dem Senden (Allowlist, verbotene Domains `Input`/`Overlay`/`Emulation`,
+  `Runtime.evaluate` nur mit `CdpExpressions.ViewportMetrics` und `throwOnSideEffect: true`). `CdpMethodsContractTests` sucht im ganzen
+  `src/` nach `"Domain.method"`-Literalen. `Target.setAutoAttach` meldet nur `iframe`-Targets (Filter) und pausiert nie
+  (`waitForDebuggerOnStart: false`).
+- **Andocken:** Einstiegswurzel = Seite (`#document`, Identität `endpoint/targetId`), `NativeWindow` = äußerstes Fenster des
+  Browser-Prozesses über dem Render-Widget (`ChromiumRenderWidget.AttachWindow`), weil Chromium das Render-Widget nicht als UIA-Element
+  zeigt (SPEC-PHASE3 §3.2 Fußnote). Claim `supplement` + Stitching für dieses Fenster, nur mit erreichbarem Endpoint des Prozesses.
+  `AttachAsync`: `>` = Seiten dieses Fensters, `>>` = Seiten, deren Andockfenster im Fenster-Teilbaum des Hosts liegt.
+- **Snapshot** (`DomSnapshotBuilder.CaptureAsync`): pro Session parallel `DOM.getDocument { depth: -1, pierce: true }` (Baum inkl. offener
+  und geschlossener Shadow-Roots und Same-Origin-Frames; User-Agent-Shadow-Roots werden verworfen), `DOMSnapshot.captureSnapshot`
+  (Rechtecke in Geräte-Pixeln pro Dokument, Scroll der Dokumente, `overflow-x/y` für das Clipping) und der feste Metrik-Ausdruck;
+  danach `DOM.getBoxModel` der `iframe`-Owner (Frame-Versatz) und rekursiv die OOPIF-Sessions (Owner = `iframe` mit `frameId` = Target-Id
+  des OOPIF), deren Dokument unter den Owner gehängt wird. Ein hängender OOPIF fehlt im Snapshot und steht in `PageSnapshot.Skipped`.
+  `DomNode` trägt Rolle, Attribute (Namen klein), eigenen Text, Frame-URL, Rechteck, `isOffscreen` (Pre-Order mit Clip aus Viewport,
+  Frames und Scroll-Containern) und bei Bedarf AX-Name/-Rolle.
+- **Suchen** (`FindAsync`): gegen den Snapshot (300 ms gecacht, eine Auswertung sieht einen konsistenten DOM), Rolle vorgefiltert, bei
+  `>>` mit `Containers` (nächster enthaltender Kandidat). `name`/`axrole` werden nur geladen, wenn ein Filter sie nutzt oder der Generator
+  sie anfordert (`Accessibility.getPartialAXTree`, höchstens 16 parallel). Kontext verschwunden → keine Kandidaten; Seite hängt / Endpoint
+  weg → `Skipped` (`PartialResult`). Treiber-Wurzel: `>` = alle Einstiegswurzeln, `>>` = deren Nachfahren; konfigurierte, nicht
+  erreichbare Endpoints werden als übersprungen gemeldet.
+- **Handles** (`CdpHandle`): reine Daten, inkl. der `loaderId` des Dokuments (`Page.getFrameTree` pro Session und Capture): Nach einer
+  Cross-Site-Navigation behält das Target seine Id, die `backendNodeId`s beginnen aber wieder bei 1 (Probe); ohne `loaderId` träfe ein
+  alter Handle ein fremdes Element. Identität `endpoint/targetId/loaderId/backendNodeId`. Auflösen = Browser verbunden? → Seite in der
+  Seitenliste? → Knoten mit gleicher `loaderId` im Snapshot (bei Fehlschlag einmal neu erfasst) – sonst `ElementStaleException`.
+  `DescribeAsync`/`ToSelectorNodeAsync` nutzen einen Snapshot von höchstens 100 ms (`FreshLifetime`), Suchen höchstens 300 ms.
+- **Geteilte Captures:** Ein Snapshot läuft ohne das Token des ersten Aufrufers (die Kommando-Timeouts begrenzen ihn); jeder Aufrufer
+  wartet nur mit seinem eigenen Token. Nach jedem Capture `DOM.disable` pro Session: `DOM.getDocument` schaltet den DOM-Agent ein, der
+  sonst jede Mutation der Seite an Uix streamen würde (Probe: 18 Ereignisse in 500 ms auf einer tickenden Seite; Box-Model, Hit-Test, AX
+  und Snapshot funktionieren ohne ihn).
+- **Fehlerabbildung** an einer Stelle (`CdpDriver.GuardAsync`/`IsBrowserFailure`): geschlossene Verbindung, CDP-Fehler und unerwartete
+  Antworten → `ElementStale` (Elemente), `null` (Hit-Test) bzw. `Skipped` (Suchen); Timeouts bleiben `Timeout`. Antworten werden mit
+  `MaxDepth = 8192` gelesen (tiefe DOMs); eine unlesbare Antwort lässt nur ihr Kommando sofort scheitern. Sendevorgänge werden nie
+  abgebrochen (ein abgebrochenes WebSocket-Send würde die Verbindung aller Seiten beenden).
+- **Router:** `IInspectionDriver.CanClaimPrimary` (CDP: `false`) – Hit-Tests ohne Tech fragen Treiber, die nur ergänzen, gar nicht erst
+  nach Claims. `CdpInspectionDriver.Status` ist 1 s gecacht (der Router liest ihn auf heißen Pfaden).
+- **Verbindungen:** `CdpBrowser` wird beim ersten Bedarf verbunden und beim Schließen der WebSocket sofort aus dem Cache entfernt und
+  entsorgt (Snapshots, Sessions frei). Ein toter Loopback-Port verweigert unter Windows erst nach ~2 s: Der eigene Connect-Timeout wird zu
+  `TimeoutException` (nicht zum Abbruch des Aufrufers) und der Endpoint gilt als nicht erreichbar.
+- **Verfügbarkeit:** `CdpDiscovery.Availability` nutzt den letzten Desktop-Scan (≤ 2 s alt, im Hintergrund erneuert); nur der allererste
+  Aufruf wartet höchstens 1,5 s. Der Daemon startet den ersten Scan nach dem Lauschen im Hintergrund.
+- **Tests:** `CdpDriverProtocolTests` gegen `FakeCdpBrowser` (beantwortet die Allowlist-Methoden aus einem `FakeDom` mit Geräte-Pixel-Boxen,
+  meldet OOPIFs als `attachedToTarget` vor der `setAutoAttach`-Antwort) und `FakeCdpHost`; Desktop-Klassen mit `EdgeFixture`
+  (`EdgeSession`: eigenes Temp-Profil, `--remote-debugging-port=0`, Skalierung per `--force-device-scale-factor`, Zoom über die
+  Profil-Preferences `partition.default_zoom_level.x = log(z)/log(1.2)`; der Treiber bekommt genau diesen Endpoint, `AutoDiscover = false`).

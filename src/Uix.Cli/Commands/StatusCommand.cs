@@ -18,9 +18,10 @@ internal static class StatusCommand
                 Console.Out.WriteLine($"running: Uix daemon {client.Server.ServerVersion}, protocol {client.Server.ProtocolVersion}");
                 Console.Out.WriteLine($"pipe:    \\\\.\\pipe\\{ProtocolInfo.CurrentPipeName}");
                 Console.Out.WriteLine($"drivers: {string.Join(", ", client.Server.Drivers)}; capabilities: {string.Join(", ", client.Server.Capabilities)}");
-                foreach (var driver in client.Server.DriverStatus?.Where(d => d.State != DriverState.Ready) ?? [])
+                foreach (var driver in client.Server.DriverStatus?.Where(d => d.State != DriverState.Ready || d.Detail is not null) ?? [])
                 {
-                    // e.g. "  java: unavailable – the Java Access Bridge is not enabled …" (SPEC-PHASE3 §10)
+                    // e.g. "  java: unavailable – the Java Access Bridge is not enabled …", "  cdp: ready – http://127.0.0.1:9222 (msedge.exe …)"
+                    // (SPEC-PHASE3 §10)
                     Console.Out.WriteLine($"  {driver.Tech}: {driver.State.ToString().ToLowerInvariant()}{(driver.Detail is { } detail ? " – " + detail : "")}");
                 }
 

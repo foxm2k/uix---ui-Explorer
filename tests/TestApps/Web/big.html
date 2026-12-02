@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <title>Uix Grosse Liste</title>
+  <style>body { margin: 8px; font: 13px "Segoe UI", sans-serif; } ul { columns: 5; margin: 0; } li { height: 16px; }</style>
+</head>
+<body>
+  <!-- NFR (SPEC-PHASE3 §13): tree.children of a container with 500 children, hit tests over its items -->
+  <ul id="big"></ul>
+  <script>
+    const list = document.getElementById('big');
+    for (let i = 1; i <= 500; i++) {
+      const item = document.createElement('li');
+      item.textContent = 'Eintrag ' + i;
+      list.appendChild(item);
+    }
+  </script>
+</body>
+</html>

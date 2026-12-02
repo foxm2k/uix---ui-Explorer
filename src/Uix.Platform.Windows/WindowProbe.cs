@@ -165,7 +165,7 @@ public static class WindowProbe
         return (ProcessIdOf(hwnd), length > 0 ? new string(buffer, 0, length) : "");
     }
 
-    private static unsafe int ProcessIdOf(HWND hwnd)
+    internal static unsafe int ProcessIdOf(HWND hwnd)
     {
         uint pid = 0;
         return PInvoke.GetWindowThreadProcessId(hwnd, &pid) == 0 ? 0 : (int)pid;

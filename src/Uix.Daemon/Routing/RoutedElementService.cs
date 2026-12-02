@@ -48,6 +48,9 @@ public class RoutedElementService : IElementService
     private readonly ConcurrentDictionary<long, ClaimEntry> _claims = new();
     private readonly ConcurrentDictionary<(string Tech, long Window), byte> _reported = new();
 
+    /// <summary>Some foreign driver can claim <c>primary</c>; otherwise hit tests without a tech skip the claims entirely.</summary>
+    private readonly bool _primaryCapable;
+
     public RoutedElementService(
         IInspectionDriver host, IEnumerable<IInspectionDriver> foreign, ElementRegistry registry, IWindowProbe probe, IDaemonLog? log = null,
         TimeProvider? time = null)
@@ -66,6 +69,7 @@ public class RoutedElementService : IElementService
         }
 
         Drivers = new DriverRegistry(_foreign.Prepend(host).Select(d => d.SelectorDriver), host.Tech);
+        _primaryCapable = _foreign.Any(d => d.CanClaimPrimary);
     }
 
     public DriverRegistry Drivers { get; }
@@ -126,7 +130,7 @@ public class RoutedElementService : IElementService
                 return await LocateAsync(driver, hit, cancellationToken).ConfigureAwait(false);
             }
         }
-        else if (_foreign.Count > 0 && await PrimaryAtAsync(x, y, cancellationToken).ConfigureAwait(false) is { } primary)
+        else if (_primaryCapable && await PrimaryAtAsync(x, y, cancellationToken).ConfigureAwait(false) is { } primary)
         {
             try
             {

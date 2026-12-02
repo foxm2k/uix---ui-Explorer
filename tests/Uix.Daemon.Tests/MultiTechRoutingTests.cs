@@ -407,4 +407,18 @@ public sealed class MultiTechRoutingTests : IAsyncDisposable
         Assert.Equal(0, semantic.Count);
         Assert.Contains(semantic.Diagnostics, d => d.Code == "UnsupportedTech");
     }
+
+    /// <summary>S15 review: a driver that can only supplement UIA (CDP) is never asked for claims by hit tests without a tech.</summary>
+    [Fact]
+    public async Task Hit_tests_without_tech_do_not_ask_drivers_that_cannot_claim_primary()
+    {
+        _foreign.CanClaimPrimary = false;
+        var service = new RoutedElementService(_host, [_foreign], _registry, _probe, _log, _time);
+        var hit = await service.FromPointAsync(20, 10, Ct); // the toolbar button (no own window) in the claimed window 0x100
+        Assert.Equal(("uia", "UiaSave"), (hit?.Node.Tech, hit?.Node.AutomationId));
+        Assert.Empty(_foreign.ClaimCalls);
+
+        var preferred = await service.FromPointAsync(50, 115, "fake", strict: false, Ct); // with a tech it is still asked directly
+        Assert.Equal("fake", preferred?.Node.Tech);
+    }
 }

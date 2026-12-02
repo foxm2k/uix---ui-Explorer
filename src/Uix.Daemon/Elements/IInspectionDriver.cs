@@ -79,6 +79,12 @@ public interface IInspectionDriver
     /// <summary>Fresh snapshot of an element as a node of <see cref="SelectorDriver"/> (generator, models).</summary>
     Task<INode> ToSelectorNodeAsync(object handle, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Whether this driver can ever claim a window as <see cref="ClaimLevel.Primary"/>. Drivers that only supplement UIA (CDP, MSAA)
+    /// return <c>false</c>, so hit tests without a tech (picker hover) never ask them for claims.
+    /// </summary>
+    bool CanClaimPrimary => true;
+
     /// <summary>Foreign drivers: how strongly they want this window. Must be cheap; the router caches the answer.</summary>
     Task<WindowClaim> ClaimAsync(WindowInfo window, CancellationToken cancellationToken) => Task.FromResult(WindowClaim.None);
 

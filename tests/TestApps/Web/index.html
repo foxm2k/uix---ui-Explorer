@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <title>Uix Web TestApp</title>
+  <style>
+    body { margin: 8px; font: 15px/1.3 "Segoe UI", sans-serif; }
+    section, form, fieldset { margin: 4px 0; }
+    #scroller { height: 70px; overflow: auto; border: 1px solid #888; width: 300px; }
+    #scroller div { height: 22px; }
+    iframe { width: 320px; height: 70px; border: 3px solid #36c; padding: 4px; margin: 2px; }
+    .row { display: flex; gap: 8px; align-items: center; }
+    #filler { height: 1600px; }
+  </style>
+</head>
+<body>
+  <!-- Uix Web TestApp (S15): elements with data-testid and id, shadow DOM, frames, scrolling -->
+  <h1 id="title">Uix Web TestApp</h1>
+  <form id="form" class="form wide">
+    <div class="row">
+      <label for="email" id="email-label">E-Mail:</label>
+      <input id="email" type="email" name="email">
+      <label for="agree">Bedingungen</label>
+      <input id="agree" type="checkbox" disabled>
+      <input id="news" type="checkbox" aria-label="Newsletter">
+    </div>
+    <div class="row">
+      <button type="button" data-testid="save">Speichern</button>
+      <button type="button" id="cancel">Abbrechen</button>
+      <a id="impressum" href="/impressum">Impressum</a>
+      <button type="button" id=":r1:">Volatil</button>
+    </div>
+  </form>
+  <div class="row">
+    <section id="left"><button type="button" data-testid="apply-left">Übernehmen</button></section>
+    <section id="right"><button type="button" data-testid="apply-right">Übernehmen</button></section>
+    <button type="button" id="dup">Doppelt</button>
+  </div>
+  <div class="row">
+    <my-widget id="open-host" data-testid="open-host"></my-widget>
+    <div id="closed-host"></div>
+  </div>
+  <div class="row">
+    <iframe id="same-frame" src="/frame.html" title="Gleicher Ursprung"></iframe>
+    <iframe id="oop-frame" src="{{OTHER_ORIGIN}}/oopif.html" title="Fremder Ursprung"></iframe>
+  </div>
+  <div id="scroller">
+    <div>Zeile 1</div><div>Zeile 2</div><div>Zeile 3</div><div>Zeile 4</div><div>Zeile 5</div><div>Zeile 6</div>
+    <button type="button" id="scroll-btn">Ganz unten</button>
+  </div>
+  <div id="hidden" style="display:none"><button type="button" id="hidden-btn">Versteckt</button></div>
+  <div id="filler"></div>
+  <button type="button" id="below">Unter dem Viewport</button>
+  <script>
+    const open = document.getElementById('open-host').attachShadow({ mode: 'open' });
+    open.innerHTML = '<button type="button" id="open-inner" data-testid="open-inner">Offen</button><button type="button" id="dup">Doppelt</button>';
+    const closed = document.getElementById('closed-host').attachShadow({ mode: 'closed' });
+    closed.innerHTML = '<input id="closed-input" placeholder="Geschlossen"><button type="button" data-testid="closed-inner">Zu</button>';
+  </script>
+</body>
+</html>

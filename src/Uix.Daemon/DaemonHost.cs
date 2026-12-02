@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text.Json;
 using Uix.Daemon.Windows;
+using Uix.Driver.Cdp;
 using Uix.Driver.Uia;
 using Uix.Platform.Windows;
 using Uix.Platform.Windows.Overlay;
@@ -12,8 +13,10 @@ namespace Uix.Daemon;
 /// <param name="PipeName">Defaults to the per-session pipe (<see cref="ProtocolInfo.CurrentPipeName"/>).</param>
 /// <param name="DiscoveryFilePath">Defaults to <see cref="ProtocolInfo.DefaultDiscoveryFilePath"/>; empty string disables it.</param>
 /// <param name="Automation">UI Automation backend (<c>--automation uia3|uia2</c>).</param>
+/// <param name="CdpOptions">CDP driver settings (S15); <c>null</c> = <c>%LOCALAPPDATA%\Uix\config.json</c> plus <c>UIX_CDP_ENDPOINTS</c>.</param>
 public sealed record DaemonHostOptions(
-    IDaemonLog Log, string? PipeName = null, string? DiscoveryFilePath = null, UiaAutomationKind Automation = UiaAutomationKind.Uia3);
+    IDaemonLog Log, string? PipeName = null, string? DiscoveryFilePath = null, UiaAutomationKind Automation = UiaAutomationKind.Uia3,
+    CdpOptions? CdpOptions = null);
 
 /// <summary>Composes the real Windows daemon (UIA driver, hooks, overlay) and runs it until cancelled or shut down.</summary>
 public static class DaemonHost
@@ -74,15 +77,27 @@ public static class DaemonHost
         driver.LaneClosed += lane => log.Info($"UIA worker lane {lane} closed (idle)");
         log.Info($"UI Automation backend: {(options.Automation == UiaAutomationKind.Uia2 ? "UIA2 (managed)" : "UIA3 (COM)")}, one worker lane per target process");
 
+        // S15: the CDP driver connects to browsers only on first use; a missing endpoint never stops the daemon (invariant 14).
+        var cdpOptions = options.CdpOptions ?? CdpOptions.Load();
+        foreach (var warning in cdpOptions.Warnings)
+        {
+            log.Warn($"cdp: {warning}");
+        }
+
+        await using var cdp = new CdpDriver(cdpOptions);
         var registry = new ElementRegistry();
         var serverOptions = new DaemonServerOptions(pipeName, ServerVersion, CapabilitiesFor(options.Automation));
         await using var server = new DaemonServer(
-            serverOptions, new WindowsPickerPlatform(ui, overlay), new UiaElementService(driver, registry, log: log), log,
+            serverOptions, new WindowsPickerPlatform(ui, overlay),
+            new UiaElementService(driver, registry, foreign: [new CdpInspectionDriver(cdp)], log: log), log,
             new WindowsHighlightPlatform(highlightPool), new WindowsScreenCapturePlatform());
 
         var run = server.RunAsync(cancellationToken);
         await server.Listening.ConfigureAwait(false);
         log.Info($"Uix daemon {ServerVersion} listening on \\\\.\\pipe\\{pipeName} (pid {Environment.ProcessId})");
+
+        // First endpoint scan in the background (cheap Win32 + loopback probes), so the first system.hello does not wait for it.
+        _ = Task.Run(() => log.Info($"cdp driver: {(cdp.Availability.IsReady ? "ready – " : "")}{cdp.StatusDetail}"), CancellationToken.None);
         if (discoveryPath.Length > 0)
         {
             WriteDiscoveryFile(discoveryPath, pipeName, log);

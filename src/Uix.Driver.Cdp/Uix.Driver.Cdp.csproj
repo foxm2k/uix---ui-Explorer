@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>Uix.Driver.Cdp</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Uix.Core\Uix.Core.csproj" />
+    <ProjectReference Include="..\Uix.Platform.Windows\Uix.Platform.Windows.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Uix.Driver.Cdp.Tests" />
+  </ItemGroup>
+</Project>

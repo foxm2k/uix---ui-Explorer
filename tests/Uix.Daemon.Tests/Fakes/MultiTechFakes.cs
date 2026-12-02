@@ -16,6 +16,9 @@ internal sealed class FakeInspectionDriver(IDriver selectorDriver, FakeNode root
 
     public IDriver SelectorDriver => selectorDriver;
 
+    /// <summary>See <see cref="IInspectionDriver.CanClaimPrimary"/> (S15: CDP only supplements).</summary>
+    public bool CanClaimPrimary { get; set; } = true;
+
     /// <summary>Claim per window (foreign drivers); default none.</summary>
     public Func<WindowInfo, WindowClaim>? Claim { get; set; }
 

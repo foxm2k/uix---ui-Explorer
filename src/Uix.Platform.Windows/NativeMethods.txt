@@ -107,3 +107,10 @@ GetSidSubAuthority
 GetSidSubAuthorityCount
 TOKEN_MANDATORY_LABEL
 WIN32_ERROR
+
+// Chromium windows and DevTools discovery (S15)
+EnumChildWindows
+GetClientRect
+ClientToScreen
+GetExtendedTcpTable
+TCP_TABLE_CLASS

@@ -1,0 +1,181 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text.Json;
+
+namespace Uix.Tests.Shared;
+
+/// <param name="Urls">Pages to open: one app window (<paramref name="App"/>) or one tab per URL.</param>
+/// <param name="Scale">Chromium's device scale factor (<c>--force-device-scale-factor</c>).</param>
+/// <param name="ZoomPercent">Default browser zoom of the profile (written to its Preferences before the start).</param>
+public sealed record EdgeLaunch(IReadOnlyList<string> Urls, bool App = true, double Scale = 1.0, int ZoomPercent = 100, int X = 40, int Y = 40, int Width = 900, int Height = 780);
+
+/// <summary>
+/// A private Microsoft Edge for desktop tests (S15): its own temporary <c>--user-data-dir</c> (never the user's browser, which
+/// ignores the debugging port anyway), <c>--remote-debugging-port=0</c> (the port is read from <c>DevToolsActivePort</c>), scale
+/// and zoom per test. <see cref="Dispose"/> kills the browser's process tree and deletes the profile.
+/// </summary>
+internal sealed class EdgeSession : IDisposable
+{
+    private readonly Process _process;
+    private bool _disposed;
+
+    private EdgeSession(Process process, string profile, int port)
+    {
+        _process = process;
+        ProfileDirectory = profile;
+        Port = port;
+    }
+
+    /// <summary>Path of <c>msedge.exe</c>, <c>null</c> if Edge is not installed.</summary>
+    public static string? EdgeExe { get; } = new[]
+    {
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Microsoft", "Edge", "Application", "msedge.exe"),
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Microsoft", "Edge", "Application", "msedge.exe"),
+    }.FirstOrDefault(File.Exists);
+
+    /// <summary>The browser process (owner of the windows and the debugging port).</summary>
+    public int ProcessId => _process.Id;
+
+    public int Port { get; }
+
+    public string Endpoint => $"http://127.0.0.1:{Port}";
+
+    public string ProfileDirectory { get; }
+
+    public bool HasExited => _process.HasExited;
+
+    /// <summary>Starts Edge and waits for its debugging port; skips the test if Edge is not installed.</summary>
+    public static EdgeSession Launch(EdgeLaunch launch)
+    {
+        ArgumentNullException.ThrowIfNull(launch);
+        if (EdgeExe is null)
+        {
+            Assert.Skip("Microsoft Edge is not installed.");
+        }
+
+        var profile = Path.Combine(Path.GetTempPath(), $"uix-edge-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(profile, "Default"));
+        if (launch.ZoomPercent != 100)
+        {
+            // Chromium stores zoom as a level: factor = 1.2^level; "x" is the key of the default storage partition.
+            var level = Math.Log(launch.ZoomPercent / 100.0) / Math.Log(1.2);
+            File.WriteAllText(Path.Combine(profile, "Default", "Preferences"),
+                JsonSerializer.Serialize(new { partition = new { default_zoom_level = new { x = level } } }));
+        }
+
+        var info = new ProcessStartInfo(EdgeExe!) { UseShellExecute = false };
+        foreach (var argument in new[]
+                 {
+                     $"--user-data-dir={profile}", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check",
+                     "--disable-sync", "--disable-features=msEdgeSidebarV2,EdgeCollections,msSmartScreenProtection",
+                     string.Create(CultureInfo.InvariantCulture, $"--force-device-scale-factor={launch.Scale}"),
+                     string.Create(CultureInfo.InvariantCulture, $"--window-position={launch.X},{launch.Y}"),
+                     string.Create(CultureInfo.InvariantCulture, $"--window-size={launch.Width},{launch.Height}"),
+                 })
+        {
+            info.ArgumentList.Add(argument);
+        }
+
+        if (launch.App)
+        {
+            info.ArgumentList.Add("--app=" + launch.Urls[0]);
+        }
+        else
+        {
+            foreach (var url in launch.Urls)
+            {
+                info.ArgumentList.Add(url);
+            }
+        }
+
+        var process = Process.Start(info) ?? throw new InvalidOperationException("Edge did not start.");
+        var portFile = Path.Combine(profile, "DevToolsActivePort");
+        var sw = Stopwatch.StartNew();
+        while (sw.Elapsed < TimeSpan.FromSeconds(20))
+        {
+            if (TryReadPort(portFile) is { } port)
+            {
+                return new EdgeSession(process, profile, port);
+            }
+
+            if (process.HasExited)
+            {
+                break;
+            }
+
+            Thread.Sleep(50);
+        }
+
+        KillTree(process);
+        TryDelete(profile);
+        throw new InvalidOperationException("Edge did not report a DevTools port.");
+    }
+
+    /// <summary>Kills the browser (AK-C3: "browser closed").</summary>
+    public void Kill()
+    {
+        KillTree(_process);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        KillTree(_process);
+        _process.Dispose();
+        TryDelete(ProfileDirectory);
+    }
+
+    private static int? TryReadPort(string file)
+    {
+        try
+        {
+            var first = File.ReadAllText(file).Split('\n')[0].Trim();
+            return int.TryParse(first, NumberStyles.None, CultureInfo.InvariantCulture, out var port) && port > 0 ? port : null;
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static void KillTree(Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+
+            process.WaitForExit(10_000);
+        }
+        catch (InvalidOperationException)
+        {
+            // already gone
+        }
+    }
+
+    private static void TryDelete(string directory)
+    {
+        for (var attempt = 0; attempt < 20 && Directory.Exists(directory); attempt++)
+        {
+            try
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Thread.Sleep(250); // child processes release their files with a delay
+            }
+        }
+    }
+}

@@ -356,3 +356,32 @@ der WinForms-TestApp als Andockpunkt, inkl. Picker-Übergabe über die Fake-Plat
   Fremdtreiber in `uix.exe` bis S15, also nirgends ein Tech-Präfix im Label)
 - [ ] S14-02 **`uix status`** zeigt `capabilities: …, multitech`; `uix pick --tech java` endet sofort mit `UnsupportedTech` und hinterlässt
   keine Hooks (der nächste Klick erreicht die App)
+
+## S15 – Chromium/CDP-Treiber (Phase 3)
+Automatisch abgesichert: Allowlist als Vertrag (keine CDP-Methode außerhalb der Allowlist im Produktcode, Verbotenes wird nie gesendet,
+`Runtime.evaluate` nur mit festem Ausdruck und `throwOnSideEffect`), Verbindung (Zuordnung, Fehler, 2-s-Timeout pro Kommando, hängende
+Session schlägt danach sofort fehl, Schließen), Loopback-Prüfung von Konfiguration/Umgebung/`DevToolsActivePort`, Discovery über die
+Loopback-Ports der Render-Widget-Prozesse, Koordinaten-Umrechnung inkl. Probe-Werten, Seiten↔Fenster-Zuordnung, Treiber gegen einen
+skriptbaren Fake-Browser (`CdpDriverProtocolTests`: Views, Shadow-DOM, Frames/OOPIF, Rechtecke, Scroll-Clipping, AX bei Bedarf, Hänger,
+Stale, Generator); gegen ein privates Edge (eigenes Temp-Profil, `--remote-debugging-port=0`): Stitching, Pfade, Selektoren, AK-C1
+(Generator 100 % eindeutig), AK-C2 (≤ 2 px zu UIA bei Skalierung 1,0/1,5, Zoom 125 % und beidem), zwei Tabs, AK-C3 (Browser beendet,
+hängender Renderer), Hit-Test durch das OOPIF (`Uix.Driver.Cdp.Tests`); echte `uix.exe` mit Auto-Discovery (`CliCdpDesktopTests`).
+
+- [ ] S15-01 **Alltagsbrowser mit eigenem Profil:** Edge (oder Chrome) mit
+  `msedge --remote-debugging-port=0 --user-data-dir=%TEMP%\uix-edge` starten, eine beliebige Website öffnen, `uix status` → `drivers: uia,
+  cdp`, darunter `cdp: ready – http://127.0.0.1:<port> (msedge.exe …)`; `uix validate "window[process=\"msedge.exe\"] >> cdp::a"` findet
+  die Links der sichtbaren und der Hintergrund-Tabs (diese `offscreen`); `uix generate` auf einen Treffer liefert einen eindeutigen
+  Selektor. Der **normale** Edge des Users (Standardprofil) erscheint dabei nie als Endpoint (Chrome/Edge ab 136 ignorieren den Port dort)
+- [ ] S15-02 **Ohne Endpoint:** alle Browser mit Debug-Port schließen, `uix stop`, `uix status` → `cdp: unavailable – No Chromium DevTools
+  endpoint found. Start Edge/Chrome with --remote-debugging-port=0 …`; `uix validate "window >> cdp::a"` → `TechUnavailable` mit diesem Hinweis
+- [ ] S15-03 **Zwei Monitore mit unterschiedlicher Skalierung:** Edge aus S15-01 auf den zweiten Monitor (z. B. 150 %) ziehen, dann so
+  platzieren, dass das Fenster beide Monitore überspannt → `uix highlight "window[process=\"msedge.exe\"] >> cdp::a:nth(1)"` umrahmt den
+  Link pixelgenau (Ränder höchstens 2 px daneben), auch nach Browser-Zoom (Strg +/−) und Scrollen
+- [ ] S15-04 **Picker mit Vorliebe:** `uix pick --tech cdp` (kurz, mit Ankündigung) über Edge aus S15-01 → das Overlay-Label beginnt mit
+  `cdp · …` (z. B. `cdp · a · Impressum`), über anderen Fenstern zeigt es UIA-Elemente; ohne `--tech` zeigt der Picker in Edge wie bisher
+  UIA-Elemente (Claim `supplement`)
+- [ ] S15-05 **WebView2:** eine WebView2-App mit `set WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=0` aus derselben
+  Konsole starten → im Inspector-Baum hängt unter dem `Chrome_WidgetWin_*`-Fenster der App ein `document` (Tech `cdp`); `uix validate
+  "window[process=\"<app>.exe\"] >> cdp::*[attr.id]"` liefert Treffer mit plausiblen Rechtecken
+- [ ] S15-06 **Pinch-Zoom (best effort):** auf einem Touchpad in Edge aus S15-01 per Pinch vergrößern → `uix highlight` auf einen Link
+  liegt weiterhin auf dem Link (visueller Viewport); Abweichungen hier nur notieren

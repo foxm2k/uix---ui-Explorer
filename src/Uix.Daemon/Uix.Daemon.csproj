@@ -8,8 +8,10 @@
     <ProjectReference Include="..\Uix.Protocol\Uix.Protocol.csproj" />
     <ProjectReference Include="..\Uix.Platform.Windows\Uix.Platform.Windows.csproj" />
     <ProjectReference Include="..\Uix.Driver.Uia\Uix.Driver.Uia.csproj" />
+    <ProjectReference Include="..\Uix.Driver.Cdp\Uix.Driver.Cdp.csproj" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Uix.Daemon.Tests" />
+    <InternalsVisibleTo Include="Uix.Driver.Cdp.Tests" />
   </ItemGroup>
 </Project>

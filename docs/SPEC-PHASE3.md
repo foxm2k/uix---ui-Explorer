@@ -1,5 +1,5 @@
 # SPEC – Uix Phase 3 (Multi-Tech: Driver-Router, CDP, MSAA/IA2, Java Access Bridge)
-Status: v0.1 · 2026-12-01 · Planung, Umsetzung ab S14 · verbindlich für Phase 3, ergänzt `SPEC.md` (v0.7) und `docs/SPEC-PHASE2.md`
+Status: v0.2 · 2026-12-02 · S14 und S15 umgesetzt (S15 präzisiert §3.2 und §6 nach Befunden in Edge 139) · verbindlich für Phase 3, ergänzt `SPEC.md` (v0.7) und `docs/SPEC-PHASE2.md`
 (v0.6). Bei Widerspruch gilt für Phase-3-Themen dieses Dokument; alles, was hier nicht geändert wird, gilt unverändert aus den beiden
 anderen. Die Übernahme von Phase 2 und 3 in `SPEC.md` folgt nach dem gesammelten manuellen Endtest.
 
@@ -49,8 +49,12 @@ und JVMs später erscheinen können).
 | Paar | Claim | Picker/`fromPoint` ohne `tech` | Baum (Stitching) | Selektoren | Fallback |
 |---|---|---|---|---|---|
 | UIA vs. Java (`SunAwt*`-Fenster, `isJavaWindow`) | `primary` | **Java** | Java-Einstiegswurzel als Kind des Fensters | `java::` | Bridge fehlt/aus/32 Bit → UIA plus Hinweis (`driverStatus`, Log) |
-| UIA vs. CDP (Render-Widget `Chrome_RenderWidgetHostHWND`, WebView2) | `supplement`, nur mit Endpoint | **UIA** (unverändert) | `#document` als Kind des Render-Widget-Elements | `cdp::` | Endpoint weg → UIA, `PartialResult` |
+| UIA vs. CDP (äußerstes Fenster des Browser-Prozesses, das ein Render-Widget `Chrome_RenderWidgetHostHWND` enthält: Edge/Chrome das Top-Level-Fenster, WebView2 dessen `Chrome_WidgetWin_*`-Kind)¹ | `supplement`, nur mit Endpoint | **UIA** (unverändert) | `#document` jeder Seite als Kind dieses Fensters | `cdp::` | Endpoint weg → UIA, `PartialResult` |
 | UIA vs. MSAA | `supplement`, ohne Stitching | **UIA** | kein automatisches Stitching (der UIA-MSAA-Proxy zeigt dasselbe) | `msaa::` | – |
+
+¹ S15: Das Render-Widget hat in Chromium (Edge 139) **kein eigenes UIA-Element** – Chromium hängt sein UIA-Fragment (`document`,
+`aid=RootWebArea`, ohne HWND) in den Views-Baum des Top-Level-Fensters. Andockpunkt ist deshalb das nächste Fenster mit eigenem
+UIA-Element: das äußerste Fenster desselben Prozesses über dem Render-Widget. Das Render-Widget bleibt die Quelle des Viewport-Ursprungs.
 
 - Mit `tech` (`picker.start { tech }`, `element.fromPoint { tech }`, „Inspect with …“) wird ausdrücklich ein Treiber gewählt (§3.5).
 - Scheitert ein Fremdtreiber beim Hit-Test (Fehler, Timeout), nimmt der Picker still das UIA-Ergebnis (Log-Warnung einmal pro Fenster).
@@ -185,33 +189,55 @@ window[process="msedge.exe"] >> cdp::input:right-of(label[attr.for="email"])
 
 ## 6. CDP-Treiber (S15)
 - **Discovery** (nur Loopback): (1) `%LOCALAPPDATA%\Uix\config.json` (`drivers.cdp.endpoints: ["http://127.0.0.1:9222"]`) und
-  `UIX_CDP_ENDPOINTS`; (2) automatisch: Prozess des Chromium-Fensters → lauschende Loopback-Ports dieses Prozesses
-  (`GetExtendedTcpTable`) → `GET /json/version` (300 ms), Ergebnis pro Prozess gecacht; (3) `DevToolsActivePort` eines bekannten
-  Profilordners. Uix startet, beendet oder konfiguriert nie einen Browser. Hinweis in `driverStatus.detail` bei Chromium-Fenstern ohne
-  Endpoint: Start mit `--remote-debugging-port=0 --user-data-dir=…` (Chrome/Edge ab 136 ignorieren den Port mit dem Standardprofil);
-  WebView2 über `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`.
+  `UIX_CDP_ENDPOINTS` (Liste, `;`/`,` getrennt); (2) automatisch: Prozess des Chromium-Fensters → lauschende Loopback-Ports dieses Prozesses
+  (`GetExtendedTcpTable`) → `GET /json/version` (300 ms; akzeptiert nur `ws://<loopback>:<derselbe Port>/devtools/browser/…`), Ergebnis
+  pro Port und Prozess gecacht (positiv, solange der Port lauscht; negativ 5 s); (3) `DevToolsActivePort` der Profilordner aus
+  `drivers.cdp.userDataDirs`. Weitere Schlüssel: `drivers.cdp.enabled` (`false` → `driverStatus` `disabled`), `drivers.cdp.autoDiscover`
+  (`false` → nur (1) und (3)). Nicht-Loopback-Einträge werden verworfen und im Daemon-Log gemeldet. Uix startet, beendet oder konfiguriert
+  nie einen Browser. Ohne Endpoint ist der Treiber `unavailable`, `driverStatus.detail` nennt den Weg: Start mit
+  `--remote-debugging-port=0 --user-data-dir=…` (Chrome/Edge ab 136 ignorieren den Port mit dem Standardprofil); WebView2 über
+  `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`; bereit nennt es die Endpoints. Ein **konfigurierter** Endpoint, der nicht antwortet, erscheint
+  im `detail` und bei Suchen ab der Treiber-Wurzel als `PartialResult`.
 - **Nur lesend:** Allowlist der CDP-Methoden (u. a. `Target.*` für Ziele und Sessions, `DOM.getDocument/describeNode/getBoxModel/
   getContentQuads/getNodeForLocation/getFrameOwner`, `DOMSnapshot.captureSnapshot`, `Accessibility.getPartialAXTree/queryAXTree`,
-  `Page.getLayoutMetrics/getFrameTree`, `Browser.getVersion/getWindowForTarget`); `Runtime.evaluate` nur mit festen Ausdrücken und
-  `throwOnSideEffect: true`. Nie `Input.*`, `Page.navigate`, `Overlay.*`, `Emulation.*`. Highlights macht das eigene Overlay.
-- **Vokabular:** Rolle = Tag-Name klein (`div`, `input`, `my-widget`); `#shadow-root` als Pseudo-Knoten mit Rolle `shadow-root`
-  (offene und geschlossene gleich, User-Agent-Shadow-DOM ausgeblendet); Einstiegswurzel `#document` (Rolle `document`). Keys: `name`
-  (berechneter Accessible Name, bei Bedarf gelesen), `text` (normalisierter eigener Textinhalt, gekürzt), `axrole` (berechnete
-  ARIA-Rolle, bei Bedarf), `frame` (URL des Dokuments), Namensraum `attr`. Generator-Profil: `attr.data-testid`, `attr.data-test`,
+  `Page.getLayoutMetrics/getFrameTree`, `Browser.getVersion/getWindowForTarget`, `DOM.disable` nach jedem Snapshot);
+  `Runtime.evaluate` nur mit festen Ausdrücken und `throwOnSideEffect: true`, `Target.setAutoAttach` nur mit
+  `waitForDebuggerOnStart: false`, `Target.attachToTarget` nur flach. Nie `Input.*`, `Page.navigate`, `Overlay.*`, `Emulation.*`. Highlights macht das eigene Overlay.
+- **Vokabular:** Rolle = Tag-Name klein (`div`, `input`, `my-widget`; unbekannte Rollen mit Bindestrich – Custom Elements – ohne
+  Warnung); `#shadow-root` als Pseudo-Knoten mit Rolle `shadow-root` (offene und geschlossene gleich, User-Agent-Shadow-DOM ausgeblendet);
+  Einstiegswurzel `#document` (Rolle `document`, Identität = die Seite, bleibt über Navigationen gleich); Dokumente von Frames ebenfalls
+  `document`. Keys: `name` (berechneter Accessible Name, `Accessibility.getPartialAXTree`, nur gelesen, wenn ein Filter oder der
+  Generator ihn braucht), `text` (die direkten Textknoten, Leerraum zusammengefasst, höchstens 200 Zeichen), `axrole` (berechnete
+  ARIA-Rolle, bei Bedarf), `frame` (URL des Dokuments), Namensraum `attr`. In `NodeSummary`: `name` = kurzes Label (`aria-label`, Text,
+  `title`, `alt`, `placeholder`; Einstiegswurzel: Seitentitel), `aid` = `attr.id`, `class` = `attr.class`, `fw` = `dom`. Generator-Profil: `attr.data-testid`, `attr.data-test`,
   `attr.data-qa`, `attr.id`, `name`, `attr.name`, `attr.aria-label`, `text`, `attr.href`; flüchtige Werte (React `:r1:`, `ember123`,
   CSS-Module-Hashes) meidet er.
-- **Bäume:** `control` = Elemente ohne `head`, `script`, `style`, `template`, Kommentare und reine Leerraum-Texte; `raw` = alle Knoten.
-  `>>` durchquert Shadow-Roots und iFrames (same-origin und OOPIF).
-- **Ziele ↔ Fenster:** Seiten einer Browser-Instanz werden ihrem Render-Widget-HWND über mehrere Signale zugeordnet (Fenster der
-  Seite per `Browser.getWindowForTarget`, URL/Titel des UIA-Dokuments, `document.visibilityState`). Nicht sichtbare Seiten (Hintergrund-
-  Tabs) sind Einstiegswurzeln mit `isOffscreen`.
-- **Koordinaten:** `physisch = Viewport-Ursprung (UIA-Rechteck des Chromium-Dokuments) + (CSS-Quad − Offset des Visual Viewports) ·
+- **Bäume:** `control` (auch `content`) = Elemente, Dokumente und Shadow-Roots, ohne `head`, `script`, `style`, `template` samt Inhalt
+  (Text steht im Key `text`); `raw` = alle Knoten aus `DOM.getDocument` (Doctype, Textknoten, Kommentare; Chromium lässt reine
+  Leerraum-Texte schon weg). Selektoren nutzen `control`. `>>` durchquert Shadow-Roots und iFrames (same-origin und OOPIF); in der Kette
+  liegt das Frame-Dokument zwischen `iframe` und `html`.
+- **Ziele ↔ Fenster:** Seiten einer Browser-Instanz werden ihren Fenstern über mehrere Signale zugeordnet (ohne UIA): eine sichtbare
+  Seite (`document.visibilityState`) dem sichtbaren Render-Widget des Prozesses, dessen Client-Größe ihrem Viewport (`innerWidth ·
+  devicePixelRatio`) entspricht; Gleichstände entscheidet das Fenster der Seite (`Browser.getWindowForTarget`, Bounds gegen
+  `GetWindowRect`). Nicht sichtbare Seiten (Hintergrund-Tabs; Chromium hält für sie ein unsichtbares Render-Widget, das UIA nicht zeigt)
+  docken am Fenster ihres Chromium-Fensters an und sind Einstiegswurzeln mit `isOffscreen` ohne Rechteck; eine Seite, die nicht antwortet,
+  bekommt das freie sichtbare Widget ihres Fensters.
+- **Koordinaten:** `physisch = Viewport-Ursprung (Client-Bereich des Render-Widgets, = UIA-Rechteck des Chromium-Dokuments) + (CSS-Quad − Offset des Visual Viewports) ·
   Visual-Scale · devicePixelRatio`; `devicePixelRatio` (DPI × Browser-Zoom) wird pro Auswertung frisch gelesen. Ein PerMonitorV2-Fenster
   hat eine DPI, die Abbildung ist linear – auch über zwei Monitore. Gerundet wird nach außen (links/oben abrunden, rechts/unten
   aufrunden), wie UIA. Same-origin-iFrames liefern schon Hauptframe-Koordinaten; OOPIF: Quads relativ zum eigenen Frame plus Versatz der
-  Content-Box des besitzenden `iframe` (`DOM.getFrameOwner`, rekursiv). CSS-Transforms an iFrames und Pinch-Zoom: best effort.
-  (Bestätigt durch die Probe vor S14, `docs/ARCHITECTURE.md` §14.3: ≤ 2 px Abweichung zu UIA bei Skalierung 1/1,5 und Zoom 100/125 %.)
-- Fehler: Seite navigiert/geschlossen → `ElementStale`; Kommando > 2 s → `Timeout` nur für diese Seite.
+  Content-Box des besitzenden `iframe` (`DOM.getBoxModel` des Owners, dessen `frameId` die Target-Id des OOPIF ist; rekursiv).
+  CSS-Transforms an iFrames und Pinch-Zoom: best effort. Die Rechtecke kommen gebündelt aus einem `DOMSnapshot.captureSnapshot` pro
+  Session: Sie sind **Geräte-Pixel** (CSS · devicePixelRatio) relativ zum eigenen Dokument, inklusive innerer Scroll-Container; der Scroll
+  des Dokuments kommt aus demselben Snapshot. `isOffscreen`: Seite verborgen, kein Layout-Kasten (`display:none`) oder nichts sichtbar im
+  Ausschnitt aus Viewport, umgebenden Frames und Scroll-Containern (`overflow` ≠ `visible`). UIA meldet für ein `iframe`-Element die
+  Content-Box (es setzt das iFrame mit seinem Dokument gleich), CDP die Border-Box des Elements.
+  (Bestätigt durch die Probe vor S14, `docs/ARCHITECTURE.md` §14.3, und AK-C2 in S15: ≤ 2 px Abweichung zu UIA bei Skalierung 1/1,5 und
+  Zoom 100/125 %.)
+- Fehler: Seite navigiert/geschlossen oder Browser beendet → `ElementStale` (ein Handle ist an die `loaderId` des Dokuments gebunden, weil
+  Chromium die `backendNodeId`s nach einer Cross-Site-Navigation neu vergibt); Kommando > 2 s → `Timeout` nur für diese Seite, weitere
+  Kommandos an sie schlagen danach sofort fehl, bis sie wieder antwortet; in Suchen werden hängende Seiten/Frames und nicht erreichbare
+  Endpoints übersprungen (`PartialResult`).
 
 ## 7. MSAA/IA2-Treiber (S16)
 - `oleacc.dll` über CsWin32 (`AccessibleObjectFromWindow`, `AccessibleObjectFromPoint`, `AccessibleChildren`,
