@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsTestProject>true</IsTestProject>
+    <TargetFramework>net10.0-windows</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Uix.Driver.Java\Uix.Driver.Java.csproj" />
+    <ProjectReference Include="..\..\src\Uix.Daemon\Uix.Daemon.csproj" />
+    <ProjectReference Include="..\..\src\Uix.Client\Uix.Client.csproj" />
+    <!-- Build order only: the hang-isolation test starts artifacts/bin/Uix.TestApp.WinForms/<pivot>/Uix.TestApp.WinForms.exe. -->
+    <ProjectReference Include="..\TestApps\Uix.TestApp.WinForms\Uix.TestApp.WinForms.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\**\*.cs" Link="Shared\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="..\Uix.Daemon.Tests\Fakes\Fakes.cs" Link="Fakes\Fakes.cs" />
+  </ItemGroup>
+</Project>

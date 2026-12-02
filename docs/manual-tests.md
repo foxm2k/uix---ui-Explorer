@@ -412,3 +412,35 @@ neu aufgelöst (`Uix.Driver.Msaa.Tests`); Router per RPC (AK-M1: Selektoren, Gen
 - [ ] S16-05 **Inspector:** im Inspector `tree.ancestors` eines MSAA-Elements (per `uix validate` gefundene `elementId`) zeigt den Pfad
   Desktop → Fenster (UIA, mit `alternateTechs: msaa`) → `msaa:client` → …; der Baum des Fensters zeigt ohne Anfrage **keine**
   MSAA-Knoten (kein Stitching)
+
+## S17 – Java-Access-Bridge-Treiber (Phase 3)
+Automatisch abgesichert: Laden/Diagnosen gegen `FakeJab` (DLL fehlt, Ladefehler, `enabled: false`, JVM ohne Bridge mit Hinweis auf die
+System-Property und `jabswitch -enable`, 32-Bit-JVM, Handshake direkt nach dem Start, rein lesende Prüfung von
+`.accessibility.properties`), `Windows_run` auf dem Pump-Thread und alle anderen Aufrufe auf genau einem Aufruf-Thread, strikte
+Referenzbuchführung (keine Lecks, kein Use-after-Release, keine Doppelfreigabe – auch unter nebenläufigem Pinnen/Entpinnen,
+Abbruch und Timeout), eingefrorener EDT → „busy“ nach 1 s, sofortige `Timeout`-Fehler, Erholung; Identität (auch für Zellen, die
+Swing bei jedem Aufruf neu erzeugt), Pfade, Kalibrierung, Hit-Test mit Abstieg unter Reiter, Stale bei entfernten Controls und
+geschlossenen Fenstern (`Uix.Driver.Java.Tests`); gegen die Swing-TestApp über den echten Router per RPC: AK-J1 (Selektoren,
+Generator 100 % eindeutig, Rechtecke ≤ 2 px bei `uiScale` 1.0 und 1.5, Picker ohne Tech liefert Java-Knoten, Hit-Test-p95 ≤ 50 ms),
+Java-Wurzel als Kind des Fensters, Hänger-Isolation (eingefrorener EDT blockiert UIA/WinForms nicht), JVM ohne Bridge bleibt UIA mit
+Diagnose; echte `uix.exe` (`CliJavaDesktopTests`).
+
+- [ ] S17-01 **Picker über Swing (echte Maus):** Swing-TestApp starten (`javac -d %TEMP%\swing tests\TestApps\Swing\UixSwingTestApp.java`,
+  dann `java -Djavax.accessibility.assistive_technologies=com.sun.java.accessibility.AccessBridge -cp %TEMP%\swing UixSwingTestApp`) →
+  `uix pick` (kurz, mit Ankündigung) über „Tief“ → das Overlay-Label lautet `java · push-button · Tief`, der Rahmen sitzt pixelgenau,
+  der Klick liefert `… >> java::push-button[name="Tief"]`; Hover über die Reiter und die Liste „Rechnungen“ wirkt flüssig
+- [ ] S17-02 **Multi-Monitor/DPI:** dieselbe App auf einem Monitor mit 150 % (und einmal mit `-Dsun.java2d.uiScale=1.25`, einmal mit
+  `-Dsun.java2d.uiScale.enabled=false`) → `uix highlight "window[class=\"SunAwtFrame\"] >> java::push-button[name=\"OK\"]"` umrahmt
+  „OK“ (≤ 2 px); Fenster auf den zweiten Monitor ziehen und erneut prüfen
+- [ ] S17-03 **Echte 32-Bit-JVM:** eine 32-Bit-Java-Anwendung (32-Bit-JRE 8 mit eigener Access Bridge) starten → `uix status` zeigt bei
+  `java` „…: 32-bit Java is not supported in Phase 3 …“ (nach einem Hover/`uix at` über dem Fenster), der Picker zeigt dort UIA-Elemente,
+  der Daemon bleibt benutzbar
+- [ ] S17-04 **Rechner mit `jabswitch -enable`** (nur auf einem Testrechner, nie automatisiert): eine beliebige Swing-Anwendung ohne
+  System-Property starten → ihre Elemente sind über `java::` erreichbar, `uix status` zeigt keinen Hinweis „not enabled for all JVMs“
+- [ ] S17-05 **Echte Swing-Anwendungen:** z. B. JDK-Demos, JMeter, SQuirreL oder ein Installer (Swing) → `uix validate "window[class=\"SunAwtFrame\"]
+  >> java::push-button" --max 20`, `uix generate` auf Treffer eindeutig; Tabellen/Bäume: Zellen behalten beim erneuten Suchen ihre
+  `elementId`; JavaFX-Anwendungen erscheinen weiterhin über UIA (nicht `java::`)
+- [ ] S17-06 **Hängende Swing-App interaktiv:** Swing-TestApp über stdin `freeze 15000` → währenddessen Inspector/Picker über anderen Apps
+  normal, über der Java-App nach ≤ 1 s UIA-Fallback; `uix status` zeigt „Java Access Bridge busy: …“; nach dem Auftauen wieder Java
+- [ ] S17-07 **Inspector:** Baum eines Swing-Fensters zeigt nach den UIA-Kindern den Knoten `java:frame`; `tree.ancestors` eines
+  Java-Elements: Desktop → Fenster (UIA) → `java:frame` → …

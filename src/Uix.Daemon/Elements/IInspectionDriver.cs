@@ -35,11 +35,19 @@ public sealed record WindowInfo(long Handle, int ProcessId, string ClassName);
 
 /// <summary>
 /// A native handle that must be released explicitly once the registry drops it (SPEC-PHASE3 §3.3, CLAUDE.md invariant 15),
-/// e.g. a Java Access Bridge reference. <see cref="Release"/> must not block; the driver marshals the release to its own thread.
+/// e.g. a Java Access Bridge reference. The registry calls <see cref="Retain"/> when it stores the handle (a new entry or a
+/// replacement; an equal handle that is already stored is neither retained nor released) and <see cref="Release"/> exactly once when
+/// it drops it, so a driver can count the handles that use a native object. Neither call may block; the driver marshals the actual
+/// release to its own thread.
 /// </summary>
 public interface IReleasableHandle
 {
     void Release();
+
+    /// <summary>The registry stores this handle (S17; default: nothing to count).</summary>
+    void Retain()
+    {
+    }
 }
 
 /// <summary>

@@ -10,6 +10,8 @@ namespace Uix.Daemon.Routing;
 internal sealed record RegisteredElement(string Tech, object Handle, long NativeWindow) : IReleasableHandle
 {
     public void Release() => (Handle as IReleasableHandle)?.Release();
+
+    public void Retain() => (Handle as IReleasableHandle)?.Retain();
 }
 
 /// <summary>
@@ -214,8 +216,13 @@ public class RoutedElementService : IElementService
         return await ForgetIfStale(elementId, () => driver.GetPropertiesAsync(element.Handle, cancellationToken)).ConfigureAwait(false);
     }
 
-    /// <summary>Claims of every foreign driver for a window (cached, ARCHITECTURE §6.3).</summary>
-    internal async Task<IReadOnlyList<(IInspectionDriver Driver, WindowClaim Claim)>> ClaimsAsync(long window, CancellationToken cancellationToken)
+    /// <summary>
+    /// Claims of every foreign driver for a window (cached, ARCHITECTURE §6.3). With <paramref name="primaryOnly"/> only drivers that can
+    /// claim <c>primary</c> are asked (hit tests without a tech, the picker's hot path); the others are reported as <c>none</c> and
+    /// asked when a full answer is needed.
+    /// </summary>
+    internal async Task<IReadOnlyList<(IInspectionDriver Driver, WindowClaim Claim)>> ClaimsAsync(
+        long window, CancellationToken cancellationToken, bool primaryOnly = false)
     {
         if (_foreign.Count == 0 || window == 0)
         {
@@ -228,10 +235,13 @@ public class RoutedElementService : IElementService
             return [];
         }
 
-        // Per driver: a claim stays valid while the window lives (same process and class), "no claim" for NegativeClaimLifetime.
+        // Per driver: a claim stays valid while the window lives (same process and class), "no claim" for NegativeClaimLifetime;
+        // a driver skipped by a primary-only request is stored as already expired (asked on the next full request).
         var now = _time.GetUtcNow();
         var cached = _claims.TryGetValue(window, out var entry) && entry.Info == info ? entry : null;
-        if (cached is not null && cached.Expires.All(e => e is null || now < e))
+        bool Relevant(int i) => !primaryOnly || _foreign[i].CanClaimPrimary;
+        bool Valid(int i) => cached!.Expires[i] is not { } expiry || now < expiry;
+        if (cached is not null && Enumerable.Range(0, _foreign.Count).All(i => !Relevant(i) || Valid(i)))
         {
             return cached.Claims;
         }
@@ -241,10 +251,17 @@ public class RoutedElementService : IElementService
         for (var i = 0; i < _foreign.Count; i++)
         {
             var driver = _foreign[i];
-            if (cached is not null && (cached.Expires[i] is null || now < cached.Expires[i]))
+            if (cached is not null && Valid(i))
             {
                 claims.Add(cached.Claims[i]);
                 expires[i] = cached.Expires[i];
+                continue;
+            }
+
+            if (!Relevant(i))
+            {
+                claims.Add((driver, WindowClaim.None));
+                expires[i] = DateTimeOffset.MinValue;
                 continue;
             }
 
@@ -285,7 +302,7 @@ public class RoutedElementService : IElementService
 
         foreach (var window in _probe.WindowAndAncestors(hit))
         {
-            foreach (var (driver, claim) in await ClaimsAsync(window, cancellationToken).ConfigureAwait(false))
+            foreach (var (driver, claim) in await ClaimsAsync(window, cancellationToken, primaryOnly: true).ConfigureAwait(false))
             {
                 if (claim.Level == ClaimLevel.Primary)
                 {

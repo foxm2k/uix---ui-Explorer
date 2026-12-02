@@ -8,8 +8,8 @@ namespace Uix.Daemon;
 /// element, so its COM proxy can be released by the runtime.</item>
 /// <item>One id per element identity (UIA RuntimeId): re-finding an element returns the same id.</item>
 /// <item>Ids are never reused. An evicted, removed or never issued id is simply unknown → <c>ElementStale</c>.</item>
-/// <item>Native handles that implement <see cref="Elements.IReleasableHandle"/> are released when their entry is evicted,
-/// removed, cleared or replaced by a new handle of the same identity – outside the lock (SPEC-PHASE3 §3.3).</item>
+/// <item>Native handles that implement <see cref="Elements.IReleasableHandle"/> are retained when stored and released when their
+/// entry is evicted, removed, cleared or replaced by a new handle of the same identity – outside the lock (SPEC-PHASE3 §3.3).</item>
 /// </list>
 /// Thread-safe.
 /// </summary>
@@ -77,6 +77,7 @@ public sealed class ElementRegistry
                         }
 
                         existing.Value.Element = element; // refresh the native reference
+                        Retain(element);
                     }
 
                     Touch(existing);
@@ -90,6 +91,7 @@ public sealed class ElementRegistry
                 }
 
                 var id = $"{IdPrefix}{++_next}";
+                Retain(element);
                 var node = _lru.AddFirst(new Entry(id, identityKey, element));
                 _byId[id] = node;
                 _byIdentity[identityKey] = node;
@@ -161,6 +163,25 @@ public sealed class ElementRegistry
         var element = node.Value.Element;
         node.Value.Element = null;
         return element;
+    }
+
+    /// <summary>
+    /// The registry stores a handle (inside the lock, so a concurrent removal releases it only afterwards); must not block. A failing
+    /// retain never breaks the registry (the driver treats the handle as stale then).
+    /// </summary>
+    private static void Retain(object element)
+    {
+        if (element is Elements.IReleasableHandle releasable)
+        {
+            try
+            {
+                releasable.Retain();
+            }
+            catch (Exception)
+            {
+                // best effort
+            }
+        }
     }
 
     /// <summary>Releases dropped handles; a failing release never breaks the registry.</summary>

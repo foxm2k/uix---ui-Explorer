@@ -95,6 +95,9 @@ VIRTUAL_KEY
 // Processes
 OpenProcess
 QueryFullProcessImageName
+// 32-bit (WOW64) processes, e.g. 32-bit JVMs (S17)
+IsWow64Process2
+IMAGE_FILE_MACHINE
 CloseHandle
 GetWindowRect
 

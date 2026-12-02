@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Text.Json;
 using Uix.Daemon.Windows;
 using Uix.Driver.Cdp;
+using Uix.Driver.Java;
 using Uix.Driver.Msaa;
 using Uix.Driver.Uia;
 using Uix.Platform.Windows;
@@ -16,10 +17,12 @@ namespace Uix.Daemon;
 /// <param name="Automation">UI Automation backend (<c>--automation uia3|uia2</c>).</param>
 /// <param name="CdpOptions">CDP driver settings (S15); <c>null</c> = <c>%LOCALAPPDATA%\Uix\config.json</c> plus <c>UIX_CDP_ENDPOINTS</c>.</param>
 /// <param name="MsaaOptions">MSAA/IA2 driver settings (S16); <c>null</c> = <c>drivers.msaa</c> of <c>%LOCALAPPDATA%\Uix\config.json</c>.</param>
+/// <param name="JavaOptions">Java Access Bridge settings (S17); <c>null</c> = <c>drivers.java</c> of <c>%LOCALAPPDATA%\Uix\config.json</c>.</param>
 public sealed record DaemonHostOptions(
     IDaemonLog Log, string? PipeName = null, string? DiscoveryFilePath = null, UiaAutomationKind Automation = UiaAutomationKind.Uia3,
     CdpOptions? CdpOptions = null,
-    MsaaOptions? MsaaOptions = null);
+    MsaaOptions? MsaaOptions = null,
+    JavaOptions? JavaOptions = null);
 
 /// <summary>Composes the real Windows daemon (UIA driver, hooks, overlay) and runs it until cancelled or shut down.</summary>
 public static class DaemonHost
@@ -97,11 +100,22 @@ public static class DaemonHost
         }
 
         using var msaa = new MsaaDriver(msaaOptions);
+
+        // S17: the Java Access Bridge is loaded and started only for the first Java window or java:: selector; a missing DLL, a JVM
+        // without the bridge or a 32-bit JVM are diagnoses in driverStatus, never a reason to fail (invariant 14).
+        var javaOptions = options.JavaOptions ?? JavaOptions.Load();
+        foreach (var warning in javaOptions.Warnings)
+        {
+            log.Warn($"java: {warning}");
+        }
+
+        using var java = new JavaDriver(javaOptions);
+        java.Log += message => log.Info($"java: {message}");
         var registry = new ElementRegistry();
         var serverOptions = new DaemonServerOptions(pipeName, ServerVersion, CapabilitiesFor(options.Automation));
         await using var server = new DaemonServer(
             serverOptions, new WindowsPickerPlatform(ui, overlay),
-            new UiaElementService(driver, registry, foreign: [new CdpInspectionDriver(cdp), new MsaaInspectionDriver(msaa)], log: log), log,
+            new UiaElementService(driver, registry, foreign: [new CdpInspectionDriver(cdp), new MsaaInspectionDriver(msaa), new JavaInspectionDriver(java)], log: log), log,
             new WindowsHighlightPlatform(highlightPool), new WindowsScreenCapturePlatform());
 
         var run = server.RunAsync(cancellationToken);
@@ -111,6 +125,7 @@ public static class DaemonHost
         // First endpoint scan in the background (cheap Win32 + loopback probes), so the first system.hello does not wait for it.
         _ = Task.Run(() => log.Info($"cdp driver: {(cdp.Availability.IsReady ? "ready – " : "")}{cdp.StatusDetail}"), CancellationToken.None);
         _ = Task.Run(() => log.Info($"msaa driver: {msaa.StatusDetail}"), CancellationToken.None);
+        _ = Task.Run(() => log.Info($"java driver: {java.StatusDetail}"), CancellationToken.None);
         if (discoveryPath.Length > 0)
         {
             WriteDiscoveryFile(discoveryPath, pipeName, log);

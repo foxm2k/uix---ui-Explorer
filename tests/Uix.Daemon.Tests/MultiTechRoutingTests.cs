@@ -246,6 +246,35 @@ public sealed class MultiTechRoutingTests : IAsyncDisposable
         Assert.Equal(["a", "a2", "b", "c"], released);
     }
 
+    private sealed class Counted(string name, List<string> log) : IReleasableHandle
+    {
+        public void Retain() => log.Add("+" + name);
+
+        public void Release() => log.Add("-" + name);
+    }
+
+    /// <summary>S17: every stored handle is retained exactly once and released exactly once (Java pins its objects with this).</summary>
+    [Fact]
+    public void Registry_retains_stored_handles_and_balances_every_retain_with_one_release()
+    {
+        var log = new List<string>();
+        var registry = new ElementRegistry(capacity: 2);
+        var a = new Counted("a", log);
+        var idA = registry.Register("k:a", a);
+        registry.Register("k:a", a); // the stored handle again: neither retained nor released
+        registry.Register("k:a", new Counted("a2", log)); // replacement: new one retained, old one released
+        var idB = registry.Register("k:b", new Counted("b", log));
+        registry.Register("k:c", new Counted("c", log)); // evicts a2
+        Assert.True(registry.Remove(idB));
+        Assert.False(registry.TryGet(idA, out _));
+        registry.Clear();
+        Assert.Equal(["+a", "+a2", "-a", "+b", "+c", "-a2", "-b", "-c"], log);
+        foreach (var name in new[] { "a", "a2", "b", "c" })
+        {
+            Assert.Equal(log.Count(l => l == "+" + name), log.Count(l => l == "-" + name));
+        }
+    }
+
     /// <summary>Review S14 (1): the same handle in a new router wrapper is no replacement; a new handle replaces (and releases) the old.</summary>
     [Fact]
     public async Task Router_releases_only_replaced_or_dropped_handles()
@@ -420,5 +449,31 @@ public sealed class MultiTechRoutingTests : IAsyncDisposable
 
         var preferred = await service.FromPointAsync(50, 115, "fake", strict: false, Ct); // with a tech it is still asked directly
         Assert.Equal("fake", preferred?.Node.Tech);
+    }
+
+    /// <summary>
+    /// S17: with a primary-capable driver (Java) next to a supplement-only one (CDP), hit tests without a tech ask only the former; a later
+    /// full request (tree) still asks the other one, and the primary claim stays cached.
+    /// </summary>
+    [Fact]
+    public async Task Hit_tests_without_tech_ask_only_primary_capable_drivers_when_several_are_registered()
+    {
+        _foreign.CanClaimPrimary = false;
+        var (_, otherRoot) = FakeTree.WithForeign();
+        var primary = new FakeInspectionDriver(new FakeForeignDriver(otherRoot, tech: "other"), otherRoot)
+        {
+            Claim = w => w.Handle == 0x102 ? new WindowClaim(ClaimLevel.Primary, Stitch: false) : WindowClaim.None,
+        };
+        var service = new RoutedElementService(_host, [_foreign, primary], _registry, _probe, _log, _time);
+        await service.FromPointAsync(20, 10, Ct);
+        await service.FromPointAsync(20, 600, Ct);
+        Assert.Empty(_foreign.ClaimCalls);
+        Assert.Contains(0x100L, primary.ClaimCalls);
+        Assert.Contains(0x102L, primary.ClaimCalls);
+
+        var claims = await service.ClaimsAsync(0x102, Ct); // full answer: the supplement-only driver is asked now
+        Assert.Contains(0x102L, _foreign.ClaimCalls);
+        Assert.Equal(ClaimLevel.Primary, claims.Single(c => ReferenceEquals(c.Driver, primary)).Claim.Level);
+        Assert.Equal(1, primary.ClaimCalls.Count(h => h == 0x102)); // positive claim kept
     }
 }

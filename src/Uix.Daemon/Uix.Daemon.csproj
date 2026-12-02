@@ -10,10 +10,12 @@
     <ProjectReference Include="..\Uix.Driver.Uia\Uix.Driver.Uia.csproj" />
     <ProjectReference Include="..\Uix.Driver.Cdp\Uix.Driver.Cdp.csproj" />
     <ProjectReference Include="..\Uix.Driver.Msaa\Uix.Driver.Msaa.csproj" />
+    <ProjectReference Include="..\Uix.Driver.Java\Uix.Driver.Java.csproj" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Uix.Daemon.Tests" />
     <InternalsVisibleTo Include="Uix.Driver.Cdp.Tests" />
     <InternalsVisibleTo Include="Uix.Driver.Msaa.Tests" />
+    <InternalsVisibleTo Include="Uix.Driver.Java.Tests" />
   </ItemGroup>
 </Project>

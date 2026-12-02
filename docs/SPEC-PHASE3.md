@@ -1,5 +1,5 @@
 # SPEC – Uix Phase 3 (Multi-Tech: Driver-Router, CDP, MSAA/IA2, Java Access Bridge)
-Status: v0.3 · 2026-12-02 · S14, S15 und S16 umgesetzt (S15 präzisiert §3.2 und §6 nach Befunden in Edge 139, S16 präzisiert §7) · verbindlich für Phase 3, ergänzt `SPEC.md` (v0.7) und `docs/SPEC-PHASE2.md`
+Status: v0.4 · 2026-12-02 · S14–S17 umgesetzt (S15 präzisiert §3.2 und §6 nach Befunden in Edge 139, S16 präzisiert §7, S17 präzisiert §8) · verbindlich für Phase 3, ergänzt `SPEC.md` (v0.7) und `docs/SPEC-PHASE2.md`
 (v0.6). Bei Widerspruch gilt für Phase-3-Themen dieses Dokument; alles, was hier nicht geändert wird, gilt unverändert aus den beiden
 anderen. Die Übernahme von Phase 2 und 3 in `SPEC.md` folgt nach dem gesammelten manuellen Endtest.
 
@@ -299,6 +299,14 @@ window[process="msedge.exe"] >> cdp::input:right-of(label[attr.for="email"])
   einer JVM blockiert jeden Aufruf – auch an andere JVMs – ohne Timeout. Deshalb: ein Pump-Thread für `Windows_run`, ein einziger
   Aufruf-Thread mit Watchdog (1 s). Hängt ein Aufruf, schlagen alle weiteren Java-Aufrufe sofort mit `Timeout` fehl („Java Access Bridge
   busy: <Fenster> does not respond“), bis er zurückkehrt; andere Treiber sind nie betroffen. JDK 23 liefert bereits physische Pixel.
+- **Präzisierungen aus S17:** Freigegeben wird ausschließlich auf dem Aufruf-Thread zwischen zwei Aufträgen; registrierte Elemente
+  pinnen ihr Java-Objekt (die Registry meldet Speichern und Verwerfen, `IReleasableHandle.Retain`/`Release`). Swing erzeugt für
+  Listen-, Combo- und Tabellenzellen bei jedem Aufruf ein neues Objekt; schlägt `isSameObject` fehl, gilt ein bekanntes Objekt mit
+  gleichem Pfad, gleicher Rolle und gleichem Namen, das noch an derselben Stelle hängt, als dasselbe Element. Direkt nach dem Start der
+  Bridge wird bis zu 1 s auf den Handshake der laufenden JVMs gewartet. `getAccessibleContextAt` kennt bei Swing nur Punkte, an denen
+  die Maus war; der Hit-Test steigt deshalb zusätzlich selbst über die Rechtecke sichtbarer Kinder ab (mit einer Ebene Vorausschau für
+  Reiter). `vname` wird nur gelesen, wenn ein Filter oder der Generator es braucht, und in `element.properties`. Ein `java::`-Selektor
+  auf eine JVM ohne Bridge setzt dieselbe Diagnose wie ein Hover. Konfiguration: `drivers.java.enabled` in `config.json`.
 
 ## 9. Protokoll-Delta
 | Änderung | Slice |

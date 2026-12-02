@@ -18,7 +18,7 @@ internal static class PickCommand
     public static Command Create()
     {
         var json = new Option<bool>("--json") { Description = "Print every notification as one JSON line (NDJSON) instead of text." };
-        var tech = new Option<string?>("--tech") { Description = "Preferred driver while hovering (e.g. cdp, msaa); where it has nothing, the UIA element is shown." };
+        var tech = new Option<string?>("--tech") { Description = "Preferred driver while hovering (e.g. cdp, msaa; Java windows show Java elements anyway); where it has nothing, the UIA element is shown." };
         var command = new Command("pick", "Start the live picker: hover to highlight, click to pick, Esc to cancel, F2 to pause 3 s (e.g. to open a menu).");
         command.Options.Add(json);
         command.Options.Add(tech);

@@ -185,10 +185,15 @@ public sealed class CliDesktopTests : IDisposable
         Assert.Equal(0, uia.Exit);
         Assert.Contains("aid=ClickTargetButton", uia.Out);
 
-        var unknown = Uix("at", x, y, "--tech", "java");
+        var unknown = Uix("at", x, y, "--tech", "nope");
         Assert.Equal(1, unknown.Exit);
         Assert.Contains("UnsupportedTech", unknown.Err);
-        Assert.Contains("'java'", unknown.Err);
+        Assert.Contains("'nope'", unknown.Err);
+
+        // S17: java exists (ready with the Access Bridge DLL); over a WPF window it is strict and finds nothing.
+        var java = Uix("at", x, y, "--tech", "java");
+        Assert.Equal(1, java.Exit);
+        Assert.True(java.Err.Contains("No java element", StringComparison.Ordinal) || java.Err.Contains("UnsupportedTech", StringComparison.Ordinal), java.Err);
 
         Assert.Contains("multitech", Uix("status").Out);
     }

@@ -238,7 +238,7 @@ internal sealed class UixToolset
             "and a generated selector.",
             [new ToolArgument("timeoutMs", "How long to wait for the click; the picker is cancelled afterwards.",
                 McpLimits.DefaultPickTimeoutMs, McpLimits.MinPickTimeoutMs, McpLimits.MaxPickTimeoutMs),
-             new ToolArgument("tech", "Preferred driver while hovering (e.g. \"cdp\" for web content, \"msaa\" for MSAA/IAccessible2); where it has nothing, the UIA element is used.")],
+             new ToolArgument("tech", "Preferred driver while hovering (e.g. \"cdp\" for web content, \"msaa\" for MSAA/IAccessible2; Java windows show Java elements anyway); where it has nothing, the UIA element is used.")],
             Annotate("Let the user pick an element", readOnly: false, idempotent: false),
             p => McpLimits.BudgetFor(p.TimeoutMs ?? McpLimits.DefaultPickTimeoutMs),
             PickAsync,
@@ -267,7 +267,10 @@ internal sealed class UixToolset
         "Other technologies: a 'tech::' prefix switches the driver for that segment and the following ones, e.g. " +
         "window[process=\"msedge.exe\"] >> cdp::button[attr.data-testid=\"save\"]; foreign drivers have free attributes " +
         "under attr.* (HTML attributes for cdp, IAccessible2 object attributes for msaa). msaa:: reads MSAA/IAccessible2 objects of " +
-        "any window (roles like push-button, list-item; simple elements have [childid=\"N\"]). Without a prefix everything is UIA. " +
+        "any window (roles like push-button, list-item; simple elements have [childid=\"N\"]). java:: reads Swing/AWT windows through the " +
+        "Java Access Bridge (roles like push-button, text, page-tab; keys name, description, vname = name computed from a label; no attr.*), " +
+        "e.g. window[class=\"SunAwtFrame\"] >> java::push-button[name=\"OK\"]; Java windows answer hit tests and picks with Java " +
+        "elements even without a tech. Without a prefix everything is UIA. " +
         "Example: window[process=\"Uix.TestApp.Wpf.exe\"] >> button[aid=\"SaveButton\"]";
 
     // ----- handlers -------------------------------------------------------------------------------------------------

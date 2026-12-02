@@ -60,7 +60,7 @@ public sealed class CliMsaaDesktopTests : IDisposable
 
         var status = Run("status");
         Assert.Equal(0, status.Exit);
-        Assert.Matches("drivers: uia(, cdp)?, msaa;", status.Out); // only ready drivers; cdp needs a browser with a debug port
+        Assert.Matches("drivers: uia(, cdp)?, msaa(, java)?;", status.Out); // only ready drivers; cdp needs a browser with a debug port, java the Access Bridge DLL
         Assert.Contains("msaa: ready – MSAA ready", status.Out, StringComparison.Ordinal);
     }
 

@@ -373,7 +373,7 @@ mit derselben Hash-Kopfzeile; `--check` und `PythonClientContractTests` decken a
 | UIA | MTA-Lanes pro Prozess (§6, unverändert) | Watchdog, UIA-Timeouts | FlaUI-Element, an keine Lane gebunden |
 | CDP (S15) | async I/O, eine WebSocket pro Endpoint (`CdpConnection`, Empfangsschleife auf dem Threadpool), Sessions im Flat-Modus gebündelt; kein UI-Thread, kein Win32-Aufruf in eine Ziel-App (nur `EnumChildWindows`/`GetClientRect`/TCP-Tabelle) | Timeout pro Kommando (2 s); eine Session mit abgelaufenem Kommando gilt als hängend und schlägt sofort fehl, bis sie antwortet – betrifft nur dieses Target | `CdpHandle(endpoint, pageTargetId, targetId, backendNodeId)` – reine Daten, nichts freizugeben |
 | MSAA/IA2 (S16) | eigener `WorkerPool<MsaaContext>` mit STA-Lanes pro Prozess und Message-Pump (`MsgWaitForMultipleObjectsEx`), getrennt von den UIA-Lanes; Desktop-Lane nur bei Bedarf; `WM_NULL`-Probe (250 ms) vor jedem Aufruf | Watchdog (5 s, Suchen 15 s, Hit-Test 2 s); Objekte einer aufgegebenen Lane sind veraltet und werden über den Strukturpfad neu aufgelöst; `keepAlive`: kein Idle-Cleanup/Verdrängen, solange die Lane gebundene Referenzen hält | `MsaaHandle` (Prozess, Strukturpfad, Identität) mit optional gebundener `IAccessible`-Referenz im `MsaaContext` der Lane; Freigabe wird eingereiht und auf der eigenen Lane ausgeführt |
-| Java (S17) | eigener Thread mit Win32-Message-Loop für `Windows_run`; Aufteilung der Aufrufe laut Probe (§14.3) | Watchdog pro Aufruf; eine VM gilt danach als hängend und bricht sofort ab | `JOBJECT64` + `vmID`, `releaseJavaObject` Pflicht |
+| Java (S17) | Pump-Thread (`Win32UiThread` „Uix.JabPump“) nur für `Windows_run` und Nachrichten; **ein** Aufruf-Thread („Uix.JabCalls“) mit Job-Queue für alle anderen Aufrufe und alle Freigaben (die DLL serialisiert ohnehin global, §14.3) | Watchdog: ein nativer Aufruf > 1 s macht die Bridge „busy“ – wartende und neue Java-Aufrufe schlagen sofort mit `Timeout` fehl, bis er zurückkehrt; Aufruf-Limits 5 s (Suchen 15 s, Hit-Test 1 s) | `JavaHandle` → kanonisches `JavaObject` (`JOBJECT64` + `vmID`) der `JavaObjectTable`; Registry pinnt per `Retain`/`Release`, freigegeben wird nur auf dem Aufruf-Thread zwischen zwei Jobs (§14.6) |
 
 Kein Treiber ruft auf dem Win32-UI-Thread (Overlay, Hooks) oder in einem RPC-Handler direkt in eine Ziel-App.
 
@@ -437,7 +437,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S14 Router & Core (Phase 3)** | Tech-Wechsel in Checker/Matcher (`AttachAsync`, `CrossTech`), Namensräume, `[key]`/`FilterOp.exists`, Generator/Modell über Tech-Grenzen; `IInspectionDriver`, `RoutedElementService`, Registry `(tech, identity)` mit Freigabe, Claims, Stitching, Picker-Übergabe, `driverStatus`, `fromPoint`/`picker.start { tech }`, `alternateTechs`; Schema-Export TS + Python, MCP-Argumente | Core-Tests gegen `FakeTree` mit zwei Techs, Daemon-Tests mit Fakes, Desktop: echtes UIA + `FakeForeignDriver` auf einem HWND der WinForms-TestApp; AK-T1, AK-T2 |
 | ✅ | **S15 Chromium/CDP** | `Uix.Driver.Cdp`: CDP-Client, Discovery, DOM/Shadow/Frames/OOPIF, `attr.*`, Koordinaten, Allowlist | Fake-Browser (Protokoll), Edge-Fixture (eigenes Profil, `--app`, `--remote-debugging-port=0`, Skalierung/Zoom), lokale Testseite, UIA als Vergleichswert, CLI mit Auto-Discovery; AK-C1…C3 |
 | ✅ | **S16 MSAA/IA2** | `Uix.Driver.Msaa`, generischer `WorkerPool` mit STA, IA2 per `[GeneratedComInterface]`, `Uix.TestApp.Msaa` | Desktop gegen die TestApp (prozessübergreifend über `ia2comproxy.dll`); AK-M1 |
-| ⬜ | **S17 Java Access Bridge** | `Uix.Driver.Java` hinter `IJabApi`, Message-Loop-Thread, Claims für `SunAwt*`, DPI-Kalibrierung, Diagnosen | `FakeJab` (mit Leck-Zählung), Swing-TestApp per `javac` (übersprungen ohne JDK), `-Dsun.java2d.uiScale=1.5`; AK-J1, AK-J2 |
+| ✅ | **S17 Java Access Bridge** | `Uix.Driver.Java` hinter `IJabApi`, Message-Loop-Thread, Claims für `SunAwt*`, DPI-Kalibrierung, Diagnosen | `FakeJab` (mit Leck-Zählung), Swing-TestApp per `javac` (übersprungen ohne JDK), `-Dsun.java2d.uiScale=1.5`; AK-J1, AK-J2 |
 | ⬜ | **S18 Multi-Tech-Inspector & Abschluss** | Badges, „Inspect with …“, `attr.*`/`exists` im Panel, CDP-Alternative im Generator, MCP-Hilfe, Python, Phase-3-AKs | Vitest, Inspector-Desktop, MCP- und Python-Tests; AK-X1 |
 
 ### Plan Phase 2 (Stand 2026-11-29)
@@ -454,6 +454,46 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   reines UIA. Keine neuen NuGet-Abhängigkeiten (CDP über .NET-Bordmittel, COM-Source-Generator, JAB per `NativeLibrary`). Uix startet
   oder konfiguriert nie Browser/JVMs; Tests aktivieren die Access Bridge pro JVM (System-Property), nie per `jabswitch`. Der manuelle
   Endtest von Phase 1–3 findet gesammelt am Ende statt.
+
+### Übergabe (Stand nach S17 · 2026-12-02)
+- **Stand:** S17 (Java-Access-Bridge-Treiber, `docs/SPEC-PHASE3.md` §8, AK-J1/J2) ist fertig (Commit „feat: add the Java Access Bridge
+  driver (S17)“). Tests: `dotnet build` warnungsfrei, `tools/SchemaExport --check` aktuell (keine Protokolländerung), `npm run
+  lint`/`test` (242)/`build` sauber; Unit/Vertrag 1038 Tests grün; Desktop sequenziell 232 Tests (vor den Review-Fixes) mit zwei Befunden:
+  ein veralteter CLI-Test (`--tech java` galt als unbekannt → jetzt `nope`, Java strikt ohne Treffer) und der CDP-Hit-Test-NFR
+  (p95 ≤ 50 ms), der auf diesem Rechner auch **vor** S17 (Worktree auf 643f665) zwischen 44 und 66 ms schwankt – keine Regression, aber
+  wackelig; nach den Review-Fixes `Uix.Driver.Java.Tests` 53 Unit + 21 Desktop und die CLI-Desktop-Klassen (12) grün, keine verwaisten JVMs.
+  Neu: `Uix.Driver.Java` (§14.6), `JavaInspectionDriver` im Daemon, `ProcessArchitecture` (`IsWow64Process2`), Swing-TestApp
+  `tests/TestApps/Swing` (Java-Quelle, zur Testzeit per `javac --release 17` nach `artifacts/swing-testapp`, Steuerung über stdin),
+  `tests/Shared/Java/SwingTestApp.cs`, `Uix.Driver.Java.Tests` (`FakeJab` mit strikter Referenzbuchführung, Bridge-/Diagnose-/
+  Vokabular-Tests, Desktop per RPC inkl. AK-J1 bei `uiScale` 1.0/1.5, Picker, Hit-Test-p95, Hänger-Isolation, JVM ohne Bridge),
+  `CliJavaDesktopTests`. Router: `IReleasableHandle.Retain` (Registry pinnt gespeicherte Handles), `ClaimsAsync(…, primaryOnly)`.
+  Review per Sub-Agent gegen `CLAUDE.md`/`SPEC-PHASE3.md`: kein Use-after-Release, keine Freigabe auf falschem Thread, Invarianten
+  12–15 eingehalten, keine UIA-/CDP-/MSAA-Regression; behoben (je mit Regressionstest, wo nachstellbar): (1) ein zwischen zwei
+  Segmenten freigegebener Suchkontext lieferte still 0 Treffer → `Skipped` + Lebensdauer ungepinnter Objekte 30 s; (2) Elemente eines
+  geschlossenen Fensters waren bei laufender JVM nicht veraltet → Fensterprüfung für jedes Element und in `Find`; (3) Zellen zahlten
+  bis zu 16 `isSameObject` pro Knoten für die Suche nach verschobenen Objekten → strukturelle Identität vorher; (4) Diagnosen beendeter
+  Prozesse blieben im Status (Prozessnamen-Cache) → an das Fenster gebunden; (5) ein Job konnte zwischen Busy-Prüfung und Einreihen am
+  Watchdog vorbeirutschen → zweite Prüfung nach dem Einreihen (Rennen, kein eigener Test; Stresstest deckt den Pfad); (6) Retain/Release
+  desselben Handles auf zwei Threads konnten einen Pin hinterlassen → Zustand `Pinning`; (7) strukturelle Identität prüft auch das
+  Elternobjekt; (8) toter Code entfernt; (9) Dispose während des Bridge-Starts → Bridge wird nach dem Start entsorgt; (10) der Status liest
+  den Zustand live, nur das Detail ist 1 s gecacht. Bewusst nicht geändert: ein gescheiterter Bridge-Start (z. B. `Windows_run` > 5 s)
+  bleibt bis zum Neustart des Daemons `unavailable` (Detail nennt den Grund).
+- **Entscheidungen S17:** (a) **Lazy-Start** der Bridge beim ersten `SunAwt*`-Fenster (Claim) bzw. `java::`-Selektor; Win32-Fakten
+  beantworten alle anderen Fenster ohne Bridge. (b) **Genau ein Aufruf-Thread** (die DLL ist global blockiert, sobald ein EDT hängt):
+  Watchdog 1 s → Busy, weitere Java-Aufrufe sofort `Timeout`, Suchen `Skipped`; UIA/CDP/MSAA laufen weiter. (c) **Referenzen:**
+  transient pro Job, kanonisch in `JavaObjectTable`, gepinnt solange registriert, Freigabe nur zwischen Jobs; strukturelle Identität
+  für Swing-Zellen. (d) **Claim `primary` mit Stitching** (Java besitzt seine Fenster; Picker ohne Tech zeigt Java-Elemente);
+  Einstiegswurzeln transparent, nach den UIA-Kindern. (e) Eigener Hit-Test-Abstieg über Kinder-Rechtecke (die Bridge kennt nur Punkte
+  unter der Maus). (f) Kalibrierung pro Fenster (JDK 23 meldet physisch, auch bei `uiScale` 1.5). (g) Diagnosen: fehlende DLL,
+  Bridge in der JVM aus (Hinweis auf System-Property bzw. `jabswitch -enable`, nie ausgeführt), 32-Bit-JVM.
+- **Offen nach S17:** (1) Manuell: `docs/manual-tests.md` S17-01…07 (Picker mit echter Maus, Multi-Monitor/DPI, 32-Bit-JVM, Rechner mit
+  `jabswitch`, echte Swing-Apps, hängende App interaktiv, Inspector). (2) Java-Inhalt im Inspector (Badges, Diagnosen) folgt in S18.
+  (3) Kein Text-/Tabellen-/Wert-Interface der Bridge (nur Rolle, Name, Beschreibung, Zustände, `vname`). (4) CDP-Hit-Test-NFR auf
+  diesem Rechner wackelig (siehe oben; ggf. in S18 mit Warm-up oder Median prüfen). **Als Nächstes:** S18 Multi-Tech-Inspector &
+  Abschluss (Slice-Tabelle oben, AK-X1): Tech-Badges und „Inspect with …“ (`alternateTechs`) im Baum, `attr.*`/`exists` im
+  Attribut-Panel, CDP-Alternative im Generator, Treiberstatus/Diagnosen (inkl. Java) in der GUI, MCP-Hilfe und Python-Client für
+  Multi-Tech, Phase-3-AKs abschließend prüfen; danach Übernahme von `SPEC-PHASE2`/`SPEC-PHASE3` in `SPEC.md` vorbereiten und der
+  gesammelte manuelle Endtest Phase 1–3.
 
 ### Übergabe (Stand nach S16 · 2026-12-02)
 - **Stand:** S16 (MSAA/IA2-Treiber, `docs/SPEC-PHASE3.md` §7, AK-M1) ist fertig (Commit „feat: add the MSAA/IAccessible2 driver (S16)“).
@@ -1181,3 +1221,81 @@ Eine `WM_NULL`-Probe erkennt den Hänger nicht: Die Fensternachrichten verarbeit
   TestApp-Optionen `--child-window`/`--dpi-unaware`; `MsaaDaemonDesktopTests`: Router per RPC, AK-M1, Picker mit
   Fake-Plattform), `CliMsaaDesktopTests` (echte `uix.exe`), Pool-Tests in `Uix.Platform.Windows.Tests`. Die TestApp steuert Hänger,
   langsame Getter und das Entfernen eines Knopfs über benannte Events (`--events <prefix>`: `.hang`, `.slow`, `.remove`).
+
+### 14.6 Java-Access-Bridge-Treiber `Uix.Driver.Java` (S17)
+```
+ RoutedElementService ── JavaInspectionDriver (Daemon/Windows) ── JavaDriver : IDriver (Selektoren) + Inspektion (Baum, Props, Hit-Test, Claims)
+                                                                   │ JavaDriver.cs (async): Bridge-Start, Claims/Diagnosen, Handshake, Fehlerabbildung
+                                                                   │ JavaDriver.Calls.cs (auf dem Aufruf-Thread): Lesen, Walker, Pfade, Hit-Test
+                                                                   ├─ JavaObjectTable: kanonische JavaObjects (isSameObject), Pins, Sweep
+                                                                   └─ JabBridge: Pump-Thread (Windows_run) + Aufruf-Thread + Watchdog
+                                                                        └─ JabSession pro Job ── IJabApi ── NativeJabApi (WindowsAccessBridge-64.dll)
+```
+- **Laden:** `NativeJabProvider` sucht `WindowsAccessBridge-64.dll` in System32, `JAVA_HOME\bin` und den `bin`-Ordnern der in
+  `HKLM\SOFTWARE\JavaSoft\…` registrierten JDKs/JREs (nur lesend), lädt per `NativeLibrary` und bindet alle Exporte als
+  `delegate* unmanaged` mit blittbaren Strukturen (`AccessibleContextInfo` 6188 Bytes, `vmID` = `int`, `JOBJECT64` = `long`); fehlt
+  ein Export → `JabLoadException`. Die Bridge startet **lazy** beim ersten `SunAwt*`-Top-Level-Fenster (Claim) bzw. `java::`;
+  `drivers.java.enabled: false` schaltet ab. Alle nativen Aufrufe liegen hinter `IJabApi` (später in einen Helper-Prozess auslagerbar,
+  z. B. für 32 Bit).
+- **Threads (Invariante 3):** `JabBridge` = Pump-Thread (`Windows_run`, danach dauerhafte Message-Loop) + ein Aufruf-Thread mit
+  `BlockingCollection` von Jobs. `InvokeAsync(target, Func<JabSession,T>, timeout)` reiht einen Job ein; jeder native Aufruf läuft über
+  `JabBridge.Native` (prüft den Thread, startet die Watchdog-Uhr). **Watchdog** (Timer, 1/10 des Budgets): läuft ein nativer Aufruf
+  länger als `CallBudget` (1 s), wird die Bridge „busy“ („Java Access Bridge busy: Java window 0x… (java.exe, pid …) does not respond
+  (its event dispatch thread is blocked); …“), alle wartenden Jobs werden aufgegeben (`TimeoutException`), neue schlagen sofort fehl;
+  kehrt der Aufruf zurück, ist die Bridge wieder frei (Log „responds again“). Ein aufgegebener Job bricht beim nächsten nativen Aufruf
+  ab (`JabAbandonedException`). Suchen melden ein belegtes Fenster als `Skipped` (→ `PartialResult`), Element-Aufrufe als `Timeout`.
+  UIA/CDP/MSAA laufen auf eigenen Threads und sind nie betroffen (Desktop-Test mit eingefrorenem EDT + WinForms-TestApp).
+- **Handshake:** Direkt nach `Windows_run` kennt die Bridge die laufenden JVMs noch nicht (Hello über Fensternachrichten, ~30 ms).
+  `ClaimsAsync` und alle Wege zu Einstiegswurzeln (Attach, Baum, Suchen ab der Treiber-Wurzel, Hit-Test) fragen deshalb bis
+  `HandshakeTimeout` (1 s) nach dem Start erneut (`WithHandshakeAsync`).
+- **Referenzen (Invariante 15):** Jede Referenz eines Jobs ist zunächst *transient* in seiner `JabSession` und wird am Job-Ende
+  freigegeben (auch bei Ausnahme oder Abbruch), außer die `JavaObjectTable` übernimmt sie (`Adopt`) als kanonisches `JavaObject`.
+  Kanonisierung: Bucket `(vm, Fenster, Pfadschlüssel, Rolle)` + `isSameObject`; sonst **strukturelle Identität**: Swing erzeugt für
+  Listen-/Combo-/Tabellenzellen bei jedem Aufruf ein neues Objekt (`isSameObject` greift nie) → ein Objekt des Buckets mit gleichem
+  Namen, das noch am selben `indexInParent` unter demselben Elternobjekt hängt, gilt als dasselbe Element (ein an derselben Stelle
+  *ersetztes* Control ist abgehängt, `indexInParent` −1, und bekommt ein neues); erst danach ein *gepinntes* Objekt gleicher VM und Rolle,
+  das sich bewegt hat (≤ 16 Vergleiche – Zellen zahlen diese Suche so nie).
+  Die Registry ruft `IReleasableHandle.Retain()` beim Speichern und `Release()` genau einmal beim Verwerfen (S17: `Retain` neu, Default
+  leer); `JavaHandle` pinnt/entpinnt damit sein Objekt (`Fresh → Pinning → Pinned → Dropped`, threadsicher, blockiert nie; ein
+  `Release` während des Pinnens macht `Retain` rückgängig; einmalig: ein verworfenes Handle pinnt nie wieder). **Freigegeben wird nur
+  auf dem Aufruf-Thread zwischen zwei Jobs** (`Sweep` in der Wartung vor jedem Job und alle 500 ms): ungepinnte Objekte 1 s nach dem
+  letzten Entpinnen bzw. nie registrierte nach 30 s ohne Nutzung, die ältesten über `MaxObjects`, beim Dispose alles. Vor dem Sweep
+  stempelt `Settle()` alles, was der letzte Job berührt hat, auf das Job-Ende (sonst könnte ein Sweep direkt nach einer langen Suche
+  früh berührte Treffer freigeben, bevor der Router sie registriert). Ein Handle, dessen Objekt freigegeben ist, ist veraltet
+  (`ElementStale`), ebenso jedes Element eines geschlossenen Fensters (die Komponenten eines `dispose()`ten Frames leben in der JVM
+  weiter). Ein Suchkontext, der zwischen zwei Segmenten freigegeben wurde, erscheint als `Skipped` (→ `PartialResult`), nie als stilles
+  „kein Treffer“. `JavaDiagnostics` zählt transiente/eigene Referenzen, Freigaben, Aufrufe auf falschem Thread, Busy-Ereignisse.
+- **Identität:** `j{vmID}:{n}` (eindeutig für die Lebensdauer des Daemons); Treiber-Wurzel `#java` (Rolle `#root`). Pfadschlüssel aus
+  `indexInParent` ab dem Wurzel-Context (`""`, `"0/2/1"`).
+- **Einstiegswurzeln und Claims:** Einstiegswurzel = Wurzel-Context (`getAccessibleContextFromHWND`) eines Java-Top-Level-Fensters
+  (`SunAwt*` + `isJavaWindow`); `NativeWindow` = HWND. Claim `primary` mit Stitching nur für solche Fenster (der Rest wird aus
+  Win32-Fakten beantwortet, ohne Bridge-Start). Der Router fragt beim Hit-Test ohne Tech nur primary-fähige Treiber (`ClaimsAsync(…,
+  primaryOnly: true)`; die übrigen gelten bis zur nächsten vollen Anfrage als unbeantwortet), damit kein Fremdtreiber (z. B.
+  CDP-Discovery) in den Picker-Hotpath gerät. `AttachAsync`: Host = Java-Fenster → dessen Wurzel (`>` und `>>`); Host = Desktop
+  (`#32769`) → alle Java-Fenster (nur `>>`).
+- **Diagnosen (AK-J2, Invariante 14):** fehlende DLL / Ladefehler / `enabled: false` → `unavailable`/`disabled` mit Grund; sonst
+  `ready` mit Detail (DLL-Pfad, „running“ bzw. „starts with the first Java window“, Busy-Meldung, Hinweis „not enabled for all JVMs
+  (jabswitch)“ aus einer rein lesenden Prüfung von `%USERPROFILE%\.accessibility.properties`, Diagnosen pro Prozess). Ein
+  `SunAwt*`-Fenster, das die Bridge nach dem Handshake nicht kennt: 32-Bit-Prozess (`IsWow64Process2`) → „32-bit Java is not supported in
+  Phase 3“, sonst „the Access Bridge is not enabled in this JVM“ mit System-Property und `jabswitch -enable` als Hinweis. Uix ruft
+  `jabswitch` nie auf und schreibt keine Einstellung.
+- **Vokabular:** Rolle aus `role_en_US` (klein, Läufe anderer Zeichen → `-`: `push button` → `push-button`); Keys `name`,
+  `description`, `vname` (`getVirtualAccessibleName`, nur auf Anfrage: Filter, Generator-Keys, `Describe`), `process`; kein `attr`.
+  `!showing` → `isOffscreen` ohne Rechteck. Generator-Profil: Ziel-Keys `name`, `vname`, `description`; Anker-Basis `process`;
+  Label-Rolle `label`. `NodeSummary`: `aid`/`class` leer, `fw = java`, Name = `name` sonst `vname`.
+- **Koordinaten:** Kalibrierung pro Fenster (`JavaCalibration`): Wurzel-Context gegen `GetWindowRect`; ≤ 2 px Abweichung = Identität
+  (JDK 23, auch bei `uiScale` 1.5), sonst Skalierung + Versatz (ältere/system-aware JVMs), neu bei geänderter Fenstergröße; Rundung nach
+  außen.
+- **Hit-Test:** Fenster am Punkt (`WindowFromPoint` → `GA_ROOT`) → Wurzel-Context → `getAccessibleContextAt` (übernommen, nur wenn das
+  Ergebnis den Punkt wirklich enthält: Swing beantwortet es über den AWT-Event-Monitor, der nur Punkte kennt, an denen die Maus war) →
+  eigener Abstieg über die Rechtecke sichtbarer Kinder mit einer Ebene Vorausschau (ein `page-tab` ist nur sein Reiter, seine Seite liegt
+  darunter) → Pfadschlüssel über die Elternkette → Kanonisierung (dieselbe Identität wie die Suche).
+- **Tests:** `Uix.Driver.Java.Tests`: Unit gegen `FakeJab` (strikte Referenzbuchführung: Use-after-Release, Doppelfreigabe, falscher
+  Thread als Verstöße; Einfrieren wie ein blockierter EDT; Objekte, die bei jedem Aufruf neu sind) und `FakeJavaHost` – Baum, Identität,
+  Pfade, Kalibrierung, Hit-Test, Attach, Stale, Pins, Diagnosen (DLL fehlt, Ladefehler, aus, Bridge aus in der JVM, 32 Bit, Handshake),
+  Busy/Erholung, Abbruch, Nebenläufigkeits-Stress mit 0 Lecks; Desktop per RPC gegen die Swing-TestApp (AK-J1: Selektoren, Generator
+  100 % eindeutig, Rechtecke ≤ 2 px bei `uiScale` 1.0/1.5 gegen die Geräte-Rechtecke, die die App selbst meldet, Picker ohne Tech,
+  Hit-Test-p95, Hänger-Isolation gegen die WinForms-TestApp, JVM ohne Bridge); `CliJavaDesktopTests` (echte `uix.exe`).
+  `tests/TestApps/Swing/UixSwingTestApp.java` wird von `tests/Shared/Java/SwingTestApp.cs` zur Testzeit per `javac --release 17` nach
+  `artifacts/swing-testapp` gebaut (Mutex, nur bei neuerer Quelle) und mit der Bridge-System-Property gestartet; ohne JDK überspringen
+  sich die Tests. Steuerung über stdin (`bounds`, `freeze <ms>`, `remove <name>`, `exit`; EOF beendet die JVM).

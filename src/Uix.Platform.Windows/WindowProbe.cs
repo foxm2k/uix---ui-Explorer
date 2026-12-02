@@ -150,6 +150,25 @@ public static class WindowProbe
         return result;
     }
 
+    /// <summary>The window's rectangle (<c>GetWindowRect</c>, physical pixels in a per-monitor aware process); <c>null</c> if it is gone.</summary>
+    public static ScreenRect? WindowRect(nint windowHandle)
+    {
+        var hwnd = new HWND(windowHandle);
+        if (hwnd.IsNull || !PInvoke.GetWindowRect(hwnd, out var r))
+        {
+            return null;
+        }
+
+        return new ScreenRect(r.left, r.top, r.right - r.left, r.bottom - r.top);
+    }
+
+    /// <summary>The top-level window of a window (<c>GA_ROOT</c>; itself for a top-level window), 0 if it is gone.</summary>
+    public static nint RootOf(nint windowHandle)
+    {
+        var hwnd = new HWND(windowHandle);
+        return hwnd.IsNull || !PInvoke.IsWindow(hwnd) ? 0 : (nint)PInvoke.GetAncestor(hwnd, GET_ANCESTOR_FLAGS.GA_ROOT);
+    }
+
     /// <summary>Owning process and window class of a live window; <c>null</c> if it no longer exists.</summary>
     public static unsafe (int ProcessId, string ClassName)? Describe(nint windowHandle)
     {
