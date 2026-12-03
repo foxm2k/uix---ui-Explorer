@@ -1,5 +1,5 @@
 # SPEC – Uix Phase 4 (Aktionen, Auto-Waiting, Sicherheitsmodell)
-Status: v0.1 · 2026-12-03 · Planung freigegeben, S19–S23 offen · verbindlich für Phase 4, ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`
+Status: v0.2 · 2026-12-03 · Planung freigegeben, Probes P1–P5 eingearbeitet (D1 Vordergrund, D2 Moduswahl), S19–S23 offen · verbindlich für Phase 4, ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`
 und `docs/SPEC-PHASE3.md`. Bei Widerspruch gilt für Phase-4-Themen dieses Dokument; alles, was hier nicht geändert wird, gilt unverändert
 aus den drei anderen.
 
@@ -219,11 +219,12 @@ ActionResult { executed: bool, dryRun: bool, target: NodeSummary, mode: ActionMo
 ActionCheck  { name: string, passed: bool, detail?: string }
 ```
 - `mode` ist der tatsächlich gewählte (bei `auto` aufgelöst), `method` die konkrete Umsetzung (`uia.invoke`, `uia.toggle`,
-  `uia.selectionItem`, `uia.expandCollapse`, `uia.legacyDefaultAction`, `uia.setValue`, `uia.setFocus`, `sendInput.click`,
+  `uia.selectionItem`, `uia.expandCollapse`, `uia.legacyDefaultAction`, `uia.msaaDefaultAction`, `uia.setValue`, `uia.setFocus`, `sendInput.click`,
   `sendInput.unicode`, `sendInput.keys`, `cdp.input`, `cdp.insertText`, `cdp.selectOption`, `msaa.doDefaultAction`, `msaa.select`,
   `msaa.putValue`, `java.doAction`, `java.setText`, `java.select`, `java.requestFocus`).
 - `dispatched: true`: Die Aktion wurde ausgelöst, ihr Aufruf kehrte aber nicht innerhalb von 1 s zurück (z. B. weil sie einen
-  modalen Dialog öffnet, §6). Das ist **kein** Fehler; `warnings` enthält `ActionStillRunning`.
+  modalen Dialog öffnet, §6). Das ist **kein** Fehler; `warnings` enthält `TargetBusy` (der Zielprozess ist per UIA bzw. – bei
+  Java – die ganze Access Bridge bis zum Ende der Aktion womöglich nicht erreichbar, Probe P2).
 - `verified`: Ergebnis einer Nachprüfung, wo sie möglich ist (`type`: Wert gleich dem erwarteten; `select`: Item ausgewählt; `focus`:
   Element fokussiert). Fehlt, wenn nicht prüfbar (z. B. Passwortfeld). Eine fehlgeschlagene Verifikation ist eine Warnung
   (`VerifyMismatch`), kein Fehler.
@@ -297,16 +298,27 @@ UIA `SetFocus`, CDP `DOM.focus`, MSAA `accSelect(SELFLAG_TAKEFOCUS)`, Java `requ
 
 ### 5.8 Moduswahl
 - `auto` entscheidet **vor** dem Dispatch: semantisch, wenn die Aktion semantisch ausdrückbar ist und der Treiber sie für das Element
-  unterstützt; sonst Hardware (sofern `modes` sie erlaubt). Nach einem Dispatch gibt es keinen Wechsel.
+  **ohne Blockade-Risiko** unterstützt; sonst Hardware (sofern `modes` sie erlaubt). Nach einem Dispatch gibt es keinen Wechsel.
+- **Blockade-Risiko (Probe P2, D2):** Wege, die bei einem modalen Dialog den Zielprozess (UIA) bzw. alle JVMs (JAB) bis zum Schließen
+  unerreichbar machen, wählt `auto` für Klicks/`invoke`-artige Aktionen nicht:
+  - UIA-Element mit `fw = "WinForm"` und **eigenem HWND** → MSAA `accDoDefaultAction` über oleacc auf diesem HWND
+    (`uia.msaaDefaultAction`, STA, bleibt semantisch und hintergrundfähig);
+  - UIA-Element mit `fw = "WinForm"` **ohne** eigenes HWND (z. B. ToolStrip-Einträge, Zellen) → Hardware-Klick;
+  - Java-`click` → Hardware-Klick.
+
+  Ist Hardware dort nicht möglich, fällt `auto` **nicht** still auf den blockierenden Weg zurück: verdeckt → `NotActionable
+  occluded`, nicht sichtbar → `notVisible`, `hardware` nicht in `modes` → wie `semantic` (siehe unten).
 - `semantic` und `hardware` sind streng: Geht der gewählte Weg nicht, kommt `NotActionable noSemanticEquivalent` bzw. `unsupported`.
+  `mode: semantic` – und `auto`, wenn die Policy nur `semantic` erlaubt – nutzt auch die blockierenden Wege (UIA `Invoke`, JAB
+  `doAccessibleActions`) mit 1-s-Frist: Kehrt der Aufruf nicht zurück, kommt `dispatched: true` mit der Warnung `TargetBusy`.
 
 | Aktion | UIA | CDP | MSAA | Java |
 |---|---|---|---|---|
-| click links ×1 | Pattern-Kette (§5.2) | `Input.dispatchMouseEvent` | `accDoDefaultAction` | Default-Aktion |
+| click links ×1 | Pattern-Kette (§5.2); WinForms: MSAA-Default-Aktion (HWND) bzw. Hardware | `Input.dispatchMouseEvent` | `accDoDefaultAction` | Hardware (`semantic`: Default-Aktion) |
 | click rechts/doppelt/Modifier/Offset | Hardware | `Input.dispatchMouseEvent` | Hardware | Hardware |
 | type | `Value.SetValue` | `insertText` | `put_accValue` | `setTextContents` |
 | sendKeys | Hardware | `Input.dispatchKeyEvent` | Hardware | Hardware |
-| invoke | `Invoke` | wie click | `accDoDefaultAction` | Default-Aktion |
+| invoke | `Invoke`; WinForms mit HWND: MSAA-Default-Aktion | wie click | `accDoDefaultAction` | Default-Aktion (`TargetBusy` möglich) |
 | select | Selection-Patterns | `selectOption` | `accSelect` | Selection-API |
 | focus | `SetFocus` | `DOM.focus` | `accSelect(TAKEFOCUS)` | `requestFocus` |
 
@@ -317,23 +329,44 @@ Bei CDP gilt der Weg über `Input.*` als **semantisch** (keine OS-Maus, kein Vor
 - `SendInput` über CsWin32 in `Uix.Platform.Windows/Input` auf einem eigenen Thread `Uix.Input`. **Daemonweit serialisiert** (eine
   Maus, eine Tastatur): Hardware-Aktionen mehrerer Clients laufen nacheinander. Während eines Picks gibt es keine Hardware-Aktion
   (`PickerBusy`).
-- **Vordergrund:** Das Top-Level-Fenster des Ziels muss im Vordergrund sein. Uix versucht nur saubere Wege (UIA `SetFocus` auf das
-  Ziel bzw. Fenster, dann `SetForegroundWindow`); keine Umgehung der Vordergrund-Sperre (kein `AttachThreadInput`, kein simulierter
-  Alt-Tastendruck). Scheitert es → `ActionFailed foregroundDenied`. (Probe P1, `docs/ARCHITECTURE.md` §15.1.)
+- **Vordergrund für Hardware-Tastatur (D1, Probe P1):** `type` per Hardware und `sendKeys` brauchen das Top-Level-Fenster des Ziels
+  im Vordergrund. Aus einem Hintergrundprozess scheitern `SetForegroundWindow` und UIA `SetFocus` dafür im Normalfall; ein
+  Hardware-Klick aktiviert dagegen zuverlässig. Reihenfolge (Schritte 3–4 nur, wenn `hardware` laut Policy erlaubt ist):
+  1. Fenster schon im Vordergrund (Prozess des Vordergrundfensters = Zielprozess) → nichts tun.
+  2. `SetForegroundWindow` auf das Top-Level-Fenster.
+  3. Editierbares Ziel, sichtbar, `receivesEvents` → Klick in das Ziel selbst (setzt nur den Caret).
+  4. Sonst Klick auf tote Fläche der Titelleiste: UIA-Element `TitleBar` des Top-Level-Fensters (ohne `TitleBar` kein Kandidat),
+     sichtbar und unverdeckt. Der Klickpunkt muss **nachweislich tote Caption-Fläche** sein: `WM_NCHITTEST` an das Top-Level-Fenster
+     liefert `HTCAPTION` **und** der UIA-Hit-Test trifft die `TitleBar` selbst, kein Kind (Min/Max/Close, Tabs, Suchfelder, Menüs).
+     Geprüft werden einige Punkte der Titelleiste (Mitte, dann nach links/rechts versetzt); der erste passende gewinnt. Moderne
+     Custom-Titlebars (Edge, VS Code, Explorer) ohne nachweislich tote Fläche werden so nie angeklickt.
+  5. Sonst `ActionFailed foregroundDenied` mit Hinweis („bring the window to the front or use mode: semantic“).
+
+  Keine Umgehung der Vordergrund-Sperre (kein `AttachThreadInput`, kein simulierter Alt-Tastendruck, kein `SwitchToThisWindow`).
+  Der Aktivierungsklick ist Teil derselben Aktion (ein Dispatch; das Audit nennt `activation: "setForeground" | "click" | "titleBar"`).
+- **Koordinaten (Probe P3):** absolute Mauskoordinaten über `MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK` mit
+  `n = ⌈(x − vx) · 65536 / w⌉` bzw. `⌈(y − vy) · 65536 / h⌉` (virtueller Bildschirm `vx, vy, w, h`; Windows rechnet
+  `⌊n · w / 65536⌋` zurück); nach dem Batch per `GetCursorPos` geprüft (Abweichung → Warnung im Log).
 - **Klick:** Bewegen, Down und Up (bei Doppelklick zweimal) in **einem** `SendInput`-Batch (Windows mischt keine anderen Eingaben
   dazwischen). Unmittelbar davor: Vordergrund-, `receivesEvents`- und `stable`-Prüfung; danach: Vordergrund noch beim Zielprozess.
   Danach wird der Cursor zurückgesetzt (`restoreCursor`, Default an).
 - **Nutzereingabe:** Während einer Hardware-Aktion beobachtet ein Low-Level-Hook physische (nicht injizierte) Eingaben. Kommt eine,
-  werden ausstehende Batches verworfen, alle gedrückten Tasten losgelassen und `ActionFailed userInput` gemeldet.
+  werden ausstehende Batches verworfen, alle gedrückten Tasten losgelassen und `ActionFailed userInput` gemeldet. Der Zeitstempel der
+  letzten physischen Eingabe kommt aus diesem Hook – `GetLastInputInfo` zählt auch injizierte Eingaben (Probe P3).
 - **UIPI:** `SendInput` scheitert bei erhöhten Zielen still; deshalb prüft der Guard die Integritätsstufe vorher (§3.4 Schritt 6).
 - **Gesperrte Sitzung / sicherer Desktop:** `ActionFailed desktopLocked`.
 
 ## 6. Treiber
 ### 6.1 UIA (S20)
-- Semantische Aktionen laufen auf einem **eigenen MTA-Action-Worker** pro Aktion (nicht auf der Lane des Prozesses): Ein `Invoke`, das
-  einen modalen Dialog öffnet, kehrt bei WinForms/Win32 erst nach dessen Schließen zurück. Kehrt der Aufruf nicht innerhalb von 1 s
-  zurück, antwortet der Daemon mit `dispatched: true`; der Worker läuft bis zur Rückkehr weiter (höchstens 4 gleichzeitig, danach
-  `ActionFailed driverError` mit Hinweis). Die Lane bleibt für Lesezugriffe frei.
+- Semantische Aktionen laufen auf einem **eigenen MTA-Action-Worker** pro Aktion (nicht auf der Lane des Prozesses). Kehrt der Aufruf
+  nicht innerhalb von 1 s zurück, antwortet der Daemon mit `dispatched: true` und `TargetBusy`; der Worker läuft bis zur Rückkehr
+  weiter (höchstens 4 gleichzeitig, danach `ActionFailed driverError` mit Hinweis).
+- **Probe P2:** Ein UIA `Invoke` auf einen WinForms-Button, der einen modalen Dialog öffnet, blockiert bis zum Schließen, und der ganze
+  Prozess beantwortet solange **keine** UIA-Anfrage (auch nicht für den Dialog). Native Win32-Buttons (UIA-Proxy) und WPF kehren sofort
+  zurück. Deshalb wählt `auto` für WinForms den MSAA-Weg bzw. Hardware (§5.8). `uia.msaaDefaultAction`:
+  `AccessibleObjectFromWindow(hwnd, OBJID_CLIENT)` → `accDoDefaultAction(CHILDID_SELF)` auf einem eigenen STA-Thread mit Pump (kehrte im
+  Probe nach ~1 s zurück, der Prozess blieb erreichbar, der Dialog per UIA bedienbar); vorher Prüfung, dass `get_accDefaultAction` nicht
+  leer ist (sonst Hardware bzw. `unsupported`). Die MSAA-Aufrufe liegen im Aktions-Ausführer, nicht im Lesepfad des UIA-Treibers.
 - Zustände: `IsEnabled`, `IsOffscreen`, `BoundingRectangle`, `IsKeyboardFocusable`, `HasKeyboardFocus`, `IsPassword`, unterstützte
   Patterns, `Value.IsReadOnly`, `ExpandCollapse.State` in **einem** CacheRequest (S19 für `dryRun`).
 - Fehler: `E_ACCESSDENIED` → `AccessDenied`, `ElementNotEnabled` → `NotActionable notEnabled` (wenn noch Zeit: weiter warten),
@@ -366,8 +399,12 @@ Bei CDP gilt der Weg über `Input.*` als **semantisch** (keine OS-Maus, kein Vor
 ### 6.4 Java Access Bridge (S21)
 - `doAccessibleActions` (Default-Aktion), `setTextContents`, `requestFocus`, `addAccessibleSelectionFromContext`,
   `clearAccessibleSelectionFromContext` über `IJabApi` auf dem Aufruf-Thread mit 1-s-Wächter. Ein Aufruf, der länger braucht (z. B.
-  weil die Aktion einen modalen Dialog öffnet), ergibt `dispatched: true`; die Bridge gilt bis zur Rückkehr als „busy“ (alle weiteren
-  Java-Aufrufe → sofort `Timeout`, wie in S17), andere Treiber sind nicht betroffen.
+  weil die Aktion einen modalen Dialog öffnet), ergibt `dispatched: true` mit `TargetBusy`; die Bridge gilt bis zur Rückkehr als
+  „busy“ (alle weiteren Java-Aufrufe → sofort `Timeout`, wie in S17), andere Treiber sind nicht betroffen.
+- **Probe P5:** Aktionsnamen sind lokalisiert (`Klicken`); die Default-Aktion ist der erste Name aus `getAccessibleActions`, nie ein
+  fester String. `doAccessibleActions` mit modalem Dialog blockiert die ganze DLL → `auto` klickt Java per Hardware (§5.8).
+  `requestFocus` holt das Java-Fenster in den Vordergrund (Nebenwirkung, dokumentiert). `addAccessibleSelectionFromContext` meldet bei
+  `JComboBox` kurz `-1`, dann den Index.
 
 ## 7. Protokoll-Delta
 ```
@@ -498,10 +535,7 @@ einer erhöhten App, Multi-Monitor/DPI für Hardware-Klicks) in `docs/manual-tes
 dem Code.
 
 ## 16. Offene Fragen
-- **Offen nach den Probes P1–P5 (`docs/ARCHITECTURE.md` §15.1):** (1) Vordergrund für Hardware-Tastatur: `SetForegroundWindow`/UIA
-  `SetFocus` scheitern aus dem Hintergrund, ein Hardware-Klick aktiviert zuverlässig (Vorschlag: Aktivierungsklick ins editierbare
-  Ziel bzw. auf die Titelleiste). (2) Modale Dialoge: UIA `Invoke` bei WinForms und JAB `doAccessibleActions` blockieren bis zum
-  Schließen und machen den Prozess (UIA) bzw. alle JVMs (JAB) solange unerreichbar; MSAA `accDoDefaultAction` nicht (Vorschlag: `auto`
-  wählt für WinForms den MSAA-Weg, für Java den Hardware-Klick). §5.8, §5.9 und §6 werden nach der Entscheidung angepasst.
+- ~~Vordergrund für Hardware-Tastatur und Moduswahl bei modalen Dialogen~~ – nach den Probes P1–P5 (`docs/ARCHITECTURE.md` §15.1)
+  entschieden: D1 (§5.9), D2 (§5.8, §6.1, §6.4).
 - Später: `force`, Ablaufzeit der Freischaltung, benannte Aktionen (Java/MSAA), Drag-and-Drop, `sendKeys` mit Satzzeichen über das
   Tastaturlayout des Ziels.

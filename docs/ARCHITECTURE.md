@@ -1504,14 +1504,16 @@ Hardware-Teile nur gegen eigene Testfenster, mit Idle-Prüfung und Low-Level-Hoo
   wählt in `JComboBox` (feuert kurz `-1`, dann den Index) und `JList` (nach `clear` ersetzend, sonst additiv); Default-Aktion einer
   `JCheckBox` schaltet um. Modaler Dialog: siehe P2.
 
-**Vorgeschlagene Anpassungen (offen, mit dem User zu klären, bevor S19 beginnt):**
+**Entscheidungen (vom User freigegeben, eingearbeitet in SPEC-PHASE4 v0.2 §5.8, §5.9, §6):**
 1. *Vordergrund (E15/§5.9):* Hardware-Tastatur (`type` per Hardware, `sendKeys`) holt das Fenster per Hardware-Klick in den
    Vordergrund, wenn es nicht schon vorn ist: bei editierbaren Zielen ein Klick ins Ziel selbst (setzt nur den Caret), sonst ein Klick auf
-   die UIA-Titelleiste (`TitleBar`) des Top-Level-Fensters, wenn vorhanden, sichtbar und unverdeckt; sonst `ActionFailed foregroundDenied`.
+   die UIA-Titelleiste (`TitleBar`) des Top-Level-Fensters, wenn vorhanden, sichtbar, unverdeckt **und der Punkt nachweislich tote
+   Caption-Fläche ist** (`WM_NCHITTEST == HTCAPTION`, UIA-Hit-Test trifft die `TitleBar` selbst, kein Kind); nur mit `hardware` in der
+   Policy; sonst `ActionFailed foregroundDenied`.
    `SetForegroundWindow` bleibt erster (meist erfolgloser) Versuch. `action.focus` bleibt rein semantisch.
 2. *Moduswahl (E11) und R2:* `auto` vermeidet Wege, die den Zielprozess bzw. die Bridge blockieren können: UIA-Elemente des
    Frameworks `WinForm` mit eigenem HWND → MSAA `accDoDefaultAction` über oleacc (Methode `uia.msaaDefaultAction`), ohne HWND →
-   Hardware-Klick; Java-Klicks in `auto` → Hardware-Klick, wenn sichtbar und unverdeckt, sonst Default-Aktion mit Warnung. Explizites
+   Hardware-Klick; Java-Klicks in `auto` → Hardware-Klick (verdeckt → `occluded`, kein stiller Rückfall). Explizites
    `mode: semantic` nutzt weiterhin UIA `Invoke` bzw. `doAccessibleActions`; kehrt der Aufruf nicht in 1 s zurück, kommt
    `dispatched: true` mit der Warnung `TargetBusy` („UIA/Java für diesen Prozess bzw. alle JVMs bis zum Ende der Aktion nicht
    erreichbar“).
