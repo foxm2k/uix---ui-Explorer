@@ -498,7 +498,10 @@ einer erhöhten App, Multi-Monitor/DPI für Hardware-Klicks) in `docs/manual-tes
 dem Code.
 
 ## 16. Offene Fragen
-- Ergebnisse der Probes P1–P5 (`docs/ARCHITECTURE.md` §15.1) können §5.9 (Vordergrund) und §6 (Verhalten bei modalen Dialogen)
-  präzisieren.
+- **Offen nach den Probes P1–P5 (`docs/ARCHITECTURE.md` §15.1):** (1) Vordergrund für Hardware-Tastatur: `SetForegroundWindow`/UIA
+  `SetFocus` scheitern aus dem Hintergrund, ein Hardware-Klick aktiviert zuverlässig (Vorschlag: Aktivierungsklick ins editierbare
+  Ziel bzw. auf die Titelleiste). (2) Modale Dialoge: UIA `Invoke` bei WinForms und JAB `doAccessibleActions` blockieren bis zum
+  Schließen und machen den Prozess (UIA) bzw. alle JVMs (JAB) solange unerreichbar; MSAA `accDoDefaultAction` nicht (Vorschlag: `auto`
+  wählt für WinForms den MSAA-Weg, für Java den Hardware-Klick). §5.8, §5.9 und §6 werden nach der Entscheidung angepasst.
 - Später: `force`, Ablaufzeit der Freischaltung, benannte Aktionen (Java/MSAA), Drag-and-Drop, `sendKeys` mit Satzzeichen über das
   Tastaturlayout des Ziels.

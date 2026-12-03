@@ -1457,4 +1457,63 @@ Eine `WM_NULL`-Probe erkennt den Hänger nicht: Die Fensternachrichten verarbeit
 
 ## 15. Aktionen (Phase 4, ab S19)
 ### 15.1 Ergebnisse der Probes (vor S19)
-_Noch offen: P1 Vordergrund, P2 modale Dialoge, P3 `SendInput`, P4 CDP-`Input.*`, P5 JAB-Aktionsfunktionen._
+Wegwerf-Code im Scratchpad (danach gelöscht), 2026-12-03, Windows 11 Pro 26200, **ein** Monitor 2560 × 1440, Edge 139, JDK 23.
+Hardware-Teile nur gegen eigene Testfenster, mit Idle-Prüfung und Low-Level-Hook-Wächter (0 physische Eingaben während der Läufe).
+
+- **P1 Vordergrund (aus einem Hintergrundprozess):** `SetForegroundWindow`, UIA `SetFocus` auf das Fenster bzw. auf ein Textfeld und
+  `BringWindowToTop` holen ein fremdes Fenster **nicht** in den Vordergrund (Rückgabe `false`, Windows aktiviert das Fenster nur
+  „im Hintergrund“). Ausnahme: Nach mehr als `ForegroundLockTimeout` (hier 200 s) ohne Nutzereingabe gelingt es einmal – nicht
+  verlässlich. UIA `SetFocus` auf ein Steuerelement setzt aber den **Tastaturfokus innerhalb** des Hintergrundfensters
+  (`HasKeyboardFocus` true, `GotFocus` in der App) – reicht für `action.focus` (semantisch), nicht für Hardware-Tastatur.
+  → Die in SPEC-PHASE4 §5.9 vorgesehenen „sauberen Wege“ scheitern im Normalfall. Verlässlich ist nur ein Hardware-Klick (P3).
+- **P2 modale Dialoge:**
+
+  | Weg | Rückkehr | Zielprozess währenddessen per UIA |
+  |---|---|---|
+  | UIA `Invoke` auf WinForms-Button (WinForms-eigener UIA-Provider) | erst nach Schließen des Dialogs | **gar nicht erreichbar**: Lesen aus demselben Prozess → UIA-Timeout nach 2 s, aus einem anderen Prozess 40 s; auch der Dialog selbst ist per UIA nicht lesbar (per MSAA schon, 1 ms) |
+  | UIA `Invoke` auf nativen Win32-`BUTTON` (UIA-Proxy) | 3 ms | erreichbar |
+  | UIA `Invoke` auf WPF-Button | 5 ms (WPF führt asynchron aus) | erreichbar (23 ms) |
+  | MSAA `accDoDefaultAction` (oleacc, HWND des WinForms-Buttons, STA) | ~1 s, Dialog offen | erreichbar; der Dialog lässt sich per UIA lesen und schließen (`Invoke` auf „OK“, 4 ms) |
+  | MSAA `accDoDefaultAction` auf nativem `BUTTON` | 2 ms | erreichbar |
+  | JAB `doAccessibleActions` mit `JOptionPane` (P5) | erst nach Schließen | **jeder** weitere JAB-Aufruf blockiert ebenfalls bis dahin (globale Serialisierung der DLL) |
+
+  → Ein eigener Action-Worker mit `dispatched: true` (Plan R2) verhindert nur das Hängen des Requests; die typische Folge „Speichern
+  → Bestätigungsdialog bedienen“ ist danach bei WinForms (UIA) und Java nicht möglich, bis jemand den Dialog von Hand schließt.
+- **P3 `SendInput`:** Größe `INPUT` = 40 Byte (x64). Absolute Koordinaten (`MOUSEEVENTF_ABSOLUTE | VIRTUALDESK`): Windows rechnet
+  `pixel = ⌊n · w / 65536⌋`; `round(x · 65535 / (w − 1))` lag an einer von sieben Stellen 1 px daneben, `⌊…⌋`-Varianten öfter –
+  richtig ist `n = ⌈(x − vx) · 65536 / w⌉` (prüfen per `GetCursorPos`). Ein Batch aus Bewegen, Down und Up auf ein **Hintergrundfenster**
+  kam nach 52 ms an der exakten Stelle an **und holte das Fenster in den Vordergrund**. Doppelklick (`clicks=2`), Strg+Rechtsklick,
+  `KEYEVENTF_UNICODE` (`äöü ß € 😀 Aa1`, als `VK_PACKET`; ein Surrogatpaar erscheint kurz als halbes Zeichen bzw. U+FFFD, danach
+  korrekt) in WinForms, WPF (TestApp) und Swing (P5), `Ctrl+A` + `Delete` und `Ctrl+Shift+S` funktionieren; danach keine Taste gedrückt
+  (`GetAsyncKeyState`). **`GetLastInputInfo` zählt auch injizierte Eingaben** – nach eigenen Injektionen sieht der User „aktiv“ aus;
+  Idle-Prüfungen brauchen den Zeitstempel der letzten *physischen* Eingabe aus dem Hook. Gemischte DPI/mehrere Monitore waren nicht
+  prüfbar (manueller Test).
+- **P4 CDP-`Input.*`** (privates Edge, `--force-device-scale-factor=1.25`, `--site-per-process`): `Input.dispatchMouseEvent` in
+  CSS-Pixeln des Hauptframe-Viewports trifft exakt (`isTrusted: true`), Doppelklick (`clickCount` 1, 2) und Strg+Rechtsklick
+  (`modifiers: 2`) inklusive; ein Button in einem **cross-site-OOPIF** wird über die Session der Seite mit Hauptframe-Koordinaten
+  (Content-Box des `iframe` aus `DOM.getBoxModel` + lokale Quads der OOPIF-Session) getroffen, ebenso über die eigene Session mit
+  lokalen Koordinaten. `DOM.focus` + `Input.insertText` im **geschlossenen** Shadow-DOM (Unicode), `dispatchKeyEvent` mit
+  `commands: ["selectAll"]` + `Delete` leert, `DOM.resolveNode` + `Runtime.callFunctionOn` (`selectOption`) löst `input` und `change`
+  aus, `DOM.scrollIntoViewIfNeeded` + Klick funktioniert. Alles auch, während Edge **nicht** im Vordergrund ist (kein Fokus nötig).
+  Verdeckung im DOM: `DOM.getNodeForLocation` liefert das verdeckende Element (Prüfung `receivesEvents` wie geplant). Bestätigt §6.2.
+- **P5 JAB-Aktionen** (`WindowsAccessBridge-64.dll` aus System32): Exporte `doAccessibleActions`, `getAccessibleActions`,
+  `setTextContents`, `requestFocus`, `add/clear/selectAllAccessibleSelectionFromContext`, `getAccessibleSelectionCountFromContext`,
+  `setCaretPosition`, `selectTextRange` vorhanden. **Aktionsnamen sind lokalisiert** (`Klicken`): Die Default-Aktion ist der erste
+  Name aus `getAccessibleActions`, nie ein fester String. `setTextContents` ersetzt den Text (Unicode, auch `JPasswordField`),
+  `requestFocus` setzt den Fokus **und holt das Java-Fenster in den Vordergrund** (Nebenwirkung), `addAccessibleSelectionFromContext`
+  wählt in `JComboBox` (feuert kurz `-1`, dann den Index) und `JList` (nach `clear` ersetzend, sonst additiv); Default-Aktion einer
+  `JCheckBox` schaltet um. Modaler Dialog: siehe P2.
+
+**Vorgeschlagene Anpassungen (offen, mit dem User zu klären, bevor S19 beginnt):**
+1. *Vordergrund (E15/§5.9):* Hardware-Tastatur (`type` per Hardware, `sendKeys`) holt das Fenster per Hardware-Klick in den
+   Vordergrund, wenn es nicht schon vorn ist: bei editierbaren Zielen ein Klick ins Ziel selbst (setzt nur den Caret), sonst ein Klick auf
+   die UIA-Titelleiste (`TitleBar`) des Top-Level-Fensters, wenn vorhanden, sichtbar und unverdeckt; sonst `ActionFailed foregroundDenied`.
+   `SetForegroundWindow` bleibt erster (meist erfolgloser) Versuch. `action.focus` bleibt rein semantisch.
+2. *Moduswahl (E11) und R2:* `auto` vermeidet Wege, die den Zielprozess bzw. die Bridge blockieren können: UIA-Elemente des
+   Frameworks `WinForm` mit eigenem HWND → MSAA `accDoDefaultAction` über oleacc (Methode `uia.msaaDefaultAction`), ohne HWND →
+   Hardware-Klick; Java-Klicks in `auto` → Hardware-Klick, wenn sichtbar und unverdeckt, sonst Default-Aktion mit Warnung. Explizites
+   `mode: semantic` nutzt weiterhin UIA `Invoke` bzw. `doAccessibleActions`; kehrt der Aufruf nicht in 1 s zurück, kommt
+   `dispatched: true` mit der Warnung `TargetBusy` („UIA/Java für diesen Prozess bzw. alle JVMs bis zum Ende der Aktion nicht
+   erreichbar“).
+3. *Kleinere Präzisierungen (ohne Designänderung):* Normierung `⌈x · 65536 / w⌉`; Idle-Prüfung über den Hook-Zeitstempel statt
+   `GetLastInputInfo`; JAB-Default-Aktion über `getAccessibleActions`; Nebenwirkung von Java-`requestFocus` dokumentieren.
