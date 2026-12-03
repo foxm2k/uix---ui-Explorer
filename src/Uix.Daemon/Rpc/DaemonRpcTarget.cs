@@ -549,6 +549,10 @@ internal sealed class DaemonRpcTarget(ClientSession session, DaemonServer server
                     ErrorData = new ActionErrorData { Reason = ex.Reason, Partial = ex.Partial ? true : null },
                 };
             }
+            catch (PickerBusyException ex)
+            {
+                throw new LocalRpcException(ex.Message) { ErrorCode = UixErrorCodes.PickerBusy };
+            }
             catch (SelectorSyntaxException ex)
             {
                 throw new LocalRpcException(ex.Message)

@@ -4,6 +4,7 @@ using Uix.Core.Actions;
 using Uix.Core.Drivers;
 using Uix.Core.Selectors;
 using Uix.Daemon.Elements;
+using Uix.Daemon.Picker;
 using Uix.Daemon.Selectors;
 using Uix.Protocol;
 using Uix.Protocol.Dtos;
@@ -54,24 +55,28 @@ public sealed class ActionRejectedException(GuardVerdict verdict) : Exception(ve
     public GuardVerdict Verdict { get; } = verdict;
 }
 
-/// <summary>The action started but could not be completed (→ <c>ActionFailed</c>, -32012).</summary>
-public sealed class ActionFailedException(string reason, string message, bool partial = false) : Exception(message)
+/// <summary>Shows the 500-ms action highlight (<c>uix · click</c>, SPEC-PHASE4 §3.8) without blocking or taking input.</summary>
+public interface IActionFlash
 {
-    public string Reason { get; } = reason;
-
-    public bool Partial { get; } = partial;
+    void Flash(NodeBounds bounds, string label);
 }
+
+/// <summary>What executors may use (handed to <see cref="ActionComposition.ExecutorFactory"/>).</summary>
+/// <param name="PickerActive">A pick is running (hardware input must not run meanwhile, CLAUDE.md invariant 20).</param>
+public sealed record ActionRuntime(ActionPolicy Policy, IActionPlatform Platform, IReadOnlyList<IActionableDriver> Drivers, IDaemonLog Log, Func<bool> PickerActive);
 
 /// <summary>What the composition root hands the action service.</summary>
 /// <param name="Drivers">State readers per tech (S19: UIA).</param>
 /// <param name="ExecutorFactory">Called once, and only if the policy enables actions.</param>
 /// <param name="Clock">Time source of the waiter (tests: a manual clock); <c>null</c> = real time.</param>
+/// <param name="Flash">The action highlight; <c>null</c> = none (tests without overlays).</param>
 public sealed record ActionComposition(
     ActionPolicy Policy,
     IActionPlatform? Platform = null,
     IReadOnlyList<IActionableDriver>? Drivers = null,
-    Func<IActionExecutors>? ExecutorFactory = null,
-    Func<IActionClock>? Clock = null)
+    Func<ActionRuntime, IActionExecutors>? ExecutorFactory = null,
+    Func<IActionClock>? Clock = null,
+    IActionFlash? Flash = null)
 {
     public static ActionComposition ReadOnly { get; } = new(ActionPolicy.Disabled);
 }
@@ -90,8 +95,10 @@ public sealed class ActionService : IDisposable
     private readonly Dictionary<string, IActionableDriver> _drivers;
     private readonly IActionExecutors? _executors;
     private readonly Func<IActionClock> _clock;
+    private readonly Func<bool> _pickerActive;
+    private readonly IActionFlash? _flash;
 
-    public ActionService(ActionComposition composition, IElementService elements, IDaemonLog log, int? daemonProcessId = null)
+    public ActionService(ActionComposition composition, IElementService elements, IDaemonLog log, int? daemonProcessId = null, Func<bool>? pickerActive = null)
     {
         ArgumentNullException.ThrowIfNull(composition);
         _elements = elements ?? throw new ArgumentNullException(nameof(elements));
@@ -108,8 +115,13 @@ public sealed class ActionService : IDisposable
         _clock = composition.Clock ?? (() => new SystemActionClock());
         Audit = new ActionAudit(Policy.Audit, log);
 
+        _pickerActive = pickerActive ?? (() => false);
+        _flash = composition.Flash;
+
         // Default-deny: a read-only daemon has no executors at all (AK-G1).
-        _executors = Policy.Enabled ? composition.ExecutorFactory?.Invoke() : null;
+        _executors = Policy.Enabled
+            ? composition.ExecutorFactory?.Invoke(new ActionRuntime(Policy, _platform!, [.. _drivers.Values], log, _pickerActive))
+            : null;
     }
 
     public ActionPolicy Policy { get; }
@@ -121,7 +133,11 @@ public sealed class ActionService : IDisposable
 
     public ActionPolicyInfo PolicyInfo => Policy.ToInfo();
 
-    public void Dispose() => Audit.Dispose();
+    public void Dispose()
+    {
+        (_executors as IDisposable)?.Dispose();
+        Audit.Dispose();
+    }
 
     /// <exception cref="ActionRejectedException">The guard refused (not for dry runs, which report it in <c>policy</c>).</exception>
     /// <exception cref="ActionNotActionableException">No single actionable target within the timeout.</exception>
@@ -138,6 +154,7 @@ public sealed class ActionService : IDisposable
         Outcome? final = null;
         NodeSummary? target = null;
         ActionPlan? planned = null;
+        string? activation = null;
         try
         {
             // 1, 2 and 9 do not depend on the target. A real run stops at once; a dry run reports the first violation.
@@ -196,8 +213,21 @@ public sealed class ActionService : IDisposable
                     wait.Waited, 1);
             }
 
+            // Guard step 10 (SPEC-PHASE4 §3.4): no hardware input while a pick runs; the hardware executor checks the rest
+            // (locked desktop, foreground, hit test) right before its batches.
+            if (planned.Mode == CoreActionMode.Hardware && _pickerActive())
+            {
+                throw new PickerBusyException("A pick is running; hardware actions are not possible until it ends.");
+            }
+
+            if (Policy.Flash && _flash is not null && wait.Node.Bounds is { IsEmpty: false } bounds)
+            {
+                _flash.Flash(bounds, $"uix \u00b7 {ActionPlanner.Name(request.Kind)}");
+            }
+
             // Exactly one dispatch; no retry and no mode change after it (invariant 17).
             var execution = await executor.ExecuteAsync(wait.Node, request, planned, cancellationToken).ConfigureAwait(false);
+            activation = execution.Activation;
             var warnings = new List<string>(execution.Warnings ?? []);
             if (execution.Dispatched && !warnings.Contains("TargetBusy"))
             {
@@ -231,7 +261,13 @@ public sealed class ActionService : IDisposable
         }
         catch (ActionFailedException ex)
         {
+            activation ??= ex.Activation;
             final = new Outcome("failed", UixErrorCodes.ActionFailed, ex.Reason, null, null);
+            throw;
+        }
+        catch (PickerBusyException)
+        {
+            final = new Outcome("failed", UixErrorCodes.PickerBusy, "pickerActive", null, null);
             throw;
         }
         catch (OperationCanceledException)
@@ -267,7 +303,7 @@ public sealed class ActionService : IDisposable
         finally
         {
             var outcome = final!;
-            WriteAudit(caller, call, target, planned, outcome, sensitivity.Value, watch);
+            WriteAudit(caller, call, target, planned, outcome, sensitivity.Value, watch, activation);
             _log.Info($"{call.Method} (client #{caller.SessionId}{(call.DryRun ? ", dry run" : "")}): {outcome.Name}" +
                       $"{(outcome.Reason is { } r ? $" ({r})" : "")}{(planned is { } p ? $" via {p.Method}" : "")}" +
                       $"{(target is { } t ? $" on {t.Role} '{Cut(t.Name)}' in {t.Process ?? "?"}" : "")} after {watch.ElapsedMilliseconds} ms");
@@ -373,7 +409,7 @@ public sealed class ActionService : IDisposable
             .ConfigureAwait(false);
     }
 
-    private void WriteAudit(ActionCaller caller, ActionCall call, NodeSummary? target, ActionPlan? plan, Outcome outcome, bool sensitive, Stopwatch watch)
+    private void WriteAudit(ActionCaller caller, ActionCall call, NodeSummary? target, ActionPlan? plan, Outcome outcome, bool sensitive, Stopwatch watch, string? activation)
     {
         var request = call.Request;
         string? text = null;
@@ -407,6 +443,7 @@ public sealed class ActionService : IDisposable
             Keys = request.Keys?.ToString(),
             Item = request.ItemText ?? (request.ItemNth is { } nth ? "#" + nth : null),
             WaitedMs = outcome.WaitedMs,
+            Activation = activation,
             DurationMs = (int)Math.Min(int.MaxValue, watch.ElapsedMilliseconds),
         });
     }

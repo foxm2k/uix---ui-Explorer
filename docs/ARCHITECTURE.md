@@ -1,5 +1,5 @@
 # Architektur – Uix
-Status: v1.3 · 2026-12-03 · Phase 2 und 3 umgesetzt, Phase 4 läuft (S19 umgesetzt, S20–S23 geplant) · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`,
+Status: v1.4 · 2026-12-03 · Phase 2 und 3 umgesetzt, Phase 4 läuft (S19 und S20 umgesetzt, S21–S23 geplant) · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`,
 `docs/SPEC-PHASE3.md` und `docs/SPEC-PHASE4.md` (das *Was*) um das *Wie*
 
 ## 1. Überblick
@@ -85,10 +85,12 @@ TestApp `Uix.TestApp.Msaa` (rohes Win32-Fenster mit eigenem `IAccessible`/IA2 pe
 
 **Ab S19 (Phase 4, `docs/SPEC-PHASE4.md`, §15):** `Uix.Core/Actions` (Wait-Engine `ActionWaiter`, Prüfregeln, `KeyChordParser`,
 `IActionableDriver`, Uhr-Abstraktion; plattformneutral), `Uix.Daemon/Actions` (`ActionService`, `ActionGuard`, `ActionPolicy`,
-`ProtectedProcesses`, `ActionAudit`), ab S20 `Uix.Platform.Windows/Input` (`InputInjector` über `SendInput`, `KeyboardMap`,
-`ForegroundControl`, `UserInputWatch`) und Aktions-Ausführer pro Treiber (`UiaActions`, ab S21 `CdpActions`, `MsaaActions`,
-`JavaActions`). Testtreiber `FakeActionDriver` in `tests/Shared/Core` (veränderlicher Zustand, manuelle Uhr), `FakeInputInjector`
-ab S20.
+`ProtectedProcesses`, `ActionAudit`, ab S20 `HardwareExecutor`), ab S20 `Uix.Platform.Windows/Input` (`InputInjector` über
+`SendInput`, `InputBatches`, `KeyboardMap`, `ForegroundControl`, `UserInputWatch`), `Uix.Platform.Windows/Threading/ActionWorkers`,
+`Uix.Daemon/Windows` (`WindowsActionExecutors`, `WindowsHardwarePlatform`, `WindowsActionFlash`) und Aktions-Ausführer pro Treiber
+(`UiaActionExecutor`, `Uix.Driver.Msaa/Actions` für D2, ab S21 CDP-, MSAA- und Java-Aktionen). Testtreiber `FakeActionDriver` in
+`tests/Shared/Core` (veränderlicher Zustand, manuelle Uhr); ab S20 ein aufzeichnender `IHardwarePlatform`-Fake in
+`HardwareExecutorTests` (Batches, gedrückte Tasten, Cursor, Vordergrund, Textfeld).
 
 **Abhängigkeitsrichtung:** `Core` ← `Driver.Uia` ← `Daemon`; `Driver.Uia` → `Platform.Windows` (Prozessnamen, Geometrie) und
 `Daemon` → `Platform.Windows` (Overlay, Hooks); `Protocol` wird von `Daemon` und `Client` genutzt.
@@ -477,7 +479,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S17 Java Access Bridge** | `Uix.Driver.Java` hinter `IJabApi`, Message-Loop-Thread, Claims für `SunAwt*`, DPI-Kalibrierung, Diagnosen | `FakeJab` (mit Leck-Zählung), Swing-TestApp per `javac` (übersprungen ohne JDK), `-Dsun.java2d.uiScale=1.5`; AK-J1, AK-J2 |
 | ✅ | **S18 Multi-Tech-Inspector & Abschluss** | Badges, „Inspect with …“, `attr.*`/`exists` im Panel, CDP-Alternative im Generator, MCP-Hilfe, Python, Phase-3-AKs | Vitest, Inspector-Desktop, MCP- und Python-Tests; AK-X1 |
 | ✅ | **S19 Sicherheit, Auto-Wait, Protokoll (Phase 4)** | `ActionPolicy` (config/CLI), `ActionGuard` (Default-Deny, Client-/Ziel-IL, `blocked`/`guarded`, Allowlist ∩ `processScope`, sensible Eingabe, Chords), `ActionAudit` mit Redaction, `ActionWaiter` + `KeyChordParser` in Core (test-first), `action.*`-DTOs, Capability `actions`, `hello.actionPolicy`, Fehlercodes -32009…-32012, Schema-Export TS + Python, `ActionService` mit `FakeActionDriver`, UIA-Zustandslesen für `dryRun`, `uix daemon --allow-actions/--allow-process/--policy/--replace/--exit-with/--pipe` | Core-, Daemon-, Contract-Tests, Desktop-`dryRun` gegen WPF; AK-G1…G3, AK-W1 (Fake) |
-| ⬜ | **S20 UIA-Aktionen & Win32-Input** | UIA-Patterns auf Action-Workern, `InputInjector`/`KeyboardMap`/`ForegroundControl`/`UserInputWatch`, Moduswahl, UIPI, Cursor-Restore, Flash; TestApps mit Action-Log, verzögerten/bewegten/verdeckten Elementen, PasswordBox, ComboBox, Modaldialog | Desktop (semantisch), `Category=Input` mit `UIX_TEST_INPUT=1`; AK-U1, AK-H1, AK-W1 |
+| ✅ | **S20 UIA-Aktionen & Win32-Input** | UIA-Patterns auf Action-Workern, `InputInjector`/`KeyboardMap`/`ForegroundControl`/`UserInputWatch`, Moduswahl, UIPI, Cursor-Restore, Flash; TestApps mit Action-Log, verzögerten/bewegten/verdeckten Elementen, PasswordBox, ComboBox, Modaldialog | Desktop (semantisch), `Category=Input` mit `UIX_TEST_INPUT=1`; AK-U1, AK-H1, AK-W1 |
 | ⬜ | **S21 Multi-Tech-Aktionen** (ggf. S21a CDP, S21b MSAA + Java) | CDP-Aktionsstufe mit Freigabe und Funktionskatalog, MSAA `accDoDefaultAction`/`accSelect`/`put_accValue`, JAB-Aktionen hinter `IJabApi`; Action-Logs in Web-, MSAA- und Swing-TestApp | Fake-Browser/FakeJab/Desktop; AK-C4, AK-MS2, AK-J3 |
 | ⬜ | **S22 CLI, Python, MCP** | `uix click/type/send-keys/invoke/select/focus`, Python-Ergonomie und Exceptions, `uix.pytest`-Fixture, `uix mcp --allow-actions` mit `processScope` | CLI-, Python-, MCP-Tests; AK-P3, AK-MC1 |
 | ⬜ | **S23 Inspector-Sandbox & Abschluss** | „Test Action“-Leiste mit Dry-Run, Read-only-Status, Cross-Tech-Akzeptanz, Review, Doku | Vitest, Inspector-Desktop; AK-I1, AK-T3 |
@@ -504,6 +506,38 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   Autostart und Standard-Daemon bleiben read-only, die Policy steht nur beim Start fest. Höchstens eine Ausführung pro Aufruf, nie bei
   Mehrdeutigkeit. Kein getippter Text in Logs/Fehlern. Hardware-Input-Tests nur mit `UIX_TEST_INPUT=1` und Ankündigung; Daemons mit
   Aktionen in Tests nur auf privater Pipe mit `--exit-with`. Keine neuen NuGet-Abhängigkeiten.
+
+### Übergabe (Stand nach S20 · 2026-12-03)
+- **Stand:** S20 (UIA-Aktionen und Win32-Hardware-Input; `docs/SPEC-PHASE4.md` §5.2–§5.9, AK-U1, AK-W1 echt, AK-H1) ist fertig.
+  Details in §15.3.
+- **Tests:** Clean-Build ohne Warnungen; `SchemaExport --check` aktuell (keine Protokolländerung); Web lint/test (266)/build grün;
+  Unit/Contract 1254 grün (nach dem Review); Desktop sequenziell 261 ohne `UIX_TEST_INPUT`: 254 grün, übersprungen die 4
+  `Category=Input`-Tests (wie vorgesehen) und 3 CDP-Tests, weil ein Fenster des Users über dem Test-Edge lag („Another window covers
+  the Edge window“, Umgebung, wie nach S19); nach den Review-Fixes `CliActionDesktopTests` (8) und `ActionDryRunDesktopTests` erneut
+  grün. Review-Agent gegen `CLAUDE.md`/SPEC-PHASE4: 9 Funde, behoben bzw. als Abweichung dokumentiert (§15.3 „Review“).
+  AK-H1 mit `UIX_TEST_INPUT=1` nach Go des Users: `CliHardwareInputTests` 4/4 grün (30 s, keine Nutzereingabe, keine TestApp übrig).
+- **Neu:** `Uix.Platform.Windows/Input` (`NativeInput`, `InputBatches`, `KeyboardMap`, `InputInjector` + `InputThread`,
+  `ForegroundControl`, `KeyboardState`, `UserInputWatch`), `Threading/ActionWorkers`, `UiaActionExecutor`,
+  `Uix.Driver.Msaa/Actions/MsaaWindowDefaultAction`, `HardwareExecutor`, `Uix.Daemon/Windows/Windows{ActionExecutors,
+  HardwarePlatform,ActionFlash}`, `ActionRuntime`/`IActionFlash`/`IActionTargetControl`, `ActionExecution.Activation`,
+  `ActionFailedException` (jetzt in Core, mit `Partial`/`Activation`), TestApp-Fenster `--actions`, Tests `InputBatchesTests`,
+  `ActionWorkersTests`, `HardwareExecutorTests`, `CliActionDesktopTests`, `CliHardwareInputTests` (+ `ActionTestSupport`).
+- **Entscheidungen S20:**
+  - (a) Explizites `mode: semantic` auf WinForms plant `uia.invoke` statt `uia.msaaDefaultAction` (D2 wörtlich: der Client wählt den
+    blockierenden UIA-Weg bewusst; `auto` bleibt bei MSAA).
+  - (b) Cursor-Restore per injizierter Bewegung statt `SetCursorPos` (Hooks sollen ihn nie für physische Eingabe halten).
+  - (c) Gehaltene Modifier des Users zählen nur vor dem ersten Batch als `userInput` (danach kann `GetAsyncKeyState` kurz noch die
+    eigenen losgelassenen Modifier zeigen); später greift der Hook.
+  - (d) Hooks des Wächters hängen nur während einer Hardware-Aktion (auf dem Win32-UI-Thread des Daemons).
+- **Offen / zu klären:**
+  1. **Vordergrund bei UIA-Patterns (geklärt):** Windows holt bei jeder UIA-Pattern-Methode das Fenster der Ziel-App nach vorn
+     (§15.3 Befund). Vom User entschieden: AK-U1 in SPEC-PHASE4 präzisiert („Cursor unverändert, keine fremde App vorn, die Ziel-App
+     darf nach vorn kommen“).
+  2. Für S21: CDP-Aktionsstufe (`CdpActionGrant`, Funktionskatalog), MSAA `accSelect`/`put_accValue` (Ausnahmeliste im
+     `MsaaReadOnlyContractTests` erweitern), JAB-Aktionen; `IActionExecutors.Semantic(tech)` und `HardwareExecutor` (Zustandsleser pro
+     Tech, `IActionTargetControl` pro Tech) sind darauf vorbereitet.
+  3. Python-`repr` der generierten `TypeParams` enthält weiterhin den Text (S22).
+  4. Zwei kleine Abweichungen von SPEC-PHASE4 §6.1/§5.9 (§15.3 „Bewusste Abweichungen“) – bestätigen oder SPEC anpassen.
 
 ### Übergabe (Stand nach S19 · 2026-12-03)
 - **Stand:** S19 (Sicherheitsmodell, Auto-Wait, Protokoll; `docs/SPEC-PHASE4.md` §3, §4, §5.8, §7, AK-G1…G3, AK-W1 gegen Fakes) ist
@@ -1589,3 +1623,70 @@ Hardware-Teile nur gegen eigene Testfenster, mit Idle-Prüfung und Low-Level-Hoo
 - **Audit:** `ActionAudit` schreibt JSON Lines unter einem Lock, rotiert nach `maxSizeMb` (`.1` … `.keep`), meldet Schreibfehler einmal
   ins Daemon-Log und lässt die Aktion nie scheitern. `text` ist `<redacted N chars>`, außer bei `audit.logText` und nicht sensiblem
   Ziel.
+
+### 15.3 Umsetzung S20 (UIA-Aktionen, Win32-Hardware-Input)
+- **Komposition:** `ActionComposition.ExecutorFactory` ist `Func<ActionRuntime, IActionExecutors>` (`ActionRuntime`: Policy,
+  Plattform, Zustandsleser, Log, `PickerActive`) und wird nur bei `Policy.Enabled` aufgerufen. Der `DaemonHost` registriert
+  `WindowsActionExecutors` (`Uix.Daemon/Windows`): semantisch `UiaActionExecutor` (mit `MsaaWindowDefaultAction.Run` für D2),
+  Hardware `HardwareExecutor` über `WindowsHardwarePlatform`. `IActionFlash` = `WindowsActionFlash`: eigene `HighlightOverlay`-
+  Instanz (grün, 2 DIP, Label `uix · click` …), 500 ms, fire-and-forget, nie im Weg (`WS_DISABLED`, nicht im Screenshot); erzeugt
+  erst beim ersten Flash. `ActionService` prüft vor einem Hardware-Dispatch den Picker (`PickerBusy`, Guard-Schritt 10) und schreibt
+  `activation` ins Audit.
+- **Action-Threads** (`Uix.Platform.Windows/Threading/ActionWorkers`): pro Aktion ein eigener Thread (UIA: MTA, MSAA: STA), nie die
+  Lane. Phase 1 bis zum Dispatch (`DispatchGate.Begin`) mit Frist 5 s und Abbruch – wer aufgibt, verhindert den Dispatch
+  (`Begin` wirft); Phase 2 bis zur Rückkehr ≤ 1 s, sonst `dispatched: true` + `TargetBusy` (der Thread bleibt im Ziel hängen, wird
+  nicht abgebrochen); Phase 3 Verifikation ≤ 2 s. Höchstens 4 hängende Threads (`ActionWorkersBusyException` → `driverError`).
+- **UIA semantisch** (`UiaActionExecutor`): `click`/`invoke` nach der geplanten Methode (`Invoke`, `Toggle`, `SelectionItem.Select`,
+  `ExpandCollapse`, `LegacyIAccessible.DoDefaultAction`, vorher `ScrollItem.ScrollIntoView` wenn vorhanden), `type` per
+  `Value.SetValue` (anhängen = alter Wert + Text, Verifikation außer bei Passwortfeldern), `focus` per `SetFocus` + `HasKeyboardFocus`,
+  `select` auf Einträgen direkt, auf Containern über `ItemContainer.FindItemByProperty` (exakter Name) bzw. den n-ten auswählbaren
+  Eintrag, `VirtualizedItem.Realize`, ggf. Aufklappen (danach wieder zu), `Select`/`AddToSelection`, Verifikation über
+  `IsSelected`. Fehler: `UIA_E_ELEMENTNOTENABLED` → `notEnabled`, fehlendes Pattern → `unsupported`, Eintrag fehlt → `notFound`.
+  Zusätzlich `IActionTargetControl` für den Hardware-Weg (Scrollen, Fokus, Wert lesen, tote Caption-Punkte: UIA-`TitleBar`, Punkte
+  bei 50/35/65/20/80 % der Breite, `WM_NCHITTEST == HTCAPTION`, Wurzelfenster unter dem Punkt = Ziel, UIA-Hit-Test = `TitleBar`).
+- **D2:** `uia.msaaDefaultAction` (WinForms mit eigenem HWND und Default-Aktion) ruft `accDoDefaultAction(CHILDID_SELF)` über
+  `AccessibleObjectFromWindow(OBJID_CLIENT)` auf einem eigenen STA-Thread (`Uix.Driver.Msaa/Actions/MsaaWindowDefaultAction`, einzige
+  Ausnahme im Read-only-Vertragstest). Ein **explizites** `mode: semantic` plant für WinForms `uia.invoke` (`MayBlock`), damit der Client
+  den UIA-Weg bewusst wählen kann (Probe P2: `dispatched` + `TargetBusy`).
+- **Hardware** (`HardwareExecutor`, daemonweit per Semaphor serialisiert): Picker/`desktopLocked` → Zustand lesen → UIPI (Element- und
+  Fensterprozess ≤ Daemon-IL, sonst `AccessDenied` vor jedem Senden) → ggf. scrollen → Hook-Wächter (`UserInputWatch` auf dem
+  Win32-UI-Thread, nur während der Aktion) → Aktion. Vor **jedem** Batch: Abbruch, Picker, physische Eingabe seit Start
+  (`userInput`), beim ersten Batch auch gehaltene Modifier; ein Klick = ein Batch direkt nach erneuter Stabilitäts- (50 ms),
+  Sichtbarkeits- und Hit-Test-Prüfung. Teilweise eingefügte Batches und Exceptions aus `SendInput` lassen sofort alles los, was der
+  Batch gedrückt haben könnte. Tastatur: D1 (schon vorn → `SetForegroundWindow` → Klick ins editierbare Ziel → tote Caption-Fläche →
+  `foregroundDenied`), Fokus per UIA (außer nach Klick ins Ziel), `replace` = `Ctrl+A`, `Delete` (bei lesbarem, nicht sensiblem Ziel
+  geprüft, dass es leer ist), sonst `Ctrl+End`; Text in Häppchen ≤ 32, vor jedem Häppchen muss der Zielprozess vorn sein. Cursor-
+  Restore als injizierte absolute Bewegung (nicht `SetCursorPos`, damit Hooks sie nicht für physisch halten). Nach einem Klick ohne
+  Zielprozess im Vordergrund Warnung `ForegroundChanged`. `SendInput` läuft auf dem Thread `Uix.Input` (`InputThread`).
+- **Input-Bausteine** (`Uix.Platform.Windows/Input`, CsWin32): `NativeInput` (Spiegel von `INPUT`, `ToString` ohne Zeichen),
+  `InputBatches` (Klick, Chord, Text, Häppchen, `ReleasesAfter`, Normierung), `KeyboardMap` (genau die Tasten der Grammatik,
+  Navigationstasten als Extended Keys, keine Win-/Shell-Tasten), `InputInjector`, `ForegroundControl`, `KeyboardState`,
+  `UserInputWatch` (ignoriert `LLMHF_INJECTED`/`LLKHF_INJECTED`, auch `LOWER_IL_INJECTED`).
+- **Befund (S20, 2026-12-03):** Eine UIA-Pattern-Methode (`Invoke`, `Toggle`, `SelectionItem.Select`, `Value.SetValue`; WPF und WinForms)
+  lässt Windows das **Fenster der Ziel-App** in den Vordergrund holen, auch wenn der Aufrufer im Hintergrund läuft und der User nur
+  20 s inaktiv war – ebenso mit einem einfachen `System.Windows.Automation`-Client (PowerShell), also kein Uix-Effekt. Die MSAA-Default-
+  Aktion tut das nicht. Uix ruft im semantischen Modus nie `SetForegroundWindow`. AK-U1 ist deshalb so abgesichert: Cursor unverändert,
+  **keine fremde** App kommt nach vorn; das Ziel selbst darf. (Widerspricht P1 für `SetFocus` aus einem Hintergrundprozess nicht: dort
+  ging es um *fremde* Aktivierung durch den Aufrufer.) Vom User so freigegeben; AK-U1 in SPEC-PHASE4 entsprechend präzisiert.
+- **Weitere Beobachtung:** Während eine semantische UIA-`Invoke` in WinForms hinter einem Modaldialog hängt, braucht die erste
+  desktopweite Suche (`window[process=…] >> …` auf eine andere App) einmal ~3 s (UIA-Timeout beim Lesen der blockierten WinForms-
+  Fenster), danach ist sie wieder schnell – vorhandene Hänger-Behandlung der Lanes.
+- **Review (S20):** Nach einem Klick bzw. getippten Tasten wird nicht sofort gelesen: `SendInput` kehrt zurück, bevor das Ziel die
+  Eingabe verarbeitet hat, und ein UIA-Lesen (gesendete Nachricht) kann die Tasten in der Eingabe-Queue überholen. Vordergrund, Cursor
+  und Feldinhalt werden deshalb bis `SettleTimeout` (500 ms) gepollt; Verifikations-Lesungen laufen mit eigener Frist
+  (`ReadTimeout` 2 s) statt mit dem Abbruch-Token, ein nicht lesbares Feld heißt „nicht verifiziert“. Jede Exception nach dem ersten
+  eingefügten Batch wird zu `ActionFailed` (`cancelled`/`driverError`) mit `partial: true` und `activation`. Der Aktivierungsklick ins
+  Ziel durchläuft dieselbe Stabilitäts-/Hit-Test-Prüfung wie jeder Klick; `activation` steht erst nach dem gesendeten Klick fest; nach
+  physischer Nutzereingabe kein Cursor-Restore. Semantisch: Das Nachlesen nach einem zurückgekehrten Dispatch (Wert, Fokus,
+  `IsSelected`) macht nie einen Fehler, sondern `verified: null`; die MSAA-Default-Aktion prüft Objekt und Default-Aktion **vor**
+  `DispatchGate.Begin` (fehlt sie → `NotActionable unsupported`, nichts ausgeführt). Test-Daemons in Desktop-Tests ohne
+  `Category=Input` laufen mit `--no-hardware` (Hardware nur für `dryRun`-Fälle per `StartWithHardwareAsync`).
+- **Bewusste Abweichungen (zur Klärung, siehe Übergabe):** (1) SPEC §6.1: Meldet UIA beim Dispatch `ElementNotEnabled` bzw.
+  `ElementNotAvailable`, kommt sofort `NotActionable notEnabled` bzw. `ElementStale` – kein erneutes Warten/Auflösen im Ausführer (der
+  Waiter hat unmittelbar davor „aktiviert“/„vorhanden“ festgestellt; ein Retry nach begonnenem Dispatch widerspräche Invariante 17).
+  (2) SPEC §5.9 „Vordergrund vor dem Klick“: Für Zeigeraktionen ersetzt der Hit-Test (Wurzelfenster unter dem Punkt gehört dem
+  Zielprozess, UIA-Hit-Test trifft das Element) die Vordergrundprüfung – ein Klick darf ein Hintergrundfenster treffen (er holt es nach
+  vorn, P3); nur Tastatur-Batches verlangen den Zielprozess im Vordergrund.
+- **TestApps:** WPF und WinForms mit `--actions [--action-log PATH]` (eigenes Fenster, das Hauptfenster bleibt unverändert), WPF
+  `--delay-ms N` (Arm-Buttons für verzögertes Aktivieren/Erscheinen, Bewegung, Verdeckung), WinForms `--dialog-autoclose-ms N`
+  (Modaldialog „Uix Dialog“). Das Action-Log enthält nie getippten Text, nur Längen.

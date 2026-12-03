@@ -61,6 +61,9 @@ public sealed record ActionAuditEntry
 
     public int? WaitedMs { get; init; }
 
+    /// <summary>Hardware keyboard actions: how the target window came to the front (<c>setForeground</c>, <c>click</c>, <c>titleBar</c>).</summary>
+    public string? Activation { get; init; }
+
     public required int DurationMs { get; init; }
 
     public static string Redacted(string text) => $"<redacted {text.Length.ToString(CultureInfo.InvariantCulture)} chars>";

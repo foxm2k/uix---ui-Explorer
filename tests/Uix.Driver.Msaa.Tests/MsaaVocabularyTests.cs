@@ -181,7 +181,8 @@ public sealed class MsaaOptionsTests : IDisposable
 
 /// <summary>
 /// CLAUDE.md invariant 8 as a contract: the driver only calls getters. The methods that change the target are declared in the IA2
-/// IDL transcription (vtable layout) but never called anywhere in the product code.
+/// IDL transcription (vtable layout) and called only by the action executors (Phase 4), which a read-only daemon never creates –
+/// never on a read path.
 /// </summary>
 public sealed partial class MsaaReadOnlyContractTests
 {
@@ -193,7 +194,8 @@ public sealed partial class MsaaReadOnlyContractTests
         var scanned = 0;
         foreach (var file in Directory.EnumerateFiles(src, "*.cs", SearchOption.AllDirectories)
                      .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
-                     .Where(f => !f.EndsWith("Ia2Interfaces.cs", StringComparison.Ordinal)))
+                     .Where(f => !f.EndsWith("Ia2Interfaces.cs", StringComparison.Ordinal))
+                     .Where(f => !ActionExecutorFiles.Contains(Path.GetRelativePath(src, f).Replace(Path.DirectorySeparatorChar, '/'))))
         {
             scanned++;
             var text = File.ReadAllText(file);
@@ -204,8 +206,12 @@ public sealed partial class MsaaReadOnlyContractTests
         }
 
         Assert.True(scanned > 50);
+        Assert.All(ActionExecutorFiles, f => Assert.True(File.Exists(Path.Combine(src, f)), f));
         Assert.True(offenders.Count == 0, "Calls that change an MSAA/IA2 target:" + Environment.NewLine + string.Join(Environment.NewLine, offenders));
     }
+
+    /// <summary>The only product files allowed to change an MSAA target: action executors (S20: the WinForms default action, D2).</summary>
+    private static readonly string[] ActionExecutorFiles = ["Uix.Driver.Msaa/Actions/MsaaWindowDefaultAction.cs"];
 
     [Fact]
     public void The_scan_finds_mutating_calls()

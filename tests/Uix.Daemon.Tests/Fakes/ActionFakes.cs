@@ -77,7 +77,7 @@ internal sealed class ActionHarness : IAsyncDisposable
             Platform,
             [Driver],
             withExecutors
-                ? () =>
+                ? _ =>
                 {
                     Interlocked.Increment(ref _factoryCalls);
                     return new FakeExecutors(Driver);

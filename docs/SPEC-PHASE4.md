@@ -1,5 +1,5 @@
 # SPEC – Uix Phase 4 (Aktionen, Auto-Waiting, Sicherheitsmodell)
-Status: v0.3 · 2026-12-03 · Planung freigegeben, Probes P1–P5 eingearbeitet (D1 Vordergrund, D2 Moduswahl), S19 umgesetzt, S20–S23 offen · verbindlich für Phase 4, ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`
+Status: v0.4 · 2026-12-03 · Planung freigegeben, Probes P1–P5 eingearbeitet (D1 Vordergrund, D2 Moduswahl), S19 und S20 umgesetzt (AK-U1 präzisiert), S21–S23 offen · verbindlich für Phase 4, ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`
 und `docs/SPEC-PHASE3.md`. Bei Widerspruch gilt für Phase-4-Themen dieses Dokument; alles, was hier nicht geändert wird, gilt unverändert
 aus den drei anderen.
 
@@ -517,8 +517,11 @@ uix daemon --allow-actions --allow-process EXE… [--policy DATEI] [--no-hardwar
 - **AK-W1 Auto-Wait (S19 gegen Fakes, S20 echt):** verzögert aktiviertes Ziel wird erst danach ausgeführt; erscheinendes Element wird
   abgewartet; bewegtes Element wartet auf Stabilität; zwei Treffer → `ambiguous` nach ~500 ms, nichts ausgeführt; Verdeckung →
   `occluded`; `$/cancelRequest` → Rückkehr ≤ 100 ms, nichts ausgeführt; `timeoutMs: 0` prüft genau einmal.
-- **AK-U1 UIA semantisch (S20):** click/invoke/toggle/select/expand/type/focus gegen WPF und WinForms, ohne dass sich Cursor-Position
-  oder Vordergrundfenster ändern; ein `Invoke`, das einen modalen Dialog öffnet, liefert `dispatched: true`, und die Lane bleibt lesbar.
+- **AK-U1 UIA semantisch (S20):** click/invoke/toggle/select/expand/type/focus gegen WPF und WinForms, ohne dass sich die
+  Cursor-Position ändert und ohne dass eine **fremde** App in den Vordergrund kommt; das Fenster der Ziel-App selbst darf nach vorn
+  kommen (Windows aktiviert es bei UIA-Pattern-Aufrufen auch für Hintergrund-Clients, S20-Befund, `docs/ARCHITECTURE.md` §15.3; Uix
+  ruft im semantischen Modus nie `SetForegroundWindow`); ein `Invoke`, das einen modalen Dialog öffnet, liefert `dispatched: true`,
+  und die Lane bleibt lesbar.
 - **AK-H1 Hardware (S20, `UIX_TEST_INPUT=1`):** Klick, Doppel- und Rechtsklick mit Modifiern, Unicode-`type` (`äöü ß € 😀`) und Chords,
   geprüft über das Action-Log der TestApp; danach ist keine Taste gedrückt und der Cursor zurückgesetzt; physische Eingabe bricht ab.
 - **AK-C4 CDP (S21):** click/type/select/focus/sendKeys auf der Web-TestApp inklusive Shadow-DOM und OOPIF; ein read-only-Daemon

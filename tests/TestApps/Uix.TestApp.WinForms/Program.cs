@@ -2,24 +2,42 @@ using System.Globalization;
 
 namespace Uix.TestApp.WinForms;
 
-/// <summary>Arguments: <c>--topmost</c>, <c>--position x,y</c> (physical pixels).</summary>
+/// <summary>
+/// Arguments: <c>--topmost</c>, <c>--position x,y</c> (physical pixels); <c>--actions [--action-log PATH]
+/// [--dialog-autoclose-ms N]</c>: the action test window instead of the main window (S20).
+/// </summary>
 internal static class Program
 {
     [STAThread]
     private static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
-        var form = new MainForm(startTopmost: args.Contains("--topmost"));
-        for (var i = 0; i < args.Length; i++)
+        var topmost = args.Contains("--topmost");
+        string? actionLog = null;
+        var autoClose = 0;
+        Point? position = null;
+        for (var i = 0; i + 1 < args.Length; i++)
         {
             switch (args[i])
             {
-                case "--position" when i + 1 < args.Length:
-                    var xy = args[++i].Split(',');
-                    form.StartPosition = FormStartPosition.Manual;
-                    form.Location = new Point(int.Parse(xy[0], CultureInfo.InvariantCulture), int.Parse(xy[1], CultureInfo.InvariantCulture));
+                case "--position":
+                    var xy = args[i + 1].Split(',');
+                    position = new Point(int.Parse(xy[0], CultureInfo.InvariantCulture), int.Parse(xy[1], CultureInfo.InvariantCulture));
+                    break;
+                case "--action-log":
+                    actionLog = args[i + 1];
+                    break;
+                case "--dialog-autoclose-ms":
+                    autoClose = int.Parse(args[i + 1], CultureInfo.InvariantCulture);
                     break;
             }
+        }
+
+        Form form = args.Contains("--actions") ? new ActionsForm(topmost, actionLog, autoClose) : new MainForm(topmost);
+        if (position is { } p)
+        {
+            form.StartPosition = FormStartPosition.Manual;
+            form.Location = p;
         }
 
         Application.Run(form);

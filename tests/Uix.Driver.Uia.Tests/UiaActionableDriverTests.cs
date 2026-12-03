@@ -32,6 +32,12 @@ public sealed class UiaActionableDriverTests
         Assert.False(state.SemanticMayBlock);
         Assert.Equal("uia.msaaDefaultAction", UiaActionableDriver.StateFor(withWindow, new ActionRequest { Kind = ActionKind.Invoke }).SemanticMethod);
 
+        // D2: an explicit "semantic" keeps UIA Invoke, marked as blocking (dispatched + TargetBusy possible).
+        var explicitSemantic = UiaActionableDriver.StateFor(withWindow, new ActionRequest { Kind = ActionKind.Invoke, Mode = ActionMode.Semantic });
+        Assert.Equal("uia.invoke", explicitSemantic.SemanticMethod);
+        Assert.True(explicitSemantic.SemanticMayBlock);
+        Assert.Equal("uia.invoke", UiaActionableDriver.StateFor(withWindow, Click with { Mode = ActionMode.Semantic }).SemanticMethod);
+
         var noWindow = withWindow with { WindowHandle = 0 };
         var blocking = UiaActionableDriver.StateFor(noWindow, Click);
         Assert.Equal("uia.invoke", blocking.SemanticMethod);

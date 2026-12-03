@@ -71,7 +71,8 @@ public sealed class UiaActionableDriver(UiaDriver driver, TimeSpan? callTimeout 
 
         // Probe P2: UIA calls into WinForms can block the whole process behind a modal dialog. With an own HWND and a default action,
         // MSAA accDoDefaultAction on that window returns; otherwise the UIA path stays available but auto prefers hardware.
-        var msaaDefault = winForms && facts.WindowHandle != 0 && facts.LegacyDefaultAction is not null;
+        // D2: an explicit mode "semantic" keeps UIA Invoke (dispatched + TargetBusy if it does not return in 1 s).
+        var msaaDefault = winForms && facts.WindowHandle != 0 && facts.LegacyDefaultAction is not null && request.Mode != ActionMode.Semantic;
         switch (request.Kind)
         {
             case ActionKind.Click:

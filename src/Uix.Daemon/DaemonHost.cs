@@ -159,12 +159,18 @@ public static class DaemonHost
         using var java = new JavaDriver(javaOptions);
         java.Log += message => log.Info($"java: {message}");
         var registry = new ElementRegistry();
+
+        // S20: executors exist only with --allow-actions (the factory is called only then, invariant 8); the flash overlay is lazy.
+        await using var flash = new WindowsActionFlash(ui, log);
         var serverOptions = new DaemonServerOptions(pipeName, ServerVersion, CapabilitiesFor(options.Automation));
         await using var server = new DaemonServer(
             serverOptions, new WindowsPickerPlatform(ui, overlay),
             new UiaElementService(driver, registry, foreign: [new CdpInspectionDriver(cdp), new MsaaInspectionDriver(msaa), new JavaInspectionDriver(java)], log: log), log,
             new WindowsHighlightPlatform(highlightPool), new WindowsScreenCapturePlatform(),
-            new ActionComposition(options.Actions ?? ActionPolicy.Disabled, new WindowsActionPlatform(), [new UiaActionableDriver(driver)]));
+            new ActionComposition(
+                options.Actions ?? ActionPolicy.Disabled, new WindowsActionPlatform(), [new UiaActionableDriver(driver)],
+                ExecutorFactory: runtime => new WindowsActionExecutors(driver, ui, runtime),
+                Flash: flash));
 
         var run = server.RunAsync(cancellationToken);
         await server.Listening.ConfigureAwait(false);

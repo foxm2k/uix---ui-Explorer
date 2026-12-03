@@ -173,7 +173,9 @@ public sealed record ActionCheck(string Name, bool Passed, string? Detail = null
 /// <summary>Result of the driver's executor.</summary>
 /// <param name="Dispatched">The call did not return within 1 s (e.g. a modal dialog); not an error.</param>
 /// <param name="Verified">Outcome of a re-read where possible; <c>null</c> = not checkable.</param>
-public sealed record ActionExecution(bool Dispatched = false, bool? Verified = null, IReadOnlyList<string>? Warnings = null);
+/// <param name="Activation">Hardware keyboard: how the window came to the front (<c>setForeground</c>, <c>click</c>, <c>titleBar</c>;
+/// <c>null</c> = it already was), for the audit (SPEC-PHASE4 §5.9).</param>
+public sealed record ActionExecution(bool Dispatched = false, bool? Verified = null, IReadOnlyList<string>? Warnings = null, string? Activation = null);
 
 /// <summary>
 /// Reads what an action needs to know about an element of this driver's tech (S19: for <c>dryRun</c> and the waiter). Pure
@@ -197,4 +199,45 @@ public interface IActionableDriver
 public interface IActionExecutor
 {
     ValueTask<ActionExecution> ExecuteAsync(INode node, ActionRequest request, ActionPlan plan, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// The action started (or was about to) but could not be completed (→ <c>ActionFailed</c>, -32012). Never carries typed text.
+/// </summary>
+/// <param name="reason"><c>foregroundDenied</c>, <c>userInput</c>, <c>desktopLocked</c>, <c>pickerActive</c>, <c>driverError</c>,
+/// <c>cancelled</c>, <c>verifyFailed</c>.</param>
+/// <param name="partial">Parts of the action were already carried out (e.g. some chunks of <c>type</c>).</param>
+public sealed class ActionFailedException(string reason, string message, bool partial = false, Exception? inner = null) : Exception(message, inner)
+{
+    public string Reason { get; } = reason;
+
+    public bool Partial { get; } = partial;
+
+    /// <summary>Hardware keyboard: how far the window activation got before the failure (for the audit).</summary>
+    public string? Activation { get; init; }
+}
+
+/// <summary>
+/// What hardware input needs from a driver besides reading state (S20): scrolling into view, keyboard focus inside the target's
+/// window, the current value for checks and verification, and the dead title-bar points for activating a background window
+/// (SPEC-PHASE4 §5.9, D1). Only executors of a daemon with actions provide it; these calls may change the target (scroll,
+/// focus), so they are never used by <c>dryRun</c>.
+/// </summary>
+public interface IActionTargetControl
+{
+    /// <returns>Whether the element was scrolled (it supports scrolling into view).</returns>
+    ValueTask<bool> ScrollIntoViewAsync(INode node, CancellationToken cancellationToken);
+
+    /// <summary>Keyboard focus inside the element's window (UIA <c>SetFocus</c>); does not bring the window to the front (probe P1).</summary>
+    /// <returns>Whether the element has the keyboard focus afterwards.</returns>
+    ValueTask<bool> FocusAsync(INode node, CancellationToken cancellationToken);
+
+    /// <summary>The element's text value, <c>null</c> if not readable. Never called for sensitive targets.</summary>
+    ValueTask<string?> ReadValueAsync(INode node, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Points of the top-level window's title bar that are verifiably dead caption area (D1 step 4): the window reports
+    /// <c>HTCAPTION</c> there, it is not covered, and the hit test returns the title bar itself, no child. Empty = none.
+    /// </summary>
+    ValueTask<IReadOnlyList<ActionPoint>> DeadCaptionPointsAsync(long topLevelWindow, CancellationToken cancellationToken);
 }

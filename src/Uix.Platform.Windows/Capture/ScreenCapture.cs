@@ -3,7 +3,6 @@ using System.Runtime.InteropServices;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Gdi;
-using Windows.Win32.UI.HiDpi;
 using Windows.Win32.UI.WindowsAndMessaging;
 using Uix.Platform.Windows.Imaging;
 
@@ -161,25 +160,6 @@ public static class ScreenCapture
             PInvoke.SelectObject(Dc, _previous);
             PInvoke.DeleteObject(_bitmap);
             PInvoke.DeleteDC(Dc);
-        }
-    }
-
-    /// <summary>Switches the calling thread to the per-monitor-v2 DPI context and back.</summary>
-    private readonly struct PerMonitorScope : IDisposable
-    {
-        private readonly DPI_AWARENESS_CONTEXT _previous;
-
-        private PerMonitorScope(DPI_AWARENESS_CONTEXT previous) => _previous = previous;
-
-        public static PerMonitorScope Enter() =>
-            new(PInvoke.SetThreadDpiAwarenessContext(NativeConstants.DpiAwarenessContextPerMonitorAwareV2));
-
-        public void Dispose()
-        {
-            if (_previous != default)
-            {
-                PInvoke.SetThreadDpiAwarenessContext(_previous);
-            }
         }
     }
 }

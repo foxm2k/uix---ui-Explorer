@@ -48,7 +48,7 @@ public sealed class DaemonServer : IAsyncDisposable
         Screenshots = new ScreenshotService(elements, capture ?? NullScreenCapturePlatform.Instance);
         var composition = actions ?? ActionComposition.ReadOnly;
         ActionPlatform = composition.Platform;
-        Actions = new ActionService(composition, elements, Log);
+        Actions = new ActionService(composition, elements, Log, pickerActive: () => Picker.IsActive);
         if (Actions.Policy.Enabled)
         {
             Log.Warn($"actions ENABLED {Actions.Policy.DescribeScope()}; audit {Actions.Audit.Path}");

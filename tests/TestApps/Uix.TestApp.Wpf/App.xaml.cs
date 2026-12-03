@@ -7,6 +7,7 @@ namespace Uix.TestApp.Wpf;
 /// Arguments: <c>--topmost</c>, <c>--position x,y</c> (DIP),
 /// <c>--hang-event &lt;name&gt; [--hang-ms n]</c>: every time the named event is signalled, the UI thread blocks for
 /// n ms (default 4000). Lets tests make the app "hang" without sending it any input.
+/// <c>--actions [--action-log PATH] [--delay-ms N]</c>: the action test window instead of the main window (S20).
 /// <c>--software-rendering</c>: WPF renders on the CPU (pixel tests, S10). Hardware-rendered content was not on screen in
 /// background/automation sessions (even <c>PrintWindow</c> gave a white client area), GDI-presented content is.
 /// </summary>
@@ -14,9 +15,25 @@ public partial class App : Application
 {
     private void OnStartup(object sender, StartupEventArgs e)
     {
-        var window = new MainWindow();
         string? hangEvent = null;
         var hangMs = 4000;
+        var actions = e.Args.Contains("--actions");
+        string? actionLog = null;
+        var delayMs = 1000;
+        for (var i = 0; i + 1 < e.Args.Length; i++)
+        {
+            switch (e.Args[i])
+            {
+                case "--action-log":
+                    actionLog = e.Args[i + 1];
+                    break;
+                case "--delay-ms":
+                    delayMs = int.Parse(e.Args[i + 1], CultureInfo.InvariantCulture);
+                    break;
+            }
+        }
+
+        Window window = actions ? new ActionsWindow(actionLog, TimeSpan.FromMilliseconds(delayMs)) : new MainWindow();
         for (var i = 0; i < e.Args.Length; i++)
         {
             switch (e.Args[i])

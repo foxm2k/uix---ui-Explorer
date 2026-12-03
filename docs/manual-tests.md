@@ -517,3 +517,52 @@ Automatisch abgesichert:
   `actions: enabled for …`; ein Autostart (`uix tree` nach `uix stop`) zeigt wieder `actions: disabled (read-only)`
 - [ ] S19-03 **Audit-Log lesen:** nach einigen `dryRun`-Aufrufen `%LOCALAPPDATA%\Uix\logs\actions.log` öffnen: eine JSON-Zeile pro
   Aufruf, Ziel mit Prozess und Rechteck, bei `action.type` nur `"text":"<redacted N chars>"`
+
+## S20 – UIA-Aktionen und Win32-Hardware-Input (Phase 4)
+Automatisch abgesichert:
+- Hardware-Batches deterministisch (`InputBatchesTests`, `HardwareExecutorTests` mit aufzeichnendem Fake): Normierung
+  `⌈x · 65536 / w⌉` (jedes Pixel rundläufig, auch negative Ursprünge), ein Batch pro Klick (Modifier, Bewegen, Down/Up, Modifier
+  los), Text in Häppchen ≤ 32 UTF-16-Einheiten ohne getrennte Surrogatpaare/`\r\n`, Chords mit Wiederholung, Win-/Shell-Tasten nicht
+  abbildbar, `INPUT` = 40 Byte; Key-Up-Garantie bei teilweise eingefügtem Batch **und** bei einer Exception aus `SendInput`;
+  Abbruch bei physischer Eingabe (`userInput`, `partial`), bei gehaltenem Modifier vor dem ersten Batch, bei Vordergrundverlust
+  mitten im Text (`foregroundDenied`), bei Abbruch zwischen Häppchen (`cancelled`); D1-Reihenfolge (`setForeground` → Klick ins
+  editierbare Ziel → tote Caption-Fläche → `foregroundDenied` ohne jede Eingabe), `desktopLocked`, `pickerActive`, UIPI vor dem
+  Senden, Stabilität/Verdeckung direkt vor dem Batch, Scrollen, Cursor-Restore als injizierte Bewegung, Serialisierung.
+- Action-Threads (`ActionWorkersTests`): Abbruch/Timeout vor dem Dispatch schickt nichts, ein begonnener Dispatch wird nie
+  abgebrochen, > 1 s → `dispatched`, höchstens 4 blockierte Threads.
+- Echte UIA-Aktionen im Hintergrund gegen WPF und WinForms (`CliActionDesktopTests`, privater Daemon mit `--exit-with`, AK-U1):
+  invoke/toggle/expand/type (Unicode, ersetzen und anhängen, verifiziert)/focus/select (ComboBox, Mehrfachauswahl, virtualisierte
+  Liste über `ItemContainer`/`Realize`, `notFound`), WinForms über die MSAA-Default-Aktion (D2), `sensitiveTarget` ohne Text in
+  Antwort/Audit/Log; Cursor unverändert, keine **fremde** App im Vordergrund.
+- D2 mit echtem Modaldialog: `auto` → `uia.msaaDefaultAction`, Dialog per Aktion schließbar; `mode: semantic` → `uia.invoke`,
+  `dispatched: true` + `TargetBusy` nach ~1 s, die WPF-App bleibt bedienbar, WinForms danach wieder (Audit `outcome: dispatched`).
+- Echtes Auto-Wait (AK-W1): verzögert aktivierter Button, erscheinendes Element, Bewegung (Stabilität, Hardware-`dryRun`),
+  Verdeckung (`occluded`, danach frei), zwei Treffer (`ambiguous`), `$/cancelRequest` (< 500 ms, danach nichts ausgeführt),
+  `timeoutMs: 0`.
+- Echte Hardware-Eingaben (AK-H1) in `CliHardwareInputTests` (`Category=Input`, nur mit `UIX_TEST_INPUT=1`, Idle ≥ 5 s per Hook,
+  „user interfered – rerun“ bei physischer Eingabe): Klick, Offset, Doppel-, Rechts- und Mittelklick mit Modifiern, Unicode-`type`
+  (`äöü ß € 😀`) mit D1-Aktivierung, Anhängen, Chords, `PasswordBox` mit `--allow-sensitive-input`, WinForms-ToolStrip-Button per
+  `auto` → Hardware; danach keine Taste gedrückt, Cursor zurück.
+
+Hinweis: Eine UIA-Pattern-Methode (Invoke, Toggle, SelectionItem, SetValue – auch aus einem einfachen `System.Windows.Automation`-
+Client) lässt Windows das Fenster der **Ziel-App** in den Vordergrund holen, obwohl der Aufrufer im Hintergrund läuft (S20-Befund,
+siehe `docs/ARCHITECTURE.md` §15.3). Uix selbst aktiviert im semantischen Modus nichts.
+
+- [ ] S20-01 **Flash-Optik:** `uix daemon --allow-actions --allow-process Uix.TestApp.Wpf.exe --pipe uix-manual`, die WPF-TestApp mit
+  `--actions` starten, in Python `uix.connect(pipe="uix-manual").action_click(selector='window[process="Uix.TestApp.Wpf.exe"] >>
+  button[aid="InvokeButton"]')` → grüner Rahmen mit Label `uix · click` für ~0,5 s, nimmt keine Klicks an, nicht im Snipping Tool;
+  mit `--no-action-flash` kein Rahmen
+- [ ] S20-02 **Hardware-Tests mit Abbruch** (der grüne Lauf ohne Störung ist am 2026-12-03 automatisiert erfolgt; offen ist der Abbruchfall): `UIX_TEST_INPUT=1` setzen und `dotnet test --project tests/Uix.Cli.Tests --filter-class
+  Uix.Cli.Tests.CliHardwareInputTests` laufen lassen, Hände weg (~60 s) → grün; ein zweiter Lauf, bei dem während des `type`-Tests die
+  Maus bewegt wird → Test meldet „user interfered – rerun“, die Aktion endet mit `ActionFailed userInput`, keine Taste bleibt gedrückt
+- [ ] S20-03 **Physische Eingabe bricht langes Tippen ab:** im Daemon von S20-01 (ohne `--no-hardware`) `action_type(selector=…
+  edit[aid="TextInput"], text="x" * 2000, mode="hardware")` starten und sofort eine Taste drücken → `ActionFailedError` mit
+  `reason == "userInput"`, `partial == True`; im Feld steht nur ein Teil, danach kein Modifier „klebt“
+- [ ] S20-04 **D1 mit Titelleiste:** TestApp in den Hintergrund (anderes Fenster davor, nicht maximiert, TestApp-Titelleiste sichtbar),
+  `action_send_keys(selector=… button[aid="InvokeButton"], keys="Enter")` → Klick auf eine leere Stelle der Titelleiste (Fenster kommt
+  nach vorn, nichts wird verschoben/geschlossen), dann Enter; Audit `activation: "titleBar"`. Ist die Titelleiste verdeckt →
+  `foregroundDenied` ohne jeden Klick
+- [ ] S20-05 **Mehrere Monitore/gemischte DPI:** TestApp auf einen zweiten Monitor (andere Skalierung) ziehen, Hardware-Klick per
+  `mode="hardware"` auf `InvokeButton` → trifft exakt (Action-Log), Cursor kehrt an die alte Stelle zurück
+- [ ] S20-06 **Gesperrte Sitzung:** Hardware-Aktion per Python mit Verzögerung starten (`time.sleep(5)`), währenddessen Win+L →
+  `ActionFailedError` `desktopLocked`, keine Eingabe landet irgendwo
