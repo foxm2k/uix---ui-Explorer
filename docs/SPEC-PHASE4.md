@@ -1,0 +1,504 @@
+# SPEC – Uix Phase 4 (Aktionen, Auto-Waiting, Sicherheitsmodell)
+Status: v0.1 · 2026-12-03 · Planung freigegeben, S19–S23 offen · verbindlich für Phase 4, ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`
+und `docs/SPEC-PHASE3.md`. Bei Widerspruch gilt für Phase-4-Themen dieses Dokument; alles, was hier nicht geändert wird, gilt unverändert
+aus den drei anderen.
+
+## 1. Umfang
+| ID | Feature | Slice |
+|----|---------|-------|
+| F18 | **Sicherheitsmodell, Auto-Waiting und Protokoll:** `ActionGuard` mit Default-Deny, Policy, geschützten Prozessen, Integritätsregeln, Audit-Log mit Redaction, `dryRun`; treiberneutrale Auto-Waiting-Engine in `Uix.Core`; `action.*`-Methoden, `IActionableDriver`, `FakeActionDriver`; `dryRun` gegen echtes UIA | S19 |
+| F19 | **UIA-Aktionen und Win32-Hardware-Input:** semantische UIA-Patterns ohne Mausbewegung, `SendInput` für Klick, Text und Tastenkombinationen, Moduswahl, UIPI-Erkennung, interaktive TestApps | S20 |
+| F20 | **Multi-Tech-Aktionen:** CDP (zweistufige Allowlist), MSAA/IA2, Java Access Bridge | S21 (bei Bedarf S21a CDP, S21b MSAA + Java) |
+| F21 | **CLI, Python, MCP:** `uix click/type/send-keys/invoke/select/focus`, ergonomische Python-Methoden und Exceptions, MCP-Action-Tools nur mit Opt-in | S22 |
+| F22 | **Inspector-Sandbox und Abschluss:** „Test Action“ mit Dry-Run-Vorschau, Cross-Tech-Akzeptanz, Review, Doku-Abgleich | S23 |
+
+**Out of scope Phase 4:** Makro-Recorder, Drag-and-Drop, globale Hotkey-Trigger, Browser-Navigation (`Page.navigate`), UIA-Events/
+Auto-Refresh, Starten von Prozessen durch Uix, benannte Java-/MSAA-Aktionen außer der Default-Aktion, eine Option `force` (Prüfungen
+überspringen), Locator-Objekte im Python-Client, eine Ablaufzeit der Freischaltung (`--actions-ttl`), Aktionen ohne Ziel (z. B.
+`sendKeys` an „das, was gerade fokussiert ist“).
+
+## 2. Versionierung und Kompatibilität
+- Alle Änderungen sind **additiv**. `protocolVersion` bleibt **1**, Pipe `uix.v1.<sessionId>` und `daemon.json` bleiben unverändert.
+  Ein Sprung auf 2 hieße eine neue Pipe, die bestehende Clients (Inspector, `uix mcp`, installierte Python-Pakete, `tools/smoke.py`)
+  nicht fänden – ohne dass sich die Bedeutung eines bestehenden Felds ändert.
+- Neue Capability **`actions`**: Der Daemon kennt die `action.*`-Methoden (`dryRun` ist immer nutzbar). Ob er ausführen **darf**,
+  steht in `HelloResult.actionPolicy.enabled` (§7).
+- Die neuen Fehlercodes -32009 … -32012 (§4.4) kommen nur von `action.*`; ältere Clients rufen diese Methoden nie auf.
+- Ein Daemon ohne Freischaltung verhält sich für jeden Client exakt wie in Phase 3 (außer der zusätzlichen Capability und dem
+  optionalen Feld `actionPolicy`, die die Forward-Compat-Regeln aus SPEC-PHASE2 §2 abdecken). `uix mcp` ohne `--allow-actions` liefert
+  ein byte-gleiches `tools/list` wie in Phase 3.
+
+## 3. Sicherheitsmodell
+### 3.1 Bedrohungsmodell und Grundsätze
+Die Pipe ist nur für den aktuellen Benutzer offen (`CurrentUserOnly`); jeder Prozess dieses Benutzers könnte selbst `SendInput`
+aufrufen. Das Sicherheitsmodell schützt deshalb vor:
+1. **Agenten, die mehr tun als gewollt** (Prompt-Injection über Bildschirminhalte, Halluzination): Aktionen nur auf ausdrücklich
+   freigegebene Prozesse, nie auf Terminals/Shells ohne ausdrückliche Bestätigung, nie Shell-Hotkeys.
+2. **Versehen in Skripten** (falsches Fenster, mehrdeutiger Selektor): genau ein Treffer, Auto-Waiting, Verdeckungsprüfung, `dryRun`.
+3. **Confused Deputy:** Ein Client darf über den Daemon nichts erreichen, was er selbst nicht dürfte (UIPI, Integritätsstufen,
+   AppContainer).
+4. **Abfluss von Geheimnissen:** Getippter Text erscheint nirgends in Logs, Fehlern oder Ergebnissen.
+
+Grundsätze: **Default-Deny**, **Policy nur beim Start**, Clients können nur **verengen**, **höchstens eine Ausführung** pro Aufruf
+(gewartet wird nur vor dem Dispatch), **nie bei Mehrdeutigkeit**.
+
+### 3.2 Freischaltung
+- Aktionen gibt es nur, wenn der Daemon mit **`--allow-actions`** gestartet wurde **und** eine nicht leere Prozess-Allowlist hat
+  (`--allow-process` ein- oder mehrfach, sonst `actions.allowedProcesses` aus `config.json` bzw. `--policy <datei>`). Fehlt die
+  Allowlist, endet der Start mit Exit-Code 2 und einer Meldung auf stderr.
+- `config.json` allein schaltet **nie** frei. Der Autostart (`uix daemon --background` aus `Uix.Client`, Python, `uix mcp`, Inspector)
+  übergibt `--allow-actions` nie.
+- Die Policy ist für die Lebensdauer des Daemons fest. Es gibt kein RPC, das sie ändert oder lockert. Clients können pro Aufruf nur
+  verengen (`processScope`, §3.4).
+- **Wechsel von read-only zu Aktionen:** `uix daemon --allow-actions … --replace` fordert einen laufenden Daemon per `system.shutdown`
+  zum Ende auf, wartet höchstens 5 s auf den Mutex `Local\Uix.Daemon.v1` und übernimmt ihn sofort. Ohne `--replace` endet ein zweiter
+  Start wie bisher mit Exit-Code 3. (So gewinnt kein Autostart eines reconnectenden Clients das Zeitfenster zwischen `uix stop` und
+  dem Neustart.)
+- `--exit-with <pid>`: Der Daemon beendet sich, sobald dieser Prozess endet (für Skripte und Tests; Tests starten Daemons mit
+  Aktionen immer auf einer privaten Pipe mit `--pipe` und `--exit-with`).
+- Beim Start schreibt der Daemon eine Warnzeile ins Log (`actions ENABLED for …, modes …`); `uix status` zeigt die Policy.
+
+### 3.3 Policy-Format
+Abschnitt `actions` in `%LOCALAPPDATA%\Uix\config.json` oder eine eigene Datei per `--policy <datei>` (gleiches Format, nur dieser
+Abschnitt):
+```json
+{ "actions": {
+    "allowedProcesses": ["Uix.TestApp.Wpf.exe", "C:\\Tools\\app.exe", "explorer.exe!"],
+    "modes": ["semantic", "hardware"],
+    "techs": ["uia", "cdp", "msaa", "java"],
+    "sensitiveInput": "deny",
+    "defaultTimeoutMs": 5000,
+    "restoreCursor": true,
+    "flash": true,
+    "allowedOrigins": [],
+    "audit": { "path": null, "logText": false, "maxSizeMb": 10, "keep": 5 } } }
+```
+- **`allowedProcesses`:** ein Eintrag mit `\` vergleicht den vollen Image-Pfad, sonst den Image-Namen; beides ohne Groß-/Klein-
+  schreibung. Ein `!` am Ende bestätigt einen Prozess der Stufe `guarded` (§3.5); ohne `!` bleibt er gesperrt. Kein Platzhalter
+  (`*`), keine Muster.
+- **`modes`:** erlaubte Ausführungsarten (Default beide). Ohne `hardware` scheitern Aktionen, die nur per Hardware gehen, mit
+  `ActionDenied modeNotAllowed`; `auto` wählt dann nie Hardware.
+- **`techs`:** Treiber, für die Aktionen erlaubt sind (Default alle).
+- **`sensitiveInput`:** `"deny"` (Default) oder `"allow"` (§3.6).
+- **`allowedOrigins`** (nur `cdp`, optional): leer = alle Seiten des erlaubten Browser-Prozesses; sonst Präfixe der Dokument-URL
+  (`http://127.0.0.1:`, `https://intranet.example/`). Dokumentierte Grenze: Hardware-Aktionen auf UIA-Elemente in Chromium prüfen den
+  Origin nicht.
+- **`audit`:** Pfad (Default `%LOCALAPPDATA%\Uix\logs\actions.log`), Rotation, `logText` (§3.6).
+- **CLI-Flags** (`--allow-process`, `--no-hardware`, `--allow-sensitive-input`, `--audit-log`, `--no-action-flash`) **ersetzen** den
+  jeweiligen Wert aus der Datei. Unbekannte Schlüssel oder ungültige Werte → Start bricht mit Exit 2 ab (lieber kein Daemon als eine
+  falsch verstandene Policy).
+
+### 3.4 ActionGuard – Prüfreihenfolge
+Für jeden `action.*`-Aufruf, in dieser Reihenfolge (der erste Verstoß entscheidet):
+1. **Freigeschaltet?** Nein → `ActionsDisabled` (bei `dryRun`: Ergebnis mit `policy: "actionsDisabled"`, §3.7).
+2. **Client:** Integritätsstufe (IL) des Client-Prozesses (`GetNamedPipeClientProcessId` → Token) ≥ IL des Daemons und kein
+   AppContainer-Token; sonst `ActionDenied clientIntegrity`. Nicht ermittelbar → verweigert.
+3. **Ziel auflösen** (Auto-Waiting, §4) – Mehrdeutigkeit, Nichtfinden usw. → `NotActionable`.
+4. **Zielprozess bestimmen** (§3.5 „Welcher Prozess zählt“); `blocked` → `ActionDenied protectedProcess`.
+5. **Allowlist ∩ `processScope`:** nicht enthalten → `ActionDenied notAllowlisted`; `guarded` ohne `!` → `ActionDenied
+   protectedProcess`.
+6. **Integrität des Ziels** ≤ min(Client-IL, Daemon-IL); sonst `AccessDenied` (UIPI, Meldung mit Hinweis).
+7. **Tech und Modus** erlaubt (`techs`, `modes`, `allowedOrigins`); sonst `ActionDenied techNotAllowed|modeNotAllowed|originNotAllowed`.
+8. **Sensible Eingabe** (§3.6): `type` in ein sensibles Feld bei `sensitiveInput: "deny"` → `ActionDenied sensitiveTarget`.
+9. **Tastenkombinationen** (§5.4): gesperrter Chord → `ActionDenied blockedChord` (schon vor dem Warten, weil statisch).
+10. **Hardware-Vorbedingungen** (unmittelbar vor dem Dispatch): kein aktiver Picker (`PickerBusy`), Sitzung nicht gesperrt
+   (`ActionFailed desktopLocked`), Vordergrund und Hit-Test (§5.9).
+
+`processScope` (optional in jedem Aufruf) ist eine Liste in demselben Format wie `allowedProcesses` (ohne `!`); der Daemon wertet die
+Schnittmenge **mit dem aufgelösten Ziel** aus. Ein Eintrag in `processScope`, der nicht in der Allowlist steht, erweitert nichts.
+Ein `guarded`-Prozess bleibt auch im `processScope` nur erlaubt, wenn die Allowlist ihn mit `!` führt.
+
+Die Prüfungen 4–8 laufen nach jedem erfolgreichen Auflösen erneut, auch wenn sich das Ziel während des Wartens geändert hat (ein
+Selektor kann im Lauf des Wartens ein anderes Element treffen).
+
+### 3.5 Geschützte Prozesse
+- **Welcher Prozess zählt:** der Prozess des **Top-Level-Fensters** des Ziels; bei UWP (`ApplicationFrameHost.exe`) der Prozess des
+  App-Content-Fensters darunter (wie im Generator, SPEC §5.5). Zusätzlich darf der Prozess des Elements selbst nicht `blocked` sein.
+  Beispiel WebView2: Die Elemente gehören `msedgewebview2.exe`, entscheidend ist der Host (`ms-teams.exe`); der Inspector ist so
+  automatisch gesperrt. CDP-Elemente: der Browser-Prozess des Fensters, an dem die Seite andockt.
+- **`blocked`** (fest, durch keine Konfiguration aufhebbar):
+  - Uix selbst: der Daemon, jede `uix.exe`, `Uix.Inspector.exe` und die `msedgewebview2.exe`-Prozesse, deren Elternkette zu einem
+    Inspector führt;
+  - Sicherheits- und Anmelde-UI: `consent.exe`, `LogonUI.exe`, `winlogon.exe`, `csrss.exe`, `lsass.exe`, `CredentialUIBroker.exe`,
+    `SecHealthUI.exe`.
+- **`guarded`** (nur mit `!` in der Allowlist): Terminals und Shells (`WindowsTerminal.exe`, `OpenConsole.exe`, `conhost.exe`,
+  `cmd.exe`, `powershell.exe`, `pwsh.exe`, `wsl.exe`, `bash.exe`, `mintty.exe`), `explorer.exe`, `Taskmgr.exe`, `regedit.exe`,
+  `mmc.exe`, `ShellExperienceHost.exe`, `StartMenuExperienceHost.exe`, `SearchHost.exe`. Grund: Eingaben dort sind Code-Ausführung
+  bzw. wirken auf die Shell.
+- Die Listen stehen im Code (`ProtectedProcesses`) und in dieser Spezifikation; ein Contract-Test vergleicht beide.
+
+### 3.6 Sensible Eingaben, Audit-Log und Redaction
+- **Sensibel** ist ein Ziel, wenn der Treiber es so meldet (UIA `IsPassword`; CDP `input[type=password]` oder `autocomplete` mit
+  `current-password`, `new-password`, `one-time-code`; MSAA `STATE_SYSTEM_PROTECTED`; Java Rolle `password text`) oder der Aufruf
+  `sensitive: true` setzt.
+- `sensitiveInput: "deny"` (Default) verweigert `type` in sensible Ziele; `"allow"` erlaubt es (Text bleibt trotzdem redigiert).
+- **Audit-Log** (`actions.log`, JSON Lines, UTF-8, Rotation nach Größe): eine Zeile pro Aufruf (auch `dryRun` und abgelehnte), mit
+  `time`, `client` (Name aus `system.hello`, PID), `method`, `dryRun`, `selector` bzw. `elementId`, aufgelöstem Ziel (`tech`, `role`,
+  `name` auf 80 Zeichen, `process`, `pid`, `rect`), `mode`, `methodUsed`, `outcome` (`executed`, `dispatched`, `denied`, `notActionable`,
+  `failed`, `cancelled`, `dryRun`), Fehlercode und Grund, `waitedMs`, `durationMs`.
+- **Redaction:** Getippter Text erscheint nirgends – weder im Audit-Log noch in `daemon.log`, Fehlermeldungen, `ActionResult`,
+  MCP-Text, Python-Exceptions noch in der CLI-Ausgabe. Das Audit-Log zeigt `"text": "<redacted 12 chars>"`. Nur mit `audit.logText:
+  true` steht der Text bei **nicht** sensiblen Zielen im Audit-Log. `sendKeys` besteht nur aus benannten Tasten (§5.4) und wird
+  geloggt. `itemText` von `select` wird geloggt (Listeneinträge sind keine Geheimnisse; sensible Ziele haben kein `select`).
+- `uix type --text-stdin` liest den Text aus stdin, damit er nicht in Kommandozeilen oder Shell-History landet.
+
+### 3.7 `dryRun`
+- Jede Aktion akzeptiert `dryRun: true`. Der Daemon löst das Ziel auf, wartet wie bei einer echten Ausführung und prüft alles, führt
+  aber nichts aus und verändert nichts (**kein** `scrollIntoView`: braucht ein Element das Scrollen, erscheint der Check
+  `needsScroll`).
+- `dryRun` ist auch auf einem Daemon **ohne** Freischaltung erlaubt (rein lesend). Policy-Verstöße werfen dann keinen Fehler, sondern
+  stehen im Ergebnis (`policy: "actionsDisabled" | "notAllowlisted" | …`, `executed: false`). Das Ergebnis nennt den geplanten Modus
+  und die Methode (`uia.invoke`, `sendInput.click`, …).
+- `NotActionable` (Ziel nicht eindeutig usw.) bleibt auch bei `dryRun` ein Fehler, damit Skripte dasselbe Verhalten sehen.
+
+### 3.8 Sichtbarkeit
+- Vor jeder ausgeführten Aktion zeigt der Daemon für 500 ms ein Highlight mit dem Label `uix · click` (bzw. `type`, …) auf dem Ziel
+  (Default an, `flash: false` bzw. `--no-action-flash` schaltet ab). Es blockiert nichts: Overlays sind `WS_DISABLED`, klick-
+  durchlässig und für Screenshots ausgeschlossen. Ein laufendes Highlight eines Clients wird dafür nicht ersetzt (eigene Overlay-Instanz).
+- `uix status` und `system.hello.actionPolicy` zeigen die Policy; der Inspector zeigt „Actions enabled for …“ bzw. „Read-only“.
+
+## 4. Auto-Waiting
+### 4.1 Ablauf
+```
+auflösen (count == 1) → Prüfungen (§4.2) → [scrollIntoView] → stabil → Guard 4–10 → Flash → ausführen → verifizieren
+```
+- **Ziel:** genau eines von `elementId` oder `selector`. Nur ein Selektor kann auf das Erscheinen warten; eine veraltete `elementId`
+  ergibt sofort `ElementStale` (Ids sind an die Identität gebunden).
+- Der Selektor wird pro Poll vollständig ausgewertet (wie `selector.validate` mit `StopAfter = 2`); syntaktische und semantische
+  Fehler kommen sofort (`SelectorSyntax` bzw. `NotActionable` mit Grund `invalidSelector` und den Diagnosen).
+- Gewartet wird **nur vor** dem Dispatch. Nach dem Dispatch gibt es keinen Retry und keinen Moduswechsel (Invariante 17).
+
+### 4.2 Prüfungen pro Aktion und Modus
+| Prüfung | Bedeutung | click hw | click sem | type | sendKeys | invoke | select | focus |
+|---|---|---|---|---|---|---|---|---|
+| `unique` | genau ein Treffer | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
+| `visible` | Rechteck nicht leer, `!isOffscreen`, schneidet den virtuellen Bildschirm (nach `scrollIntoView`) | ✔ | ✔ | ✔ | ✔ | – | – | – |
+| `enabled` | Treiber meldet aktiviert | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
+| `editable` | Eingabe möglich (UIA `Value` nicht `IsReadOnly` bzw. Textfeld/Dokument; CDP `input`/`textarea`/`contenteditable` ohne `readonly`; MSAA ohne `STATE_SYSTEM_READONLY`; Java `editable`) | – | – | ✔ | – | – | – | – |
+| `stable` | zwei gleiche Rechtecke im Abstand ≥ 50 ms | ✔ | – | hw | hw | – | – | – |
+| `receivesEvents` | an der Klickstelle liegt das Ziel oder ein Nachfahre (Hit-Test über den Router) und das Fenster unter dem Punkt gehört dem Zielprozess (`WindowFromPoint`, Kindfenster anderer Prozesse im Fenster des Ziels zählen nicht als Verdeckung, wie S10) | ✔ | CDP | – | – | – | – | – |
+| `supported` | die Aktion ist für das Element im gewählten Modus möglich (Pattern vorhanden, Container mit Items, …) | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
+
+- `visible` bei semantischem `invoke`/`select`/`focus` wird nicht verlangt (viele Frameworks führen Patterns auch an nicht sichtbaren
+  Elementen aus); `scrollIntoView` wird trotzdem versucht, wenn das Element es unterstützt (nicht bei `dryRun`).
+- `stable` und `receivesEvents` gelten nur für Hardware-Pfade (bei CDP-semantischen Klicks `receivesEvents` über
+  `DOM.getNodeForLocation`).
+- Mit `mode: auto` werden die Prüfungen des geplanten Modus verwendet (§5.8).
+
+### 4.3 Zeitverhalten
+- `timeoutMs` (Default aus der Policy, sonst 5000; 0–60000). `0` = genau eine Prüfrunde ohne Warten.
+- Poll-Intervalle 50, 100, 250, 250 … ms; jede Runde bekommt höchstens die Restzeit (Treiberaufrufe mit dem verketteten Token).
+- **Mehrdeutigkeit:** Sind 500 ms lang durchgehend mehrere Treffer da, endet das Warten sofort mit `NotActionable ambiguous`
+  (`count`, die ersten 5 Treffer als `NodeSummary`). Kurzzeitige Doppelungen (z. B. Animation alt/neu) werden abgewartet.
+- `$/cancelRequest` bzw. Verbindungsende bricht das Warten sofort ab (≤ 100 ms), ohne dass etwas ausgeführt wurde. Nach dem Dispatch
+  bricht ein Abbruch nur noch ausstehende Teile ab (z. B. weitere Häppchen von `type`), Ergebnis `ActionFailed cancelled` mit
+  `partial: true`.
+- Eine hängende Ziel-App führt wie bisher zu `Timeout` (-32003), nicht zu `NotActionable`.
+
+### 4.4 Fehlercodes
+| Code | Name | `data.reason` |
+|---|---|---|
+| -32009 | `ActionsDisabled` | – (Meldung nennt den Startbefehl `uix daemon --allow-actions --allow-process <exe> --replace`) |
+| -32010 | `ActionDenied` | `notAllowlisted`, `protectedProcess`, `clientIntegrity`, `sensitiveTarget`, `modeNotAllowed`, `techNotAllowed`, `originNotAllowed`, `blockedChord` |
+| -32011 | `NotActionable` | `notFound`, `ambiguous`, `notVisible`, `notEnabled`, `notEditable`, `notStable`, `occluded`, `noSemanticEquivalent`, `unsupported`, `invalidSelector` |
+| -32012 | `ActionFailed` | `foregroundDenied`, `userInput`, `desktopLocked`, `pickerActive`, `driverError`, `cancelled`, `verifyFailed` (nur wo ausdrücklich verlangt) |
+
+`data` ist ein flaches DTO `ActionErrorData { reason, count?, waitedMs?, process?, unmet?: string[], partial?: bool, matches?:
+NodeSummary[] }`. Bestehende Codes: `ElementStale` (veraltete `elementId`), `Timeout` (Ziel-App hängt), `AccessDenied` (UIPI),
+`PickerBusy` (Hardware-Aktion während eines Picks), `InvalidParams`, `SelectorSyntax`.
+
+## 5. Aktionen
+### 5.1 Ziel und gemeinsame Parameter
+Jede Params-Klasse wiederholt die gemeinsamen Felder (flache DTOs, keine Basisklasse auf dem Wire):
+`elementId?` | `selector?` (genau eins), `timeoutMs?`, `mode?: ActionMode = "auto"`, `dryRun? = false`, `processScope?: string[]`.
+
+Ergebnis aller Aktionen:
+```
+ActionResult { executed: bool, dryRun: bool, target: NodeSummary, mode: ActionMode, method: string, waitedMs: int,
+               checks: ActionCheck[], verified?: bool, dispatched?: bool, policy?: string, warnings: string[] }
+ActionCheck  { name: string, passed: bool, detail?: string }
+```
+- `mode` ist der tatsächlich gewählte (bei `auto` aufgelöst), `method` die konkrete Umsetzung (`uia.invoke`, `uia.toggle`,
+  `uia.selectionItem`, `uia.expandCollapse`, `uia.legacyDefaultAction`, `uia.setValue`, `uia.setFocus`, `sendInput.click`,
+  `sendInput.unicode`, `sendInput.keys`, `cdp.input`, `cdp.insertText`, `cdp.selectOption`, `msaa.doDefaultAction`, `msaa.select`,
+  `msaa.putValue`, `java.doAction`, `java.setText`, `java.select`, `java.requestFocus`).
+- `dispatched: true`: Die Aktion wurde ausgelöst, ihr Aufruf kehrte aber nicht innerhalb von 1 s zurück (z. B. weil sie einen
+  modalen Dialog öffnet, §6). Das ist **kein** Fehler; `warnings` enthält `ActionStillRunning`.
+- `verified`: Ergebnis einer Nachprüfung, wo sie möglich ist (`type`: Wert gleich dem erwarteten; `select`: Item ausgewählt; `focus`:
+  Element fokussiert). Fehlt, wenn nicht prüfbar (z. B. Passwortfeld). Eine fehlgeschlagene Verifikation ist eine Warnung
+  (`VerifyMismatch`), kein Fehler.
+
+### 5.2 `action.click`
+`ClickParams + button?: MouseButton = "left", clickCount?: int = 1 (1–2), modifiers?: string[] ("ctrl" | "shift" | "alt"),
+offset?: Point (physische Pixel relativ zur linken oberen Ecke des Elements; Default: Mitte)`.
+- **semantisch** (nur Links, einfach, ohne `modifiers`/`offset`): UIA in der Reihenfolge `Invoke` → `Toggle` → `SelectionItem.Select`
+  → `ExpandCollapse` (umschalten) → `LegacyIAccessible.DoDefaultAction`; MSAA `accDoDefaultAction`; Java Default-Aktion; CDP Maus-
+  Events im Seitenkontext (`Input.dispatchMouseEvent`, ohne OS-Maus).
+- **hardware:** `SendInput` an der Klickstelle (§5.9).
+- Rechts-, Mittel- und Doppelklick sowie `modifiers`/`offset` gibt es nur per Hardware bzw. CDP-Input.
+
+### 5.3 `action.type`
+`TypeParams + text: string (1–65536 UTF-16-Einheiten), replace?: bool = true, sensitive?: bool = false`.
+- `replace: true` ersetzt den Inhalt: semantisch `Value.SetValue(text)` (UIA), `put_accValue` (MSAA), `setTextContents` (Java),
+  CDP `DOM.focus` + `Input.dispatchKeyEvent` mit dem Kommando `selectAll` + `Delete` + `Input.insertText`; Hardware: Fokus, `Ctrl+A`,
+  `Delete`, danach Tippen. Ist der Wert lesbar, wird nach dem Leeren auf leer geprüft (sonst `ActionFailed driverError`).
+- `replace: false` hängt an: Hardware `Ctrl+End` und Tippen; semantisch nur bei lesbarem, nicht sensiblem Wert (`aktueller Wert +
+  text`), sonst ist der semantische Weg nicht möglich (`auto` → Hardware).
+- Hardware-Tippen: `KEYEVENTF_UNICODE` pro UTF-16-Einheit (Surrogatpaare als zwei Einheiten), `\n` als `Enter`, `\t` als `Tab`;
+  in Häppchen von höchstens 32 Zeichen mit Prüfung von Vordergrund und Nutzereingabe dazwischen.
+- `verified` aus dem neu gelesenen Wert (nicht bei sensiblen Zielen).
+
+### 5.4 `action.sendKeys`
+`SendKeysParams + keys: string (≤ 256 Zeichen)`. Das Ziel wird fokussiert; die Tasten gehen per Hardware an das Vordergrundfenster,
+das zum Zielprozess gehören muss (bei CDP per `Input.dispatchKeyEvent` an die Seite).
+```
+keys     := chord (ws+ chord)*
+chord    := (modifier '+')* key ['*' count]      ; count 1–50, z. B. Tab*3
+modifier := 'Ctrl' | 'Control' | 'Shift' | 'Alt'  ; ohne Groß-/Kleinschreibung
+key      := named | letter | digit
+named    := 'Enter' | 'Tab' | 'Esc' | 'Escape' | 'Space' | 'Backspace' | 'Delete' | 'Del' | 'Insert' | 'Ins'
+          | 'Home' | 'End' | 'PageUp' | 'PageDown' | 'Up' | 'Down' | 'Left' | 'Right'
+          | 'F1' … 'F24' | 'Apps' | 'Plus' | 'Minus' | 'Comma' | 'Period'
+letter   := [A-Za-z]        ; → VK_A … VK_Z (layoutunabhängig)
+digit    := [0-9]           ; → VK_0 … VK_9
+```
+- Satzzeichen und Text gehen über `action.type`. Ein Modifier ohne Taste (`Ctrl`) ist ein Fehler.
+- **Gesperrt** (`ActionDenied blockedChord`): jede Win-Taste (`Win`, `LWin`, `RWin` sind keine gültigen Modifier und ergeben einen
+  Syntaxfehler mit Hinweis), `Ctrl+Esc`, `Alt+Tab`, `Alt+Shift+Tab`, `Alt+Esc`, `Ctrl+Shift+Esc`, jeder Chord mit `Ctrl+Alt`. Nicht in
+  der Grammatik und damit nie sendbar: `PrintScreen`, `Pause`, Launch-, Browser-, Medien- und Lautstärketasten, `CapsLock`, `NumLock`,
+  `ScrollLock`. Grund: Diese wirken auf die Shell oder andere Apps und würden die Prozess-Allowlist umgehen.
+- Syntaxfehler → `InvalidParams` mit Position (`data` wie `SelectorSyntax`: `start`, `end`, `expected`). Der Parser liegt in
+  `Uix.Core` (`KeyChordParser`), die Abbildung auf virtuelle Tasten in `Uix.Platform.Windows`.
+- Jede gedrückte Taste wird wieder losgelassen, auch bei Abbruch oder Fehler. Hält der Nutzer selbst einen Modifier gedrückt
+  (`GetAsyncKeyState`), bricht die Aktion vor dem Senden ab (`ActionFailed userInput`).
+
+### 5.5 `action.invoke`
+Immer semantisch (`mode: hardware` → `InvalidParams`): UIA `Invoke` (ohne Fallback auf andere Patterns), MSAA `accDoDefaultAction`,
+Java Default-Aktion (erste Aktion von `getAccessibleActions`), CDP – ein `click()` ohne JS gibt es nicht, deshalb wie der semantische
+Klick (`Input.dispatchMouseEvent`). Nicht unterstützt → `NotActionable unsupported`.
+
+### 5.6 `action.select`
+`SelectParams + itemText?: string | itemNth?: int (≥ 1) | (keins), additive?: bool = false`.
+- **Ziel ist ein Container** (Combobox, Liste, `select`): genau eines von `itemText` (exakter, case-sensitiver Vergleich mit dem
+  Namen des Items) oder `itemNth` (1-basiert wie `:nth`, über die auswählbaren Items in Dokumentreihenfolge).
+- **Ziel ist ein Item** (Listeneintrag, `option`): weder `itemText` noch `itemNth`.
+- Unscharfe oder komplexe Auswahl geht über einen Selektor auf das Item (`combobox >> listitem[name~="…"]`); HTML-`value` ebenso
+  (`cdp::select >> option[attr.value="de"]`).
+- `additive: true` fügt zur Auswahl hinzu (Mehrfachauswahl), sonst wird ersetzt.
+- UIA: bei `ExpandCollapse` aufklappen, Item über `ItemContainer.FindItemByProperty(Name)` bzw. die Kinder suchen, virtualisierte Items
+  per `VirtualizedItem.Realize`, `ScrollItem.ScrollIntoView`, `SelectionItem.Select`/`AddToSelection`, wieder zuklappen, wenn es vorher
+  zu war. MSAA `accSelect(SELFLAG_TAKESELECTION | SELFLAG_TAKEFOCUS)` bzw. `SELFLAG_ADDSELECTION`. Java `clearAccessibleSelection…` +
+  `addAccessibleSelectionFromContext`. CDP über den festen Katalog-Eintrag `selectOption` (§6.2).
+- Hardware-Fallback (`auto`): nur für Items (Klick auf das Item, ggf. nach Aufklappen per Klick auf den Container).
+
+### 5.7 `action.focus`
+UIA `SetFocus`, CDP `DOM.focus`, MSAA `accSelect(SELFLAG_TAKEFOCUS)`, Java `requestFocus`. Kein Hardware-Weg (`mode: hardware` →
+`InvalidParams`). `verified` über das fokussierte Element.
+
+### 5.8 Moduswahl
+- `auto` entscheidet **vor** dem Dispatch: semantisch, wenn die Aktion semantisch ausdrückbar ist und der Treiber sie für das Element
+  unterstützt; sonst Hardware (sofern `modes` sie erlaubt). Nach einem Dispatch gibt es keinen Wechsel.
+- `semantic` und `hardware` sind streng: Geht der gewählte Weg nicht, kommt `NotActionable noSemanticEquivalent` bzw. `unsupported`.
+
+| Aktion | UIA | CDP | MSAA | Java |
+|---|---|---|---|---|
+| click links ×1 | Pattern-Kette (§5.2) | `Input.dispatchMouseEvent` | `accDoDefaultAction` | Default-Aktion |
+| click rechts/doppelt/Modifier/Offset | Hardware | `Input.dispatchMouseEvent` | Hardware | Hardware |
+| type | `Value.SetValue` | `insertText` | `put_accValue` | `setTextContents` |
+| sendKeys | Hardware | `Input.dispatchKeyEvent` | Hardware | Hardware |
+| invoke | `Invoke` | wie click | `accDoDefaultAction` | Default-Aktion |
+| select | Selection-Patterns | `selectOption` | `accSelect` | Selection-API |
+| focus | `SetFocus` | `DOM.focus` | `accSelect(TAKEFOCUS)` | `requestFocus` |
+
+Bei CDP gilt der Weg über `Input.*` als **semantisch** (keine OS-Maus, kein Vordergrund nötig); `mode: hardware` nutzt auch dort
+`SendInput` an der physischen Stelle.
+
+### 5.9 Hardware-Input
+- `SendInput` über CsWin32 in `Uix.Platform.Windows/Input` auf einem eigenen Thread `Uix.Input`. **Daemonweit serialisiert** (eine
+  Maus, eine Tastatur): Hardware-Aktionen mehrerer Clients laufen nacheinander. Während eines Picks gibt es keine Hardware-Aktion
+  (`PickerBusy`).
+- **Vordergrund:** Das Top-Level-Fenster des Ziels muss im Vordergrund sein. Uix versucht nur saubere Wege (UIA `SetFocus` auf das
+  Ziel bzw. Fenster, dann `SetForegroundWindow`); keine Umgehung der Vordergrund-Sperre (kein `AttachThreadInput`, kein simulierter
+  Alt-Tastendruck). Scheitert es → `ActionFailed foregroundDenied`. (Probe P1, `docs/ARCHITECTURE.md` §15.1.)
+- **Klick:** Bewegen, Down und Up (bei Doppelklick zweimal) in **einem** `SendInput`-Batch (Windows mischt keine anderen Eingaben
+  dazwischen). Unmittelbar davor: Vordergrund-, `receivesEvents`- und `stable`-Prüfung; danach: Vordergrund noch beim Zielprozess.
+  Danach wird der Cursor zurückgesetzt (`restoreCursor`, Default an).
+- **Nutzereingabe:** Während einer Hardware-Aktion beobachtet ein Low-Level-Hook physische (nicht injizierte) Eingaben. Kommt eine,
+  werden ausstehende Batches verworfen, alle gedrückten Tasten losgelassen und `ActionFailed userInput` gemeldet.
+- **UIPI:** `SendInput` scheitert bei erhöhten Zielen still; deshalb prüft der Guard die Integritätsstufe vorher (§3.4 Schritt 6).
+- **Gesperrte Sitzung / sicherer Desktop:** `ActionFailed desktopLocked`.
+
+## 6. Treiber
+### 6.1 UIA (S20)
+- Semantische Aktionen laufen auf einem **eigenen MTA-Action-Worker** pro Aktion (nicht auf der Lane des Prozesses): Ein `Invoke`, das
+  einen modalen Dialog öffnet, kehrt bei WinForms/Win32 erst nach dessen Schließen zurück. Kehrt der Aufruf nicht innerhalb von 1 s
+  zurück, antwortet der Daemon mit `dispatched: true`; der Worker läuft bis zur Rückkehr weiter (höchstens 4 gleichzeitig, danach
+  `ActionFailed driverError` mit Hinweis). Die Lane bleibt für Lesezugriffe frei.
+- Zustände: `IsEnabled`, `IsOffscreen`, `BoundingRectangle`, `IsKeyboardFocusable`, `HasKeyboardFocus`, `IsPassword`, unterstützte
+  Patterns, `Value.IsReadOnly`, `ExpandCollapse.State` in **einem** CacheRequest (S19 für `dryRun`).
+- Fehler: `E_ACCESSDENIED` → `AccessDenied`, `ElementNotEnabled` → `NotActionable notEnabled` (wenn noch Zeit: weiter warten),
+  `ElementNotAvailable` → `ElementStale` bzw. bei Selektoren: neu auflösen (vor dem Dispatch).
+
+### 6.2 CDP (S21)
+- **Zweistufige Allowlist** (Invariante 13): Die Lese-Allowlist aus SPEC-PHASE3 §6 bleibt unverändert. Zusätzlich gibt es eine
+  **Aktions-Stufe**, die eine Verbindung nur mit einer Freigabe (`CdpActionGrant`) nutzen darf; die Freigabe kann nur der
+  `ActionService` nach dem Guard ausstellen, und ein Daemon ohne `--allow-actions` erzeugt den Aktions-Ausführer gar nicht:
+  - `Input.dispatchMouseEvent`, `Input.dispatchKeyEvent`, `Input.insertText`
+  - `DOM.focus`, `DOM.scrollIntoViewIfNeeded`, `DOM.resolveNode`
+  - `Runtime.callFunctionOn` **nur** mit einer Funktion aus dem festen Katalog `CdpActionFunctions` (Phase 4: nur `selectOption`,
+    setzt `selected` der Option bzw. hängt sie an, löst `input` und `change` mit `bubbles: true` aus) und `Runtime.releaseObject`.
+- Weiterhin **nie**: `Page.navigate`, `Page.reload`, `Target.createTarget`, `Target.closeTarget`, `Browser.close`, `Overlay.*`,
+  `Emulation.*`, `Input.dispatchDragEvent`, `Input.dispatchTouchEvent`, `Input.setIgnoreInputEvents`, `Input.synthesize*`,
+  `Input.imeSetComposition`, freies JS (`Runtime.evaluate` bleibt nur mit festen lesenden Ausdrücken und `throwOnSideEffect: true`).
+- Contract-Tests: alle CDP-Methodennamen im Code ⊂ Lese- ∪ Aktions-Stufe; Aktions-Methoden ohne Freigabe → `CdpForbiddenException`;
+  verbotene Methoden auch mit Freigabe abgelehnt; der Funktionstext jedes `callFunctionOn` wortgleich aus dem Katalog; ein read-only-
+  Daemon schickt gegen den Fake-Browser kein einziges Aktions-Kommando.
+- Koordinaten: CSS-Pixel des Hauptframe-Viewports (Rückrechnung aus den physischen Rechtecken bzw. `DOM.getContentQuads`), Events an
+  die Session der Seite (Chromium leitet in OOPIFs weiter). Die Seite muss sichtbar sein (`visible`).
+
+### 6.3 MSAA/IA2 (S21)
+- `accDoDefaultAction`, `accSelect`, `put_accValue` auf der STA-Lane des Prozesses, nur über `MsaaActions` mit Freigabe; die
+  Lesepfade bleiben unverändert (Vertragstest aus S16 bleibt für sie bestehen). Wie bei UIA: nach 1 s `dispatched: true`; die Lane
+  bleibt bis zur Rückkehr belegt (ihre Elemente werden ggf. über den Strukturpfad neu aufgelöst).
+- `E_NOTIMPL`/`DISP_E_MEMBERNOTFOUND` → `auto` nimmt Hardware (vor dem Dispatch erkannt über `get_accDefaultAction` bzw. Zustände),
+  sonst `NotActionable unsupported`.
+
+### 6.4 Java Access Bridge (S21)
+- `doAccessibleActions` (Default-Aktion), `setTextContents`, `requestFocus`, `addAccessibleSelectionFromContext`,
+  `clearAccessibleSelectionFromContext` über `IJabApi` auf dem Aufruf-Thread mit 1-s-Wächter. Ein Aufruf, der länger braucht (z. B.
+  weil die Aktion einen modalen Dialog öffnet), ergibt `dispatched: true`; die Bridge gilt bis zur Rückkehr als „busy“ (alle weiteren
+  Java-Aufrufe → sofort `Timeout`, wie in S17), andere Treiber sind nicht betroffen.
+
+## 7. Protokoll-Delta
+```
+ActionMode      = "auto" | "semantic" | "hardware"
+MouseButton     = "left" | "right" | "middle"
+Point           { x: int, y: int }
+ClickParams     { elementId?, selector?, timeoutMs?, mode?, dryRun?, processScope?: string[],
+                  button?: MouseButton, clickCount?: int, modifiers?: string[], offset?: Point }
+TypeParams      { …gemeinsam, text, replace?: bool, sensitive?: bool }
+SendKeysParams  { …gemeinsam, keys }
+InvokeParams    { …gemeinsam }
+SelectParams    { …gemeinsam, itemText?, itemNth?: int, additive?: bool }
+FocusParams     { …gemeinsam }
+ActionResult    { executed, dryRun, target: NodeSummary, mode: ActionMode, method, waitedMs, checks: ActionCheck[],
+                  verified?, dispatched?, policy?, warnings: string[] }
+ActionCheck     { name, passed, detail? }
+ActionErrorData { reason, count?, waitedMs?, process?, unmet?: string[], partial?: bool, matches?: NodeSummary[] }
+ActionPolicyInfo { enabled: bool, processes: string[], modes: string[], techs: string[], sensitiveInput: string }
+HelloResult     + actionPolicy?: ActionPolicyInfo
+```
+| Methode | Params | Result |
+|---|---|---|
+| `action.click` | `ClickParams` | `ActionResult` |
+| `action.type` | `TypeParams` | `ActionResult` |
+| `action.sendKeys` | `SendKeysParams` | `ActionResult` |
+| `action.invoke` | `InvokeParams` | `ActionResult` |
+| `action.select` | `SelectParams` | `ActionResult` |
+| `action.focus` | `FocusParams` | `ActionResult` |
+
+- `InvalidParams` u. a.: keines oder beide von `elementId`/`selector`; `clickCount` ∉ 1–2; unbekannter Modifier; `offset` außerhalb
+  des Elements (geprüft beim Dispatch → `NotActionable unsupported`); `text` leer oder zu lang; bei `select` beide von
+  `itemText`/`itemNth`; `mode: hardware` bei `invoke`/`focus`; Syntaxfehler in `keys`.
+- Capability `actions` (S19). Fehlercodes -32009 … -32012 (§4.4).
+- Jede Änderung folgt Invariante 11 (DTO → `tools/SchemaExport` → TS und Python → Protokoll-Tabelle → Contract-Snapshots) – schon in
+  S19, damit die Contract-Tests grün bleiben; S22 ergänzt in Python nur die ergonomische Schicht.
+
+## 8. CLI (S22)
+```
+uix click     <e:N | selector> [--button left|right|middle] [--double] [--modifiers ctrl,shift] [--offset x,y]
+uix type      <e:N | selector> (<text> | --text-stdin) [--append] [--secret]
+uix send-keys <e:N | selector> "<keys>"
+uix invoke    <e:N | selector>
+uix select    <e:N | selector> [--item TEXT | --nth N] [--add]
+uix focus     <e:N | selector>
+   gemeinsam: [--timeout MS] [--mode auto|semantic|hardware] [--dry-run] [--json]
+uix daemon --allow-actions --allow-process EXE… [--policy DATEI] [--no-hardware] [--allow-sensitive-input]
+           [--audit-log PFAD] [--no-action-flash] [--replace] [--exit-with PID] [--pipe NAME]
+```
+- Aktionsbefehle starten **keinen** Daemon; ohne laufenden Daemon kommt die Meldung mit dem Startbefehl.
+- Exit-Codes: 0 = ausgeführt (bzw. `dryRun` ohne Policy-Verstoß), 1 = Fehler, 2 = `NotActionable` (wie `validate` „kein eindeutiger
+  Treffer“), 4 = `ActionsDisabled`/`ActionDenied`/`AccessDenied` bzw. `dryRun` mit Policy-Verstoß.
+- Ausgabe: eine Zeile `clicked e:42 button "OK" (uia.invoke, waited 120 ms)`; nie der getippte Text.
+- `uix status` zeigt `actions: disabled (read-only)` bzw. `actions: enabled for A.exe, B.exe; modes semantic, hardware`.
+
+## 9. MCP (S22)
+- **Opt-in:** `uix mcp --allow-actions --allow-process EXE…` (Allowlist Pflicht, sonst Exit 2). Ohne Flag ist `tools/list`
+  byte-gleich zu Phase 3 (12 Tools, Snapshot-Test).
+- Mit Flag zusätzlich: `uix_click`, `uix_type`, `uix_send_keys`, `uix_invoke`, `uix_select`, `uix_focus` (Schemas aus den Params-DTOs
+  **ohne** `processScope`, das der Server selbst setzt). Annotations `readOnlyHint: false`, `destructiveHint: true`,
+  `idempotentHint: false`, `openWorldHint: true`.
+- Jeder Aufruf schickt `processScope` = die MCP-Allowlist mit; der Daemon bildet die Schnittmenge. Der MCP-Autostart bleibt read-only.
+  Ist der Daemon read-only, liefert das Tool `isError: true` mit dem Hinweis, den User um den Start von
+  `uix daemon --allow-actions … --replace` zu bitten.
+- Die `instructions` bekommen nur im Opt-in-Modus einen Aktionsabschnitt (gesamt < 4096 Zeichen). Ergebnisse: eine Zeile mit Ziel,
+  Modus, Methode, Wartezeit und Warnungen; nie der getippte Text.
+
+## 10. Python (S22)
+- Generierte Methoden `action_click`, `action_type`, … (schon ab S19) plus ergonomische Methoden `click(target, …)`,
+  `type_text(target, text, …)`, `send_keys`, `invoke`, `select`, `focus`; `target` ist `e:N` oder ein Selektor (erkannt am Muster
+  `^e:\d+$`). Die Client-Frist wird aus `timeout_ms` + 5 s berechnet.
+- Exceptions (generiert pro Code): `ActionsDisabledError`, `ActionDeniedError` (`reason`), `NotActionableError` (`reason`, `count`,
+  `waited_ms`), `ActionFailedError` (`reason`, `partial`). Text erscheint nie in Exception-Meldungen.
+- `uix.pytest`: Fixture `uix_actions` (Daemon mit Aktionen auf privater Pipe, `--exit-with` = Testprozess, Allowlist aus
+  `--uix-allow-process`).
+
+## 11. Inspector (S23)
+- Kompakte Leiste „Test Action“ unter dem Selektor-Editor: Aktion, Parameter, Modus, Checkbox „Dry run“ (Default an), „Run“.
+- Ohne Capability `actions` ausgeblendet; mit `actionPolicy.enabled: false` klarer Status „Read-only daemon“ und nur Dry Run.
+- Das Ergebnis zeigt den Plan (Modus, Methode), die Prüfungen als Liste und die Wartezeit; Fehler mit Grund und Handlungshinweis
+  (z. B. „occluded – the Inspector covers the element“).
+
+## 12. Akzeptanzkriterien Phase 4
+- **AK-G1 Default-Deny (S19):** Ein Daemon ohne `--allow-actions` beantwortet jede echte Aktion mit `ActionsDisabled`; `dryRun`
+  liefert `policy: "actionsDisabled"`. `config.json` mit `actions` allein schaltet nicht frei. `uix mcp` ohne Flag: `tools/list`
+  byte-gleich zu Phase 3. Ohne Freischaltung existiert kein Ausführer (Vertragstest über die Daemon-Komposition).
+- **AK-G2 Guard (S19):** Allowlist, `processScope` (verengt nur), `blocked` (auch wenn auf der Allowlist), `guarded` (nur mit `!`),
+  Client-Integrität und Ziel-Integrität (`AccessDenied`) greifen in der Reihenfolge von §3.4.
+- **AK-G3 Redaction (S19):** Ein Geheimnis, das per `action.type` in ein sensibles Ziel geht (Policy `allow`) bzw. verweigert wird
+  (`deny`), steht weder im Audit-Log noch in `daemon.log`, im Ergebnis oder in Fehlermeldungen (Volltextsuche); `logText` wirkt nur bei
+  nicht sensiblen Zielen.
+- **AK-W1 Auto-Wait (S19 gegen Fakes, S20 echt):** verzögert aktiviertes Ziel wird erst danach ausgeführt; erscheinendes Element wird
+  abgewartet; bewegtes Element wartet auf Stabilität; zwei Treffer → `ambiguous` nach ~500 ms, nichts ausgeführt; Verdeckung →
+  `occluded`; `$/cancelRequest` → Rückkehr ≤ 100 ms, nichts ausgeführt; `timeoutMs: 0` prüft genau einmal.
+- **AK-U1 UIA semantisch (S20):** click/invoke/toggle/select/expand/type/focus gegen WPF und WinForms, ohne dass sich Cursor-Position
+  oder Vordergrundfenster ändern; ein `Invoke`, das einen modalen Dialog öffnet, liefert `dispatched: true`, und die Lane bleibt lesbar.
+- **AK-H1 Hardware (S20, `UIX_TEST_INPUT=1`):** Klick, Doppel- und Rechtsklick mit Modifiern, Unicode-`type` (`äöü ß € 😀`) und Chords,
+  geprüft über das Action-Log der TestApp; danach ist keine Taste gedrückt und der Cursor zurückgesetzt; physische Eingabe bricht ab.
+- **AK-C4 CDP (S21):** click/type/select/focus/sendKeys auf der Web-TestApp inklusive Shadow-DOM und OOPIF; ein read-only-Daemon
+  schickt gegen den Fake-Browser kein Aktions-Kommando; der Funktionskatalog ist wortgleich.
+- **AK-MS2 MSAA (S21):** Default-Aktion, Auswahl und Wert auf der MSAA-TestApp; Hardware-Fallback bei `E_NOTIMPL`.
+- **AK-J3 Java (S21):** Default-Aktion, Text, Auswahl und Fokus auf der Swing-TestApp; Aktion mit modalem Dialog → `dispatched: true`,
+  Bridge danach wieder nutzbar.
+- **AK-P3 Python (S22):** pytest-E2E mit Aktionen und typisierten Exceptions; kein Text in Exceptions.
+- **AK-MC1 MCP (S22):** Opt-in, Schnittmenge per `processScope`, read-only-Daemon → `isError` mit Hinweis.
+- **AK-I1 Inspector (S23):** Dry-Run-Vorschau gegen einen read-only-Daemon, Ausführung gegen einen freigeschalteten.
+- **AK-T3 Regression (S23):** alle Tests aus Phase 1–3 unverändert grün, NFRs unverändert.
+
+## 13. Nicht-funktionale Anforderungen
+- Ohne Freischaltung keine Mehrlast: Daemon-Start ≤ 1 s, RAM < 150 MB, keine Hooks außer dem Picker, Overlay-Update p95 ≤ 50 ms.
+- Overhead einer Aktion ohne Warten (Guard, Planung, Audit): ≤ 30 ms. Hardware-Klick von „bereit“ bis zum injizierten Batch p95
+  ≤ 100 ms.
+- Polling belastet die Ziel-App höchstens mit einer Auswertung pro Intervall (§4.3).
+
+## 14. Teststrategie
+- Die Logik (Guard, Policy, Wait-Engine, Moduswahl, Tastenzuordnung, Batches, Key-Up-Garantie, Redaction) wird deterministisch getestet:
+  `FakeActionDriver` (veränderlicher Zustand: aktiviert nach N Polls, erscheint nach t, bewegt sich, wird verdeckt) mit manueller Uhr,
+  `FakeInputInjector` (zeichnet `INPUT`-Strukturen auf).
+- Semantische Desktop-Tests (`Category=Desktop`) laufen ohne Mausbewegung gegen die TestApps.
+- **Hardware-Input-Tests** tragen zusätzlich `Category=Input` und laufen nur mit `UIX_TEST_INPUT=1`, nach Ankündigung an den User.
+  Vorher: Sitzung nicht gesperrt, User seit ≥ 5 s inaktiv (`GetLastInputInfo`); ein Low-Level-Hook im Testprozess bricht bei
+  physischer Eingabe mit „user interfered – rerun“ ab. Ziele sind nur TestApps mit `--topmost`, verifiziert wird über ihr Action-Log.
+- Daemons mit Aktionen laufen in Tests nur auf einer privaten Pipe mit `--exit-with <testhost-pid>`.
+
+## 15. Definition of Done Phase 4
+Alle Slices S19–S23 umgesetzt, AK-G1 … AK-T3 automatisiert abgesichert, soweit möglich (Hardware-Tests mit `UIX_TEST_INPUT=1` einmal
+pro Slice nach Ankündigung); Unit-, Contract-, Desktop- und CLI-Tests grün; rein visuelle bzw. umgebungsabhängige Prüfungen (UIPI mit
+einer erhöhten App, Multi-Monitor/DPI für Hardware-Klicks) in `docs/manual-tests.md`; SPEC-PHASE4, ARCHITECTURE und CLAUDE.md entsprechen
+dem Code.
+
+## 16. Offene Fragen
+- Ergebnisse der Probes P1–P5 (`docs/ARCHITECTURE.md` §15.1) können §5.9 (Vordergrund) und §6 (Verhalten bei modalen Dialogen)
+  präzisieren.
+- Später: `force`, Ablaufzeit der Freischaltung, benannte Aktionen (Java/MSAA), Drag-and-Drop, `sendKeys` mit Satzzeichen über das
+  Tastaturlayout des Ziels.

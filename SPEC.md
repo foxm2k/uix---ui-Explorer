@@ -362,7 +362,8 @@ Uix.TestApp.Wpf, Uix.TestApp.WinForms, Notepad, Rechner (UWP), Datei-Explorer, E
   und `labeledby` (S12a/S12b), Python-Client-Paket `uix-client` (S13)
 - **Später (aus Phase 2 verschoben):** UIA-Events für Auto-Refresh
 - **Phase 3:** Weitere Treiber (MSAA/IA2, Java Access Bridge, Chromium/CDP, SAP GUI Scripting), Technologie-Wechsel per `tech::` (§5.3)
-- **Phase 4 (offen):** Aktions-API (click/type/invoke) mit Sicherheitsmodell
+- **Phase 4 (geplant, verbindlich spezifiziert in `docs/SPEC-PHASE4.md`):** Aktions-API (click/type/sendKeys/invoke/select/focus) mit
+  Auto-Waiting und Default-Deny-Sicherheitsmodell (S19–S23)
 
 ## 12. Offene Fragen
 - Lizenz bzw. Open-Source-Strategie (beeinflusst nur die Auswahl der Abhängigkeiten; aktuell gilt: nur permissive Lizenzen)

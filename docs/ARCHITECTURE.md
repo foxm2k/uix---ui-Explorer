@@ -1,6 +1,6 @@
 # Architektur – Uix
-Status: v1.1 · 2026-12-02 · Phase 2 umgesetzt, Phase 3 läuft (S14, S15 umgesetzt) · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md` und
-`docs/SPEC-PHASE3.md` (das *Was*) um das *Wie*
+Status: v1.2 · 2026-12-03 · Phase 2 und 3 umgesetzt, Phase 4 geplant (S19–S23) · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`,
+`docs/SPEC-PHASE3.md` und `docs/SPEC-PHASE4.md` (das *Was*) um das *Wie*
 
 ## 1. Überblick
 
@@ -83,6 +83,13 @@ TestApp `Uix.TestApp.Msaa` (rohes Win32-Fenster mit eigenem `IAccessible`/IA2 pe
 `Uix.Driver.Java` (S17) mit Testprojekt und `tests/TestApps/Swing` (Java-Quellen, zur Testzeit mit `javac` gebaut). Fremdtreiber hängen an `Core` und `Platform.Windows`, der Daemon referenziert sie und adaptiert sie über
 `IInspectionDriver` (§6.3).
 
+**Ab S19 (Phase 4, `docs/SPEC-PHASE4.md`, §15):** `Uix.Core/Actions` (Wait-Engine `ActionWaiter`, Prüfregeln, `KeyChordParser`,
+`IActionableDriver`, Uhr-Abstraktion; plattformneutral), `Uix.Daemon/Actions` (`ActionService`, `ActionGuard`, `ActionPolicy`,
+`ProtectedProcesses`, `ActionAudit`), ab S20 `Uix.Platform.Windows/Input` (`InputInjector` über `SendInput`, `KeyboardMap`,
+`ForegroundControl`, `UserInputWatch`) und Aktions-Ausführer pro Treiber (`UiaActions`, ab S21 `CdpActions`, `MsaaActions`,
+`JavaActions`). Testtreiber `FakeActionDriver` in `tests/Shared/Core` (veränderlicher Zustand, manuelle Uhr), `FakeInputInjector`
+ab S20.
+
 **Abhängigkeitsrichtung:** `Core` ← `Driver.Uia` ← `Daemon`; `Driver.Uia` → `Platform.Windows` (Prozessnamen, Geometrie) und
 `Daemon` → `Platform.Windows` (Overlay, Hooks); `Protocol` wird von `Daemon` und `Client` genutzt.
 `Cli` hostet `Daemon` (Subcommand `daemon`) und nutzt `Client` für alle anderen Befehle. `Inspector` und `Mcp` hängen nur an
@@ -108,6 +115,10 @@ TestApp `Uix.TestApp.Msaa` (rohes Win32-Fenster mit eigenem `IAccessible`/IA2 pe
 | Multi-Tech (ab S14) | Ein Router im Daemon über alle Treiber; UIA ist Host, Fremdtreiber docken per HWND an (Claims `primary`/`supplement`); Tech-Wechsel in `Uix.Core` über `IDriver.AttachAsync` | Selektoren ohne `tech::` bleiben exakt UIA (keine Regression); Fremdinhalt nur dort, wo er Mehrwert hat (Java) oder ausdrücklich gewünscht ist |
 | CDP (ab S15) | Eigener schlanker Client: `ClientWebSocket` + `System.Text.Json`, Allowlist nur lesender Methoden | Keine neue Abhängigkeit (kein Playwright/Selenium), Nur-Lese-Garantie prüfbar |
 | MSAA/IA2 (ab S16) | oleacc über CsWin32; IA2-Interfaces als `[GeneratedComInterface]` aus der öffentlichen IA2-IDL (BSD-3-Clause); Proxy `ia2comproxy.dll` gehört zu Windows | Keine fremden Binaries; COM-Source-Generator ist Teil von .NET |
+| Aktionen (ab S19) | Default-Deny: nur mit `uix daemon --allow-actions` und Prozess-Allowlist; Policy fest für die Lebensdauer des Daemons, Clients verengen nur (`processScope`); `ActionGuard` vor jeder Ausführung | Autostart und Standard-Daemon bleiben vollständig read-only; kein RPC kann Rechte erweitern |
+| Moduswahl (ab S19) | `auto` entscheidet **vor** dem Dispatch (semantisch, sonst Hardware); höchstens eine Ausführung, kein Retry | Ein zweiter Versuch könnte doppelt auslösen (z. B. zweimal „Senden“) |
+| Hardware-Input (ab S20) | `SendInput` auf eigenem Thread, daemonweit serialisiert, ein Batch pro Klick, Abbruch bei physischer Eingabe | Eine Maus, eine Tastatur; Nutzer behält die Kontrolle |
+| CDP-Aktionen (ab S21) | Zweite Allowlist-Stufe nur mit Freigabe des Guards; `Runtime.callFunctionOn` nur mit festem Funktionskatalog | Read-only-Garantie bleibt prüfbar, keine freie JS-Ausführung |
 | Java Access Bridge (ab S17) | `WindowsAccessBridge-64.dll` zur Laufzeit per `NativeLibrary` + Funktionszeiger (dokumentierte Ausnahme von „nur CsWin32“), eigener Message-Loop-Thread hinter `IJabApi` | Nicht in den Win32-Metadaten; DLL wird nicht ausgeliefert; Auslagerung in einen Helper-Prozess bleibt ohne Umbau möglich |
 
 ## 4. Selector-Engine (`Uix.Core`)
@@ -377,6 +388,26 @@ mit derselben Hash-Kopfzeile; `--check` und `PythonClientContractTests` decken a
 
 Kein Treiber ruft auf dem Win32-UI-Thread (Overlay, Hooks) oder in einem RPC-Handler direkt in eine Ziel-App.
 
+**Aktionen (ab Phase 4, §6.5):** UIA führt semantische Aktionen auf einem eigenen MTA-Action-Worker pro Aktion aus (nicht auf der
+Lane: ein `Invoke`, das einen modalen Dialog öffnet, blockiert bis zu dessen Schließen); MSAA auf der STA-Lane, Java auf dem
+Aufruf-Thread, CDP async; Hardware-Input auf dem Thread `Uix.Input`, daemonweit serialisiert.
+
+### 6.5 Aktions-Pipeline (ab S19, SPEC-PHASE4 §3–§5)
+```
+ RPC action.* ──► ActionService (Uix.Daemon/Actions)
+                    ├─ ActionGuard: freigeschaltet? Client-IL/AppContainer (Pipe-Client-PID)
+                    ├─ ActionWaiter (Uix.Core): pollt Selektor/Element über den Router bis count == 1 und Prüfungen erfüllt
+                    ├─ ActionGuard: Zielprozess (Top-Level/UWP), blocked/guarded, Allowlist ∩ processScope, Ziel-IL, Tech/Modus,
+                    │               sensible Eingabe, Chords
+                    ├─ Planner: auto → semantic | hardware (vor dem Dispatch, danach kein Wechsel)
+                    ├─ Flash (Overlay 500 ms) ─► Executor: IActionableDriver (Thread des Treibers) | InputInjector (Uix.Input)
+                    ├─ Verify (Wert/Auswahl/Fokus neu lesen, wo möglich)
+                    └─ ActionAudit (JSON Lines, Text redigiert) ─► ActionResult | Fehler -32009…-32012
+```
+- `dryRun` läuft dieselbe Kette bis vor „Flash“, ohne `scrollIntoView`; Policy-Verstöße stehen dann im Ergebnis.
+- Ein Daemon ohne `--allow-actions` erzeugt keine Executor (UIA-Aktionen, `InputInjector`, CDP-Aktionsfreigabe); `IActionableDriver`
+  liefert dann nur Zustände für `dryRun`.
+
 ## 7. Picker-Ablauf
 
 1. Der Client ruft `picker.start` auf. Läuft schon ein Picker (anderer Client), antwortet der Daemon mit `PickerBusy`. Sonst installiert er die Hooks.
@@ -413,6 +444,12 @@ Kein Treiber ruft auf dem Win32-UI-Thread (Overlay, Hooks) oder in einem RPC-Han
 | CDP: Tab ↔ Fenster-Zuordnung, Koordinaten unter Zoom/DPI/OOPIF (S15) | Mehrere Signale für die Zuordnung, Umrechnung über `devicePixelRatio` und das UIA-Rechteck des Dokuments, UIA als Vergleichswert in Tests, Probe §14.3 |
 | MSAA: keine stabile Identität, STA-Bindung (S16) | IA2 `uniqueID` → Eltern + `ChildId` → Strukturpfad; STA-Lanes; Neuauflösung über den Pfad mit Prüfung von Rolle und `uniqueID` statt Crash; Referenzen nur für registrierte Elemente, Freigabe auf der eigenen Lane (`MsaaDiagnostics` zählt Lecks und Fremd-Thread-Freigaben) |
 | JAB: Hänger am EDT, globaler DLL-Zustand, 32-Bit-JVMs (S17) | Probe §14.3, eigener Thread hinter `IJabApi` (auslagerbar), Watchdog, Diagnosen statt Fehlern |
+| Aktionen öffnen modale Dialoge und blockieren (Phase 4) | UIA: eigener Action-Worker, nach 1 s `dispatched: true`; MSAA/Java: Lane bzw. Bridge bleibt bis zur Rückkehr belegt; Probe P2 (§15.1) |
+| Vordergrund-Sperre für Hardware-Input (Phase 4) | Nur saubere Wege (UIA `SetFocus`, `SetForegroundWindow`), sonst `foregroundDenied`; Probe P1 |
+| TOCTOU und Nutzereingaben bei `SendInput` (Phase 4) | Ein Batch pro Klick, Prüfung direkt davor und danach, Low-Level-Hook bricht bei physischer Eingabe ab, Key-Up-Garantie |
+| Confused Deputy / UIPI (Phase 4) | Client-IL ≥ Daemon-IL, keine AppContainer-Clients, Ziel-IL ≤ min(Client, Daemon) |
+| Agent tippt in Terminal/Shell (Phase 4) | `guarded`-Stufe, Win-Taste und Shell-Chords gesperrt, MCP nur mit eigenem Opt-in und Schnittmenge |
+| Liegengebliebener Daemon mit Aktionen nach Testabsturz (Phase 4) | Tests nur auf privater Pipe mit `--exit-with <testhost-pid>` |
 
 ## 9. Umsetzung in vertikalen Slices
 Jeder Slice ist lauffähig und automatisiert getestet (Unit, Contract, Desktop, CLI). Rein visuelle Prüfungen werden in `docs/manual-tests.md`
@@ -439,6 +476,11 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S16 MSAA/IA2** | `Uix.Driver.Msaa`, generischer `WorkerPool` mit STA, IA2 per `[GeneratedComInterface]`, `Uix.TestApp.Msaa` | Desktop gegen die TestApp (prozessübergreifend über `ia2comproxy.dll`); AK-M1 |
 | ✅ | **S17 Java Access Bridge** | `Uix.Driver.Java` hinter `IJabApi`, Message-Loop-Thread, Claims für `SunAwt*`, DPI-Kalibrierung, Diagnosen | `FakeJab` (mit Leck-Zählung), Swing-TestApp per `javac` (übersprungen ohne JDK), `-Dsun.java2d.uiScale=1.5`; AK-J1, AK-J2 |
 | ✅ | **S18 Multi-Tech-Inspector & Abschluss** | Badges, „Inspect with …“, `attr.*`/`exists` im Panel, CDP-Alternative im Generator, MCP-Hilfe, Python, Phase-3-AKs | Vitest, Inspector-Desktop, MCP- und Python-Tests; AK-X1 |
+| ⬜ | **S19 Sicherheit, Auto-Wait, Protokoll (Phase 4)** | `ActionPolicy` (config/CLI), `ActionGuard` (Default-Deny, Client-/Ziel-IL, `blocked`/`guarded`, Allowlist ∩ `processScope`, sensible Eingabe, Chords), `ActionAudit` mit Redaction, `ActionWaiter` + `KeyChordParser` in Core (test-first), `action.*`-DTOs, Capability `actions`, `hello.actionPolicy`, Fehlercodes -32009…-32012, Schema-Export TS + Python, `ActionService` mit `FakeActionDriver`, UIA-Zustandslesen für `dryRun`, `uix daemon --allow-actions/--allow-process/--policy/--replace/--exit-with/--pipe` | Core-, Daemon-, Contract-Tests, Desktop-`dryRun` gegen WPF; AK-G1…G3, AK-W1 (Fake) |
+| ⬜ | **S20 UIA-Aktionen & Win32-Input** | UIA-Patterns auf Action-Workern, `InputInjector`/`KeyboardMap`/`ForegroundControl`/`UserInputWatch`, Moduswahl, UIPI, Cursor-Restore, Flash; TestApps mit Action-Log, verzögerten/bewegten/verdeckten Elementen, PasswordBox, ComboBox, Modaldialog | Desktop (semantisch), `Category=Input` mit `UIX_TEST_INPUT=1`; AK-U1, AK-H1, AK-W1 |
+| ⬜ | **S21 Multi-Tech-Aktionen** (ggf. S21a CDP, S21b MSAA + Java) | CDP-Aktionsstufe mit Freigabe und Funktionskatalog, MSAA `accDoDefaultAction`/`accSelect`/`put_accValue`, JAB-Aktionen hinter `IJabApi`; Action-Logs in Web-, MSAA- und Swing-TestApp | Fake-Browser/FakeJab/Desktop; AK-C4, AK-MS2, AK-J3 |
+| ⬜ | **S22 CLI, Python, MCP** | `uix click/type/send-keys/invoke/select/focus`, Python-Ergonomie und Exceptions, `uix.pytest`-Fixture, `uix mcp --allow-actions` mit `processScope` | CLI-, Python-, MCP-Tests; AK-P3, AK-MC1 |
+| ⬜ | **S23 Inspector-Sandbox & Abschluss** | „Test Action“-Leiste mit Dry-Run, Read-only-Status, Cross-Tech-Akzeptanz, Review, Doku | Vitest, Inspector-Desktop; AK-I1, AK-T3 |
 
 ### Plan Phase 2 (Stand 2026-11-29)
 - **Was:** `docs/SPEC-PHASE2.md` (verbindlich). Reihenfolge S10 → S11 → S12a → S12b → S13; das Python-Paket kommt zuletzt, damit die
@@ -454,6 +496,14 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   reines UIA. Keine neuen NuGet-Abhängigkeiten (CDP über .NET-Bordmittel, COM-Source-Generator, JAB per `NativeLibrary`). Uix startet
   oder konfiguriert nie Browser/JVMs; Tests aktivieren die Access Bridge pro JVM (System-Property), nie per `jabswitch`. Der manuelle
   Endtest von Phase 1–3 findet gesammelt am Ende statt.
+
+### Plan Phase 4 (Stand 2026-12-03)
+- **Was:** `docs/SPEC-PHASE4.md` (verbindlich). Reihenfolge S19 → S20 → S21 (ggf. S21a/S21b) → S22 → S23; vor S19 die Wegwerf-Probes
+  P1–P5 im Scratchpad (Ergebnisse §15.1).
+- **Leitplanken:** `protocolVersion` bleibt 1 (Capability `actions`, `hello.actionPolicy`, Fehlercodes -32009…-32012). Default-Deny:
+  Autostart und Standard-Daemon bleiben read-only, die Policy steht nur beim Start fest. Höchstens eine Ausführung pro Aufruf, nie bei
+  Mehrdeutigkeit. Kein getippter Text in Logs/Fehlern. Hardware-Input-Tests nur mit `UIX_TEST_INPUT=1` und Ankündigung; Daemons mit
+  Aktionen in Tests nur auf privater Pipe mit `--exit-with`. Keine neuen NuGet-Abhängigkeiten.
 
 ### Übergabe (Stand nach S18 · Phase 3 automatisiert fertig · 2026-12-03)
 - **Stand:** S18 (Multi-Tech im Inspector, MCP-/Python-Abgleich, Abschluss Phase 3; `docs/SPEC-PHASE3.md` §5.2, §9–§14, AK-X1) ist
@@ -1404,3 +1454,7 @@ Eine `WM_NULL`-Probe erkennt den Hänger nicht: Die Fensternachrichten verarbeit
   - `PythonMultiTechDesktopTests` in `Uix.Python.Tests`, mit `python/tests/test_multitech.py`: einziger Desktop-Test dieses Projekts.
     Er startet den Daemon dieses Builds über `UIX_EXE`.
   - `CdpDesktopTests.Generator_offers_the_cdp_selector_…`.
+
+## 15. Aktionen (Phase 4, ab S19)
+### 15.1 Ergebnisse der Probes (vor S19)
+_Noch offen: P1 Vordergrund, P2 modale Dialoge, P3 `SendInput`, P4 CDP-`Input.*`, P5 JAB-Aktionsfunktionen._
