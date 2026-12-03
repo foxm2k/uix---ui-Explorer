@@ -16,6 +16,9 @@ public sealed record HelloResult
 
     /// <summary>All configured drivers with their state (SPEC-PHASE3 §2, capability <c>multitech</c>); absent from older daemons.</summary>
     public IReadOnlyList<DriverStatus>? DriverStatus { get; init; }
+
+    /// <summary>The action policy (SPEC-PHASE4 §3.2, capability <c>actions</c>); absent from older daemons.</summary>
+    public ActionPolicyInfo? ActionPolicy { get; init; }
 }
 
 /// <summary>State of one configured driver.</summary>

@@ -238,6 +238,9 @@ internal sealed class FakeElementService : IElementService
     /// <summary>Runs before every selector search of the fake driver (inject delays or failures).</summary>
     public Func<INode, CancellationToken, Task>? BeforeFind { get; set; }
 
+    /// <summary>Contexts whose searches "do not respond" (skipped, reported as <c>PartialResult</c>).</summary>
+    public Func<INode, bool>? Unresponsive { get; set; }
+
     private (string Key, DriverRegistry Drivers, FakeNode Desktop)? _tree;
 
     /// <summary>
@@ -276,7 +279,11 @@ internal sealed class FakeElementService : IElementService
             }.At(0, i * 100, 80, 100))
             .ToArray());
         var desktop = new FakeNode("pane", ("name", "Desktop 1"), ("class", "#32769")) { Tag = Desktop }.Add(window);
-        var driver = new FakeDriver(desktop) { BeforeFind = (node, ct) => BeforeFind?.Invoke(node, ct) ?? Task.CompletedTask };
+        var driver = new FakeDriver(desktop)
+        {
+            BeforeFind = (node, ct) => BeforeFind?.Invoke(node, ct) ?? Task.CompletedTask,
+            Unresponsive = node => Unresponsive?.Invoke(node) == true,
+        };
         _tree = (key, new DriverRegistry([driver], "uia"), desktop);
         return _tree.Value;
     }

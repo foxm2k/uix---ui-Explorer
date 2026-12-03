@@ -18,6 +18,9 @@ internal sealed class UiaContext : IDisposable
     private readonly Dictionary<int, ProcessFacts> _processes = [];
     private readonly Dictionary<(UiaTreeView View, bool WithLabels), CacheRequest> _childrenCaches = [];
     private CacheRequest? _elementCacheWithLabels;
+    private CacheRequest? _actionCache;
+    private CacheRequest? _runtimeIdCache;
+    private CacheRequest? _windowHandleCache;
     private readonly Dictionary<UiaTreeView, ITreeWalker> _walkers = [];
     private int[]? _rootRuntimeId;
 
@@ -62,6 +65,15 @@ internal sealed class UiaContext : IDisposable
     public CacheRequest PropertiesCache { get; }
 
     public PropertyCatalog Catalog { get; }
+
+    /// <summary>Everything an action needs to know about one element, in one round trip (SPEC-PHASE4 §6.1).</summary>
+    public CacheRequest ActionCache => _actionCache ??= CreateActionCache();
+
+    /// <summary>Only the RuntimeId, for walking up from a hit-tested element.</summary>
+    public CacheRequest RuntimeIdCache => _runtimeIdCache ??= CreateSingle(Automation.PropertyLibrary.Element.RuntimeId);
+
+    /// <summary>Only the NativeWindowHandle, for finding an element's nearest window.</summary>
+    public CacheRequest WindowHandleCache => _windowHandleCache ??= CreateSingle(Automation.PropertyLibrary.Element.NativeWindowHandle);
 
     /// <summary>Walks the Control View (the default tree view, SPEC §6.3).</summary>
     public ITreeWalker ControlViewWalker => Walker(UiaTreeView.Control);
@@ -209,6 +221,36 @@ internal sealed class UiaContext : IDisposable
             cache.Add(Automation.PropertyLibrary.Element.LabeledBy);
         }
 
+        return cache;
+    }
+
+    private CacheRequest CreateActionCache()
+    {
+        var cache = new CacheRequest { TreeScope = TreeScope.Element, AutomationElementMode = AutomationElementMode.Full };
+        var library = Automation.PropertyLibrary;
+        var element = library.Element;
+        var availability = library.PatternAvailability;
+        PropertyId[] ids =
+        [
+            element.IsEnabled, element.IsOffscreen, element.BoundingRectangle, element.IsKeyboardFocusable, element.HasKeyboardFocus,
+            element.IsPassword, element.FrameworkId, element.NativeWindowHandle, element.ProcessId, element.ControlType, element.RuntimeId,
+            availability.IsInvokePatternAvailable, availability.IsTogglePatternAvailable, availability.IsSelectionItemPatternAvailable,
+            availability.IsExpandCollapsePatternAvailable, availability.IsLegacyIAccessiblePatternAvailable, availability.IsValuePatternAvailable,
+            availability.IsSelectionPatternAvailable, availability.IsScrollItemPatternAvailable, availability.IsItemContainerPatternAvailable,
+            library.Value.IsReadOnly, library.LegacyIAccessible.DefaultAction, library.ExpandCollapse.ExpandCollapseState,
+        ];
+        foreach (var id in ids.Where(id => id != PropertyId.NotSupportedByFramework))
+        {
+            cache.Add(id);
+        }
+
+        return cache;
+    }
+
+    private static CacheRequest CreateSingle(PropertyId id)
+    {
+        var cache = new CacheRequest { TreeScope = TreeScope.Element, AutomationElementMode = AutomationElementMode.Full };
+        cache.Add(id);
         return cache;
     }
 

@@ -3,6 +3,191 @@
   "$id": "urn:uix:protocol:v1",
   "title": "Uix protocol v1",
   "$defs": {
+    "ActionCheck": {
+      "title": "ActionCheck",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "passed"
+      ]
+    },
+    "ActionErrorData": {
+      "title": "ActionErrorData",
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "count": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "waitedMs": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "process": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unmet": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "partial": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "matches": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/NodeSummary"
+          }
+        }
+      },
+      "required": [
+        "reason"
+      ]
+    },
+    "ActionMode": {
+      "title": "ActionMode",
+      "enum": [
+        "auto",
+        "semantic",
+        "hardware"
+      ]
+    },
+    "ActionPolicyInfo": {
+      "title": "ActionPolicyInfo",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "processes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "modes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "techs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sensitiveInput": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "enabled",
+        "processes",
+        "modes",
+        "techs",
+        "sensitiveInput"
+      ]
+    },
+    "ActionResult": {
+      "title": "ActionResult",
+      "type": "object",
+      "properties": {
+        "executed": {
+          "type": "boolean"
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "target": {
+          "$ref": "#/$defs/NodeSummary"
+        },
+        "mode": {
+          "$ref": "#/$defs/ActionMode"
+        },
+        "method": {
+          "type": "string"
+        },
+        "waitedMs": {
+          "type": "integer"
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ActionCheck"
+          }
+        },
+        "verified": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "dispatched": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "policy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "executed",
+        "dryRun",
+        "target",
+        "mode",
+        "method",
+        "waitedMs",
+        "checks",
+        "warnings"
+      ]
+    },
     "AnchorResult": {
       "title": "AnchorResult",
       "type": "object",
@@ -22,6 +207,90 @@
         "text",
         "candidates"
       ]
+    },
+    "ClickParams": {
+      "title": "ClickParams",
+      "type": "object",
+      "properties": {
+        "elementId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "selector": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeoutMs": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActionMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dryRun": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "processScope": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "button": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MouseButton"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "clickCount": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "modifiers": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "offset": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Point"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
     },
     "Diagnostic": {
       "title": "Diagnostic",
@@ -245,6 +514,55 @@
         "exists"
       ]
     },
+    "FocusParams": {
+      "title": "FocusParams",
+      "type": "object",
+      "properties": {
+        "elementId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "selector": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeoutMs": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActionMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dryRun": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "processScope": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "HelloParams": {
       "title": "HelloParams",
       "type": "object",
@@ -291,6 +609,16 @@
           "items": {
             "$ref": "#/$defs/DriverStatus"
           }
+        },
+        "actionPolicy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActionPolicyInfo"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -376,6 +704,55 @@
               "type": "null"
             }
           ]
+        }
+      }
+    },
+    "InvokeParams": {
+      "title": "InvokeParams",
+      "type": "object",
+      "properties": {
+        "elementId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "selector": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeoutMs": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActionMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dryRun": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "processScope": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
         }
       }
     },
@@ -495,6 +872,14 @@
         "tech",
         "role",
         "attributes"
+      ]
+    },
+    "MouseButton": {
+      "title": "MouseButton",
+      "enum": [
+        "left",
+        "right",
+        "middle"
       ]
     },
     "NodeSummary": {
@@ -681,6 +1066,22 @@
         }
       }
     },
+    "Point": {
+      "title": "Point",
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ]
+    },
     "Property": {
       "title": "Property",
       "type": "object",
@@ -767,6 +1168,73 @@
         "text",
         "candidates"
       ]
+    },
+    "SelectParams": {
+      "title": "SelectParams",
+      "type": "object",
+      "properties": {
+        "elementId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "selector": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeoutMs": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActionMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dryRun": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "processScope": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "itemText": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "itemNth": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "additive": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
     },
     "SelectorAnchorParams": {
       "title": "SelectorAnchorParams",
@@ -1072,6 +1540,61 @@
         "diagnostics"
       ]
     },
+    "SendKeysParams": {
+      "title": "SendKeysParams",
+      "type": "object",
+      "properties": {
+        "elementId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "selector": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeoutMs": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActionMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dryRun": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "processScope": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "keys": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "keys"
+      ]
+    },
     "ShutdownParams": {
       "title": "ShutdownParams",
       "type": "object"
@@ -1213,6 +1736,73 @@
         "control",
         "raw",
         "content"
+      ]
+    },
+    "TypeParams": {
+      "title": "TypeParams",
+      "type": "object",
+      "properties": {
+        "elementId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "selector": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeoutMs": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActionMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dryRun": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "processScope": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "text": {
+          "type": "string"
+        },
+        "replace": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "sensitive": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "text"
       ]
     }
   }

@@ -1,5 +1,5 @@
 # Architektur – Uix
-Status: v1.2 · 2026-12-03 · Phase 2 und 3 umgesetzt, Phase 4 geplant (S19–S23) · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`,
+Status: v1.3 · 2026-12-03 · Phase 2 und 3 umgesetzt, Phase 4 läuft (S19 umgesetzt, S20–S23 geplant) · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`,
 `docs/SPEC-PHASE3.md` und `docs/SPEC-PHASE4.md` (das *Was*) um das *Wie*
 
 ## 1. Überblick
@@ -476,7 +476,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S16 MSAA/IA2** | `Uix.Driver.Msaa`, generischer `WorkerPool` mit STA, IA2 per `[GeneratedComInterface]`, `Uix.TestApp.Msaa` | Desktop gegen die TestApp (prozessübergreifend über `ia2comproxy.dll`); AK-M1 |
 | ✅ | **S17 Java Access Bridge** | `Uix.Driver.Java` hinter `IJabApi`, Message-Loop-Thread, Claims für `SunAwt*`, DPI-Kalibrierung, Diagnosen | `FakeJab` (mit Leck-Zählung), Swing-TestApp per `javac` (übersprungen ohne JDK), `-Dsun.java2d.uiScale=1.5`; AK-J1, AK-J2 |
 | ✅ | **S18 Multi-Tech-Inspector & Abschluss** | Badges, „Inspect with …“, `attr.*`/`exists` im Panel, CDP-Alternative im Generator, MCP-Hilfe, Python, Phase-3-AKs | Vitest, Inspector-Desktop, MCP- und Python-Tests; AK-X1 |
-| ⬜ | **S19 Sicherheit, Auto-Wait, Protokoll (Phase 4)** | `ActionPolicy` (config/CLI), `ActionGuard` (Default-Deny, Client-/Ziel-IL, `blocked`/`guarded`, Allowlist ∩ `processScope`, sensible Eingabe, Chords), `ActionAudit` mit Redaction, `ActionWaiter` + `KeyChordParser` in Core (test-first), `action.*`-DTOs, Capability `actions`, `hello.actionPolicy`, Fehlercodes -32009…-32012, Schema-Export TS + Python, `ActionService` mit `FakeActionDriver`, UIA-Zustandslesen für `dryRun`, `uix daemon --allow-actions/--allow-process/--policy/--replace/--exit-with/--pipe` | Core-, Daemon-, Contract-Tests, Desktop-`dryRun` gegen WPF; AK-G1…G3, AK-W1 (Fake) |
+| ✅ | **S19 Sicherheit, Auto-Wait, Protokoll (Phase 4)** | `ActionPolicy` (config/CLI), `ActionGuard` (Default-Deny, Client-/Ziel-IL, `blocked`/`guarded`, Allowlist ∩ `processScope`, sensible Eingabe, Chords), `ActionAudit` mit Redaction, `ActionWaiter` + `KeyChordParser` in Core (test-first), `action.*`-DTOs, Capability `actions`, `hello.actionPolicy`, Fehlercodes -32009…-32012, Schema-Export TS + Python, `ActionService` mit `FakeActionDriver`, UIA-Zustandslesen für `dryRun`, `uix daemon --allow-actions/--allow-process/--policy/--replace/--exit-with/--pipe` | Core-, Daemon-, Contract-Tests, Desktop-`dryRun` gegen WPF; AK-G1…G3, AK-W1 (Fake) |
 | ⬜ | **S20 UIA-Aktionen & Win32-Input** | UIA-Patterns auf Action-Workern, `InputInjector`/`KeyboardMap`/`ForegroundControl`/`UserInputWatch`, Moduswahl, UIPI, Cursor-Restore, Flash; TestApps mit Action-Log, verzögerten/bewegten/verdeckten Elementen, PasswordBox, ComboBox, Modaldialog | Desktop (semantisch), `Category=Input` mit `UIX_TEST_INPUT=1`; AK-U1, AK-H1, AK-W1 |
 | ⬜ | **S21 Multi-Tech-Aktionen** (ggf. S21a CDP, S21b MSAA + Java) | CDP-Aktionsstufe mit Freigabe und Funktionskatalog, MSAA `accDoDefaultAction`/`accSelect`/`put_accValue`, JAB-Aktionen hinter `IJabApi`; Action-Logs in Web-, MSAA- und Swing-TestApp | Fake-Browser/FakeJab/Desktop; AK-C4, AK-MS2, AK-J3 |
 | ⬜ | **S22 CLI, Python, MCP** | `uix click/type/send-keys/invoke/select/focus`, Python-Ergonomie und Exceptions, `uix.pytest`-Fixture, `uix mcp --allow-actions` mit `processScope` | CLI-, Python-, MCP-Tests; AK-P3, AK-MC1 |
@@ -504,6 +504,44 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   Autostart und Standard-Daemon bleiben read-only, die Policy steht nur beim Start fest. Höchstens eine Ausführung pro Aufruf, nie bei
   Mehrdeutigkeit. Kein getippter Text in Logs/Fehlern. Hardware-Input-Tests nur mit `UIX_TEST_INPUT=1` und Ankündigung; Daemons mit
   Aktionen in Tests nur auf privater Pipe mit `--exit-with`. Keine neuen NuGet-Abhängigkeiten.
+
+### Übergabe (Stand nach S19 · 2026-12-03)
+- **Stand:** S19 (Sicherheitsmodell, Auto-Wait, Protokoll; `docs/SPEC-PHASE4.md` §3, §4, §5.8, §7, AK-G1…G3, AK-W1 gegen Fakes) ist
+  fertig (Commit „feat: add the action security model, auto-wait and protocol (S19)“). Details in §15.2.
+- **Tests:** Clean-Build ohne Warnungen; `SchemaExport --check` aktuell; Web lint/test (266)/build grün; Unit/Contract 1190 grün;
+  Desktop sequenziell 249 (ohne `UIX_TEST_INPUT`): ein Smoke-Test brauchte die neue Capability `actions` (nachgezogen, grün), die
+  wegen verdeckter Fenster übersprungenen CDP-/Inspector-Tests liefen einzeln grün nach; übersprungen bleibt nur der UWP-Rechner
+  (Hintergrundstart). Review-Agent gegen `CLAUDE.md`/SPEC-PHASE4: Funde behoben (siehe §15.2 „Review“).
+- **Neu:**
+  - Core `Uix.Core/Actions`: `ActionModel` (Anfrage, Zielzustand, Plan, `IActionableDriver`/`IActionExecutor`), `KeyChordParser`,
+    `ActionPlanner` + `ActionabilityRules`, `ActionWaiter` (Uhr-Abstraktion).
+  - Daemon `Uix.Daemon/Actions`: `ActionPolicy` + `ActionPolicyLoader`, `ProtectedProcesses`, `ActionGuard`, `ActionAudit`,
+    `ActionService`. RPC `action.*` in `DaemonRpcTarget`, `hello.actionPolicy`, Capability `actions`.
+  - `WindowsActionPlatform` (Pipe-Client-PID, IL, AppContainer, Eltern-PID über `ProcessInfo` in `Uix.Platform.Windows`).
+  - UIA: `UiaDriver.ReadActionFactsAsync` (ein CacheRequest), `HitTestContainsAsync`, `UiaActionableDriver` (Methode und
+    Blockade-Risiko nach §5.8).
+  - CLI: `uix daemon --allow-actions/--allow-process/--policy/--no-hardware/--allow-sensitive-input/--audit-log/--no-action-flash/
+    --replace/--exit-with/--pipe`, `uix status [--pipe]` mit Zeile `actions:`.
+  - Protokoll: `ActionDtos.cs`, Fehlercodes -32009…-32012, Schema-Export (TS, Python mit `ActionsDisabledError` …).
+- **Entscheidungen S19:**
+  - (a) Ein read-only-Daemon plant `dryRun` so, als wären beide Modi erlaubt; Policy-Verstöße (auch `accessDenied`) stehen in
+    `policy`. Bei einem freigeschalteten Daemon wird mit der Policy geplant.
+  - (b) Die Prüfungen 4–8 laufen pro Prüfrunde des Waiters (ein Selektor kann beim Warten ein anderes Element treffen); 1, 2 und 9
+    vorher, ohne das Ziel aufzulösen.
+  - (c) `--pipe` bekommt ein eigenes Single-Instance-Objekt und keine Discovery-Datei; `--replace` schickt `system.shutdown` an
+    dieselbe Pipe und wartet ≤ 5 s.
+  - (d) Hardware-`type` gilt immer als möglich; ob das Ziel Text nimmt, entscheidet die Prüfung `editable` (`notEditable` statt
+    `unsupported`).
+  - (e) Das Audit-Log schreibt JSON mit `UnsafeRelaxedJsonEscaping` (Datei, kein HTML), damit `<redacted N chars>` lesbar bleibt.
+- **Offen für S20:**
+  1. Ausführer: `IActionExecutors` im `DaemonHost` registrieren (`ActionComposition.ExecutorFactory`), UIA auf eigenem MTA-Action-
+     Worker mit 1-s-Frist (`dispatched`), `uia.msaaDefaultAction` über oleacc auf eigenem STA-Thread.
+  2. `Uix.Platform.Windows/Input` (`InputInjector`, `KeyboardMap`, `ForegroundControl` nach D1, `UserInputWatch` mit
+     Hook-Zeitstempel), Flash, Cursor-Restore, `scrollIntoView`, Verifikation, Guard-Schritt 10 (`PickerBusy`, `desktopLocked`).
+  3. Bis dahin liefert eine echte Ausführung auf einem freigeschalteten Daemon `NotActionable unsupported` („… not available in this
+     daemon yet; dryRun checks the target“).
+  4. Python: die generierten Dataclasses (`TypeParams`) haben das Default-`repr` mit `text` – S22 (Ergonomie-Schicht) muss den Text
+     aus `repr`/Exceptions heraushalten (Invariante 19).
 
 ### Übergabe (Stand nach S18 · Phase 3 automatisiert fertig · 2026-12-03)
 - **Stand:** S18 (Multi-Tech im Inspector, MCP-/Python-Abgleich, Abschluss Phase 3; `docs/SPEC-PHASE3.md` §5.2, §9–§14, AK-X1) ist
@@ -1519,3 +1557,35 @@ Hardware-Teile nur gegen eigene Testfenster, mit Idle-Prüfung und Low-Level-Hoo
    erreichbar“).
 3. *Kleinere Präzisierungen (ohne Designänderung):* Normierung `⌈x · 65536 / w⌉`; Idle-Prüfung über den Hook-Zeitstempel statt
    `GetLastInputInfo`; JAB-Default-Aktion über `getAccessibleActions`; Nebenwirkung von Java-`requestFocus` dokumentieren.
+
+### 15.2 Umsetzung S19 (Sicherheitsmodell, Auto-Wait, Protokoll)
+- **Ablauf in `ActionService.RunAsync`:** Guard 1 (freigeschaltet), 2 (Client: `GetNamedPipeClientProcessId` → IL/AppContainer, pro
+  Sitzung einmal ermittelt) und 9 (Chords, statisch) → `ActionWaiter.WaitAsync` mit Resolver (Selektor: `SelectorMatcher` mit
+  `StopAfter = 2`, für die Meldung `ambiguous` ein zweiter Lauf mit `StopAfter = 1000`; `elementId`: `ResolveNodeAsync`, veraltet →
+  sofort `ElementStale`) und Bewertung pro Runde: `IActionableDriver.ReadStateAsync` → Guard 4–8 (`ResolveProcesses`: Top-Level-
+  Fenster, UWP über das Element) → `ActionPlanner.Plan` → `ActionabilityRules.EvaluateAsync`. Danach `dryRun`-Ergebnis oder genau ein
+  `IActionExecutor.ExecuteAsync`; im `finally` eine Audit-Zeile und eine Log-Zeile (ohne Text).
+- **Fehlerabbildung** (`DaemonRpcTarget.RunActionAsync`): `ActionRejectedException` → -32009/-32010/-32004 mit `ActionErrorData`
+  (`reason`, `process`), `ActionNotActionableException` → -32011 (`count`, `waitedMs`, `unmet`, `matches` als registrierte
+  `NodeSummary`), `ActionFailedException` → -32012, `SelectorSyntaxException` → -32001 mit Position; Parameterfehler vorher als
+  `InvalidParams` (Tasten-Syntax mit `start`/`end`/`expected` wie `SelectorSyntax`; Meldungen nennen nie den Text, nur die Länge).
+- **Komposition:** `DaemonServer(…, ActionComposition)`; ohne Angabe `ActionComposition.ReadOnly`. Die `ExecutorFactory` ruft der
+  `ActionService` nur bei `Policy.Enabled` (Test `Read_only_daemon_refuses_every_real_action_and_has_no_executor`). S19 registriert im
+  `DaemonHost` noch keine Ausführer.
+- **UIA-Zustand** (`UiaDriver.ReadActionFactsAsync`, Lane des Elements, `UiaContext.ActionCache`): `IsEnabled` (nicht unterstützt =
+  aktiviert), `IsOffscreen`, `BoundingRectangle`, `IsKeyboardFocusable`, `HasKeyboardFocus`, `IsPassword`, `FrameworkId`,
+  `NativeWindowHandle`, `ProcessId`, `ControlType`, Pattern-Verfügbarkeit (Invoke, Toggle, SelectionItem, ExpandCollapse,
+  LegacyIAccessible, Value, Selection, ScrollItem, ItemContainer), `Value.IsReadOnly`, `LegacyIAccessible.DefaultAction`; das
+  Top-Level-Fenster über das nächste HWND (Raw-View-Walker) und `GA_ROOT`. `receivesEvents`: Prozess des Wurzelfensters unter dem
+  Punkt = Prozess des Top-Level-Fensters, dann UIA-Hit-Test auf der Lane des Fensters unter dem Punkt und Vergleich der RuntimeIds
+  aufwärts (Raw View).
+- **Review (S19):** `audit.logText` schreibt Text nur bei `executed`/`dispatched`/`dryRun` (vorher konnte ein abgebrochener Aufruf
+  auf ein sensibles Ziel ihn loggen); Sensibilität wird in jeder Runde gesammelt. `PartialResult` mit < 2 Treffern →
+  `IncompleteResolutionException` (Runde nicht aufgelöst, am Ende `Timeout`). Selektor-Ziele, die beim Prüfen veralten, werden neu
+  aufgelöst (`RetryStaleTargets`). Ein Hänger nach früheren Runden ist `Timeout` (`HangThreshold` 1 s). Mehrdeutigkeitszählung mit
+  eigenem Budget (500 ms). `dryRun`-`policy` in der Reihenfolge 1, 2, 9, 4–7, Modus, 8 (`CheckSensitive` getrennt). AppContainer
+  unbekannt → Client verweigert; Eltern-PID nur für WebView2-Prozesse (Toolhelp-Snapshot). `TypeParams.ToString()` redigiert den Text.
+  Allowlist-Pfade werden beim Parsen geprüft und normalisiert. `uix daemon --pipe <Sitzungs-Pipe>` = ohne `--pipe`.
+- **Audit:** `ActionAudit` schreibt JSON Lines unter einem Lock, rotiert nach `maxSizeMb` (`.1` … `.keep`), meldet Schreibfehler einmal
+  ins Daemon-Log und lässt die Aktion nie scheitern. `text` ist `<redacted N chars>`, außer bei `audit.logText` und nicht sensiblem
+  Ziel.

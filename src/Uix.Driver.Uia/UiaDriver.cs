@@ -13,7 +13,7 @@ namespace Uix.Driver.Uia;
 /// Failures surface as <see cref="ElementStaleException"/>, <see cref="ElementAccessDeniedException"/> or
 /// <see cref="TimeoutException"/> (watchdog or UIA timeout), never as raw COM errors.
 /// </summary>
-public sealed class UiaDriver : IDisposable
+public sealed partial class UiaDriver : IDisposable
 {
     public const string TechName = "uia";
 

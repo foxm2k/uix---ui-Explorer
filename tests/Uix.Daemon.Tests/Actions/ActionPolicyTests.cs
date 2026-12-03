@@ -1,0 +1,213 @@
+using System.Text.RegularExpressions;
+using Uix.Daemon.Actions;
+using Uix.Daemon.Tests.Fakes;
+using Uix.Tests.Shared;
+
+namespace Uix.Daemon.Tests.Actions;
+
+/// <summary>Policy loading (SPEC-PHASE4 §3.2/§3.3), the protected-process lists (§3.5) and the audit file (§3.6).</summary>
+public sealed partial class ActionPolicyTests : IDisposable
+{
+    private readonly string _directory = Path.Combine(Path.GetTempPath(), "uix-policy-tests", Guid.NewGuid().ToString("N"));
+
+    public ActionPolicyTests() => Directory.CreateDirectory(_directory);
+
+    [Fact]
+    public void Configuration_alone_never_enables_actions()
+    {
+        var config = Write("config.json", """{"actions":{"allowedProcesses":["Uix.TestApp.Wpf.exe"]}}""");
+        Assert.Same(ActionPolicy.Disabled, ActionPolicyLoader.Load(new ActionStartOptions(), config));
+
+        // Action options without --allow-actions are a mistake, not silently ignored.
+        Assert.Throws<ActionPolicyException>(() => ActionPolicyLoader.Load(new ActionStartOptions { AllowProcesses = ["a.exe"] }, config));
+        Assert.Throws<ActionPolicyException>(() => ActionPolicyLoader.Load(new ActionStartOptions { NoHardware = true }, config));
+    }
+
+    [Fact]
+    public void Allow_actions_needs_a_non_empty_allowlist()
+    {
+        var empty = Write("config.json", """{"drivers":{"cdp":{"enabled":false}}}""");
+        var ex = Assert.Throws<ActionPolicyException>(() => ActionPolicyLoader.Load(new ActionStartOptions { AllowActions = true }, empty));
+        Assert.Contains("--allow-process", ex.Message);
+        Assert.Throws<ActionPolicyException>(() => ActionPolicyLoader.Load(new ActionStartOptions { AllowActions = true }, Path.Combine(_directory, "missing.json")));
+    }
+
+    [Fact]
+    public void File_values_load_and_flags_replace_them()
+    {
+        var config = Write("config.json", """
+            {
+              "drivers": { "cdp": { "enabled": true } },
+              "actions": {
+                "allowedProcesses": ["fake.exe", "C:\\Tools\\app.exe", "explorer.exe!"],
+                "modes": ["semantic"],
+                "techs": ["uia", "msaa"],
+                "sensitiveInput": "allow",
+                "defaultTimeoutMs": 1500,
+                "restoreCursor": false,
+                "flash": true,
+                "allowedOrigins": ["http://127.0.0.1:"],
+                "audit": { "path": null, "logText": true, "maxSizeMb": 2, "keep": 3 }
+              }
+            }
+            """);
+        var policy = ActionPolicyLoader.Load(new ActionStartOptions { AllowActions = true }, config);
+        Assert.True(policy.Enabled);
+        Assert.Equal(["fake.exe", @"C:\Tools\app.exe", "explorer.exe!"], policy.AllowedProcesses.Select(p => p.Text));
+        Assert.True(policy.AllowedProcesses[1].IsPath);
+        Assert.True(policy.AllowedProcesses[2].Confirmed);
+        Assert.Equal("explorer.exe", policy.AllowedProcesses[2].Pattern);
+        Assert.Equal((true, false), (policy.AllowSemantic, policy.AllowHardware));
+        Assert.Equal(["uia", "msaa"], policy.Techs);
+        Assert.True(policy.AllowSensitiveInput);
+        Assert.Equal(1500, policy.DefaultTimeoutMs);
+        Assert.False(policy.RestoreCursor);
+        Assert.Equal(new ActionAuditOptions(null, true, 2, 3), policy.Audit);
+
+        var flags = ActionPolicyLoader.Load(
+            new ActionStartOptions { AllowActions = true, AllowProcesses = ["other.exe"], NoActionFlash = true, AuditLog = Path.Combine(_directory, "a.log") },
+            config);
+        Assert.Equal(["other.exe"], flags.AllowedProcesses.Select(p => p.Text));
+        Assert.False(flags.Flash);
+        Assert.Equal(Path.Combine(_directory, "a.log"), flags.Audit.Path);
+        Assert.Equal(["semantic"], flags.Modes);
+
+        // Without hardware and without semantic nothing is left.
+        var hardwareOnly = Write("hardware.json", """{"actions":{"allowedProcesses":["a.exe"],"modes":["hardware"]}}""");
+        Assert.Contains("no mode", Assert.Throws<ActionPolicyException>(
+            () => ActionPolicyLoader.Load(new ActionStartOptions { AllowActions = true, NoHardware = true }, hardwareOnly)).Message);
+    }
+
+    [Theory]
+    [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"unknown":1}}""", "unknown key 'unknown'")]
+    [InlineData("""{"actions":{"allowedProcesses":"a.exe"}}""", "array of strings")]
+    [InlineData("""{"actions":{"allowedProcesses":["*.exe"]}}""", "wildcard")]
+    [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"modes":["mouse"]}}""", "'mouse' is invalid")]
+    [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"techs":["web"]}}""", "unknown driver 'web'")]
+    [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"techs":[]}}""", "at least one driver")]
+    [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"sensitiveInput":"yes"}}""", "'yes' is invalid")]
+    [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"defaultTimeoutMs":70000}}""", "0 to 60000")]
+    [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"flash":"no"}}""", "true or false")]
+    [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"allowedOrigins":["intranet"]}}""", "URL prefix")]
+    [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"audit":{"rotate":true}}}""", "unknown key 'rotate'")]
+    [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"audit":{"keep":0}}}""", "1 to 100")]
+    [InlineData("""{"actions":[]}""", "expected an object")]
+    [InlineData("""{"actions":{"allowedProcesses":["a.exe"]""", "Cannot read")]
+    public void Invalid_policies_stop_the_start(string json, string expected)
+    {
+        var config = Write("config.json", json);
+        var ex = Assert.Throws<ActionPolicyException>(() => ActionPolicyLoader.Load(new ActionStartOptions { AllowActions = true }, config));
+        Assert.Contains(expected, ex.Message);
+    }
+
+    [Fact]
+    public void Policy_file_holds_only_the_actions_section()
+    {
+        var file = Write("policy.json", """{"actions":{"allowedProcesses":["a.exe"]}}""");
+        var config = Write("config.json", """{"actions":{"allowedProcesses":["b.exe"]}}""");
+        var policy = ActionPolicyLoader.Load(new ActionStartOptions { AllowActions = true, PolicyFile = file }, config);
+        Assert.Equal(["a.exe"], policy.AllowedProcesses.Select(p => p.Text));
+
+        var mixed = Write("mixed.json", """{"actions":{"allowedProcesses":["a.exe"]},"drivers":{}}""");
+        Assert.Contains("unknown key 'drivers'",
+            Assert.Throws<ActionPolicyException>(() => ActionPolicyLoader.Load(new ActionStartOptions { AllowActions = true, PolicyFile = mixed })).Message);
+        Assert.Throws<ActionPolicyException>(() => ActionPolicyLoader.Load(new ActionStartOptions { AllowActions = true, PolicyFile = Path.Combine(_directory, "none.json") }));
+    }
+
+    [Fact]
+    public void Process_rules_compare_names_or_full_paths_case_insensitively()
+    {
+        var name = ProcessRule.Parse("App.EXE", allowConfirmation: false);
+        Assert.True(name.Matches("app.exe", @"D:\x\app.exe"));
+        Assert.False(name.Matches("app2.exe", @"D:\x\app2.exe"));
+
+        var path = ProcessRule.Parse(@"C:\Tools\App.exe", allowConfirmation: false);
+        Assert.True(path.Matches("app.exe", @"c:\tools\app.exe"));
+        Assert.False(path.Matches("app.exe", @"C:\Other\app.exe"));
+        Assert.False(path.Matches("app.exe", null));
+
+        Assert.Throws<ArgumentException>(() => ProcessRule.Parse("a.exe!", allowConfirmation: false));
+        Assert.Throws<ArgumentException>(() => ProcessRule.Parse("  ", allowConfirmation: true));
+        Assert.Throws<ArgumentException>(() => ProcessRule.Parse("a?.exe", allowConfirmation: true));
+        Assert.Throws<ArgumentException>(() => ProcessRule.Parse(@"Tools\app.exe", allowConfirmation: true));
+        Assert.Equal(@"C:\Tools\app.exe", ProcessRule.Parse(@"C:\Tools\.\sub\..\app.exe", allowConfirmation: true).Pattern);
+    }
+
+    /// <summary>The lists in the code are the lists in SPEC-PHASE4 §3.5 (contract test).</summary>
+    [Fact]
+    public void Protected_process_lists_match_the_specification()
+    {
+        var spec = File.ReadAllText(Path.Combine(RepoPaths.Root, "docs", "SPEC-PHASE4.md"));
+        var section = spec[spec.IndexOf("### 3.5 Geschützte Prozesse", StringComparison.Ordinal)..spec.IndexOf("### 3.6", StringComparison.Ordinal)];
+        var blockedText = section[section.IndexOf("**`blocked`**", StringComparison.Ordinal)..section.IndexOf("**`guarded`**", StringComparison.Ordinal)];
+        var guardedText = section[section.IndexOf("**`guarded`**", StringComparison.Ordinal)..section.IndexOf("- Die Listen", StringComparison.Ordinal)];
+
+        Assert.Equal(
+            ExeNames(blockedText).Order(StringComparer.OrdinalIgnoreCase),
+            ProtectedProcesses.Uix.Concat(ProtectedProcesses.Blocked).Append(ProtectedProcesses.WebViewHost).Order(StringComparer.OrdinalIgnoreCase));
+        Assert.Equal(ExeNames(guardedText).Order(StringComparer.OrdinalIgnoreCase), ProtectedProcesses.Guarded.Order(StringComparer.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void Classification_covers_the_daemon_itself_and_inspector_webviews()
+    {
+        var platform = new FakeActionPlatform();
+        var daemonPid = 1234;
+        Assert.Equal(ProcessProtection.Blocked, ProtectedProcesses.Classify(new ProcessFacts(daemonPid, "renamed.exe", null, 0x2000), platform, daemonPid));
+        Assert.Equal(ProcessProtection.Blocked, ProtectedProcesses.Classify(new ProcessFacts(5, "UIX.EXE", null, 0x2000), platform, daemonPid));
+        Assert.Equal(ProcessProtection.Guarded, ProtectedProcesses.Classify(new ProcessFacts(5, "pwsh.exe", null, 0x2000), platform, daemonPid));
+        Assert.Equal(ProcessProtection.None, ProtectedProcesses.Classify(new ProcessFacts(5, "msedgewebview2.exe", null, 0x2000), platform, daemonPid));
+
+        // A cycle in the parent chain ends the walk.
+        platform.Processes[8] = new ProcessFacts(8, "msedgewebview2.exe", null, 0x2000, ParentProcessId: 9);
+        platform.Processes[9] = new ProcessFacts(9, "msedgewebview2.exe", null, 0x2000, ParentProcessId: 8);
+        Assert.Equal(ProcessProtection.None, ProtectedProcesses.Classify(platform.Processes[8], platform, daemonPid));
+    }
+
+    [Fact]
+    public void Audit_rotates_by_size_and_keeps_the_configured_number_of_files()
+    {
+        var path = Path.Combine(_directory, "logs", "actions.log");
+        var audit = new ActionAudit(new ActionAuditOptions(path, MaxSizeMb: 1, Keep: 2), NullLog.Instance);
+        var entry = new ActionAuditEntry
+        {
+            Time = DateTimeOffset.Now, Client = "t", Method = "action.click", DryRun = false, Outcome = "executed", DurationMs = 1,
+            Selector = new string('s', 100_000),
+        };
+        for (var i = 0; i < 40; i++)
+        {
+            audit.Write(entry);
+        }
+
+        Assert.True(File.Exists(path));
+        Assert.True(File.Exists(path + ".1"));
+        Assert.True(File.Exists(path + ".2"));
+        Assert.False(File.Exists(path + ".3"));
+        Assert.True(new FileInfo(path).Length <= 1024 * 1024 + 200_000);
+        Assert.Equal("<redacted 5 chars>", ActionAuditEntry.Redacted("abcde"));
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(_directory, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+    }
+
+    private string Write(string name, string content)
+    {
+        var path = Path.Combine(_directory, name);
+        File.WriteAllText(path, content);
+        return path;
+    }
+
+    private static IEnumerable<string> ExeNames(string text) =>
+        ExeName().Matches(text).Select(m => m.Groups[1].Value).Distinct(StringComparer.OrdinalIgnoreCase);
+
+    [GeneratedRegex("`([A-Za-z0-9_.-]+\\.exe)`")]
+    private static partial Regex ExeName();
+}

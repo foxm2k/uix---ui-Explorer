@@ -1,5 +1,5 @@
 # SPEC – Uix Phase 4 (Aktionen, Auto-Waiting, Sicherheitsmodell)
-Status: v0.2 · 2026-12-03 · Planung freigegeben, Probes P1–P5 eingearbeitet (D1 Vordergrund, D2 Moduswahl), S19–S23 offen · verbindlich für Phase 4, ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`
+Status: v0.3 · 2026-12-03 · Planung freigegeben, Probes P1–P5 eingearbeitet (D1 Vordergrund, D2 Moduswahl), S19 umgesetzt, S20–S23 offen · verbindlich für Phase 4, ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`
 und `docs/SPEC-PHASE3.md`. Bei Widerspruch gilt für Phase-4-Themen dieses Dokument; alles, was hier nicht geändert wird, gilt unverändert
 aus den drei anderen.
 
@@ -55,7 +55,11 @@ Grundsätze: **Default-Deny**, **Policy nur beim Start**, Clients können nur **
   Start wie bisher mit Exit-Code 3. (So gewinnt kein Autostart eines reconnectenden Clients das Zeitfenster zwischen `uix stop` und
   dem Neustart.)
 - `--exit-with <pid>`: Der Daemon beendet sich, sobald dieser Prozess endet (für Skripte und Tests; Tests starten Daemons mit
-  Aktionen immer auf einer privaten Pipe mit `--pipe` und `--exit-with`).
+  Aktionen immer auf einer privaten Pipe mit `--pipe` und `--exit-with`). Gibt es den Prozess beim Start nicht, endet der Start mit
+  Exit-Code 2.
+- `--pipe <name>`: private Pipe mit eigenem Single-Instance-Objekt (`Local\Uix.Daemon.v1.<name>`) und **ohne** Discovery-Datei; ein
+  Daemon dort kollidiert nie mit dem der Sitzung, und Clients finden ihn nur mit ausdrücklicher Pipe (`uix status --pipe <name>`,
+  Python `connect(pipe=…)`). `--replace` wirkt auf die jeweils angegebene Pipe.
 - Beim Start schreibt der Daemon eine Warnzeile ins Log (`actions ENABLED for …, modes …`); `uix status` zeigt die Policy.
 
 ### 3.3 Policy-Format
@@ -104,6 +108,9 @@ Für jeden `action.*`-Aufruf, in dieser Reihenfolge (der erste Verstoß entschei
 10. **Hardware-Vorbedingungen** (unmittelbar vor dem Dispatch): kein aktiver Picker (`PickerBusy`), Sitzung nicht gesperrt
    (`ActionFailed desktopLocked`), Vordergrund und Hit-Test (§5.9).
 
+Tatsächliche Auswertung: 1, 2 und 9 vor dem Auflösen; 4–8 in jeder Prüfrunde für das aufgelöste Ziel (ein Selektor kann beim Warten
+ein anderes Element treffen). Der erste Verstoß in dieser Folge ist der gemeldete Grund – auch als `policy` eines `dryRun`.
+
 `processScope` (optional in jedem Aufruf) ist eine Liste in demselben Format wie `allowedProcesses` (ohne `!`); der Daemon wertet die
 Schnittmenge **mit dem aufgelösten Ziel** aus. Ein Eintrag in `processScope`, der nicht in der Allowlist steht, erweitert nichts.
 Ein `guarded`-Prozess bleibt auch im `processScope` nur erlaubt, wenn die Allowlist ihn mit `!` führt.
@@ -147,8 +154,14 @@ Selektor kann im Lauf des Wartens ein anderes Element treffen).
   aber nichts aus und verändert nichts (**kein** `scrollIntoView`: braucht ein Element das Scrollen, erscheint der Check
   `needsScroll`).
 - `dryRun` ist auch auf einem Daemon **ohne** Freischaltung erlaubt (rein lesend). Policy-Verstöße werfen dann keinen Fehler, sondern
-  stehen im Ergebnis (`policy: "actionsDisabled" | "notAllowlisted" | …`, `executed: false`). Das Ergebnis nennt den geplanten Modus
-  und die Methode (`uia.invoke`, `sendInput.click`, …).
+  stehen im Ergebnis (`policy` = der `data.reason` der echten Ausführung, z. B. `"actionsDisabled"`, `"notAllowlisted"`,
+  `"blockedChord"`, bei UIPI `"accessDenied"`; `executed: false`). Das Ergebnis nennt den geplanten Modus und die Methode
+  (`uia.invoke`, `sendInput.click`, …); ein Daemon ohne Freischaltung plant dafür so, als wären beide Modi erlaubt. Bei einem
+  freigeschalteten Daemon gilt die Policy auch für die Planung (ein verbotener Modus erscheint als `policy: "modeNotAllowed"`).
+  Verweigert schon UIA das Lesen des Ziels (z. B. ein elevated Fenster, UIPI), endet auch ein `dryRun` mit `AccessDenied` (-32004)
+  wie jeder lesende Aufruf; `policy: "accessDenied"` erscheint, wenn das Ziel lesbar ist, aber höher läuft als min(Client, Daemon).
+  Ist der geplante semantische Weg einer mit Blockade-Risiko (§5.8, z. B. `mode: semantic` auf WinForms ohne HWND), enthält
+  `warnings` den Eintrag `TargetMayBlock` (die echte Ausführung kann dann `dispatched: true` + `TargetBusy` liefern).
 - `NotActionable` (Ziel nicht eindeutig usw.) bleibt auch bei `dryRun` ein Fehler, damit Skripte dasselbe Verhalten sehen.
 
 ### 3.8 Sichtbarkeit
@@ -193,7 +206,12 @@ auflösen (count == 1) → Prüfungen (§4.2) → [scrollIntoView] → stabil �
 - `$/cancelRequest` bzw. Verbindungsende bricht das Warten sofort ab (≤ 100 ms), ohne dass etwas ausgeführt wurde. Nach dem Dispatch
   bricht ein Abbruch nur noch ausstehende Teile ab (z. B. weitere Häppchen von `type`), Ergebnis `ActionFailed cancelled` mit
   `partial: true`.
-- Eine hängende Ziel-App führt wie bisher zu `Timeout` (-32003), nicht zu `NotActionable`.
+- Eine hängende Ziel-App führt wie bisher zu `Timeout` (-32003), nicht zu `NotActionable` – auch wenn frühere Runden schon einen
+  anderen Grund hatten (Ausnahme: nur ein Rest unter 1 s am Ende der Wartezeit lief ab; dann bleibt der letzte Grund).
+- **Teilergebnis:** Überspringt die Suche hängende Teile des Baums (`PartialResult`), beweisen weniger als zwei Treffer keine
+  Eindeutigkeit; die Runde zählt als nicht aufgelöst, und endet das Warten so, ist das `Timeout`.
+- Ein Selektor-Ziel, das zwischen Auflösen und Prüfen verschwindet, wird in der nächsten Runde neu aufgelöst (kein `ElementStale`;
+  das gilt nur für `elementId`).
 
 ### 4.4 Fehlercodes
 | Code | Name | `data.reason` |
@@ -457,7 +475,8 @@ uix daemon --allow-actions --allow-process EXE… [--policy DATEI] [--no-hardwar
 - Exit-Codes: 0 = ausgeführt (bzw. `dryRun` ohne Policy-Verstoß), 1 = Fehler, 2 = `NotActionable` (wie `validate` „kein eindeutiger
   Treffer“), 4 = `ActionsDisabled`/`ActionDenied`/`AccessDenied` bzw. `dryRun` mit Policy-Verstoß.
 - Ausgabe: eine Zeile `clicked e:42 button "OK" (uia.invoke, waited 120 ms)`; nie der getippte Text.
-- `uix status` zeigt `actions: disabled (read-only)` bzw. `actions: enabled for A.exe, B.exe; modes semantic, hardware`.
+- `uix status [--pipe NAME]` zeigt `actions: disabled (read-only)` bzw. `actions: enabled for A.exe, B.exe; modes semantic, hardware;
+  sensitive input deny` (ab S19).
 
 ## 9. MCP (S22)
 - **Opt-in:** `uix mcp --allow-actions --allow-process EXE…` (Allowlist Pflicht, sonst Exit 2). Ohne Flag ist `tools/list`

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.IO.Pipes;
+using Uix.Daemon.Actions;
 using Uix.Daemon.Elements;
 using Uix.Daemon.Highlight;
 using Uix.Daemon.Picker;
@@ -33,9 +34,10 @@ public sealed class DaemonServer : IAsyncDisposable
 
     /// <param name="highlight">Overlay for <c>highlight.*</c>; <c>null</c> = invisible (tests that do not care).</param>
     /// <param name="capture">Screen for <c>element.screenshot</c>; <c>null</c> = none (every capture is <c>NotCapturable</c>).</param>
+    /// <param name="actions">Action policy and its parts (SPEC-PHASE4); <c>null</c> = read-only, the default.</param>
     public DaemonServer(
         DaemonServerOptions options, IPickerPlatform platform, IElementService elements, IDaemonLog? log = null, IHighlightPlatform? highlight = null,
-        IScreenCapturePlatform? capture = null)
+        IScreenCapturePlatform? capture = null, ActionComposition? actions = null)
     {
         Options = options ?? throw new ArgumentNullException(nameof(options));
         Elements = elements ?? throw new ArgumentNullException(nameof(elements));
@@ -44,7 +46,20 @@ public sealed class DaemonServer : IAsyncDisposable
         Selectors = new SelectorService(elements, Highlights);
         Picker = new PickerService(platform, elements, Log, Selectors);
         Screenshots = new ScreenshotService(elements, capture ?? NullScreenCapturePlatform.Instance);
+        var composition = actions ?? ActionComposition.ReadOnly;
+        ActionPlatform = composition.Platform;
+        Actions = new ActionService(composition, elements, Log);
+        if (Actions.Policy.Enabled)
+        {
+            Log.Warn($"actions ENABLED {Actions.Policy.DescribeScope()}; audit {Actions.Audit.Path}");
+        }
     }
+
+    /// <summary><c>action.*</c> (SPEC-PHASE4).</summary>
+    public ActionService Actions { get; }
+
+    /// <summary>Platform facts for the action guard (client process); <c>null</c> = none (tests of a read-only daemon).</summary>
+    internal IActionPlatform? ActionPlatform { get; }
 
     public DaemonServerOptions Options { get; }
 
@@ -189,6 +204,7 @@ public sealed class DaemonServer : IAsyncDisposable
 
         Log.Info("shutdown: all clients closed");
         _sessions.Clear();
+        Actions.Dispose();
     }
 
     private async Task OnSessionEndedAsync(ClientSession session)

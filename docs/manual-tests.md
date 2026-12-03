@@ -486,3 +486,34 @@ Automatisch abgesichert:
   `uix_tree_roots` (Zeile „Drivers: …“), danach ein `msaa::`-Selektor; „Was liegt in Edge an Punkt x,y laut DOM?“ →
   `uix_element_from_point` mit `tech: "cdp"`
 
+
+## S19 – Sicherheitsmodell, Auto-Wait und Protokoll (Phase 4)
+Automatisch abgesichert:
+- Default-Deny (AK-G1): Ein read-only-Daemon beantwortet alle sechs `action.*` mit `ActionsDisabled` und hat keine Ausführer;
+  `dryRun` liefert `policy: "actionsDisabled"` mit geplantem Weg; `config.json` allein schaltet nicht frei; `tools/list` von
+  `uix mcp` unverändert (`ActionRpcTests`, `ActionPolicyTests`, `McpServerTests`).
+- Guard-Reihenfolge (AK-G2) mit Fake-Plattform: Allowlist, `processScope` verengt nur, `blocked` trotz Allowlist (auch der Prozess
+  des Elements und WebView2 unter dem Inspector), `guarded` nur mit `!`, UWP über die App, Client-IL/AppContainer vor dem Warten,
+  Ziel-IL → `AccessDenied`, Tech, Modus, sensible Eingabe, gesperrte Chords (`ActionRpcTests`).
+- Redaction (AK-G3): Geheimnis per Volltextsuche weder in Antwort, Audit-Log noch Daemon-Log; `logText` nur bei nicht sensiblen
+  Zielen (`ActionRpcTests`).
+- Auto-Wait (AK-W1, Fakes): Core mit manueller Uhr (`ActionWaiterTests`), über RPC Mehrdeutigkeit nach ~500 ms, `$/cancelRequest`,
+  `timeoutMs: 0` (`ActionRpcTests`).
+- Policy-Datei streng (unbekannte Schlüssel, ungültige Werte → Exit 2), Listen geschützter Prozesse = SPEC §3.5 (Vertragstest),
+  Audit-Rotation (`ActionPolicyTests`).
+- Echter UIA-Zustand für `dryRun` gegen die WPF-TestApp: `uia.invoke`/`toggle`/`setValue`/`setFocus`/`selectionItem`, Hardware-Plan
+  mit echtem Hit-Test (`receivesEvents`), echte Prozessfakten (`notAllowlisted` mit `Uix.TestApp.Wpf.exe`)
+  (`ActionDryRunDesktopTests`).
+- `uix daemon --allow-actions/--allow-process/--policy/--no-hardware/--audit-log/--replace/--exit-with/--pipe` und
+  `uix status --pipe` auf privaten Pipes (`CliActionDaemonDesktopTests`).
+
+- [ ] S19-01 **UIPI:** eine App „Als Administrator“ starten (z. B. eine erhöht gestartete WinForms-TestApp), `uix daemon
+  --allow-actions --allow-process Uix.TestApp.WinForms.exe --pipe uix-manual` (nicht erhöht), dann in Python
+  `uix.connect(pipe="uix-manual").action_click(selector='window[process="Uix.TestApp.WinForms.exe"] >> button', dry_run=True)`
+  (bzw. ein Selektor, der genau einen Button trifft) → `policy == "accessDenied"`; ohne `dry_run` → `AccessDeniedError` mit Hinweis
+  auf UIPI
+- [ ] S19-02 **Startmeldung und Status:** `uix daemon --allow-actions --allow-process Uix.TestApp.Wpf.exe` im Vordergrund → Warnzeile
+  `actions ENABLED for Uix.TestApp.Wpf.exe; modes semantic, hardware; …; audit …\actions.log`; `uix status` zeigt
+  `actions: enabled for …`; ein Autostart (`uix tree` nach `uix stop`) zeigt wieder `actions: disabled (read-only)`
+- [ ] S19-03 **Audit-Log lesen:** nach einigen `dryRun`-Aufrufen `%LOCALAPPDATA%\Uix\logs\actions.log` öffnen: eine JSON-Zeile pro
+  Aufruf, Ziel mit Prozess und Rechteck, bei `action.type` nur `"text":"<redacted N chars>"`

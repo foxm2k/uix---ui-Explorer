@@ -90,6 +90,36 @@
       "name": "selector.anchor",
       "params": "SelectorAnchorParams",
       "result": "SelectorAnchorResult"
+    },
+    {
+      "name": "action.click",
+      "params": "ClickParams",
+      "result": "ActionResult"
+    },
+    {
+      "name": "action.type",
+      "params": "TypeParams",
+      "result": "ActionResult"
+    },
+    {
+      "name": "action.sendKeys",
+      "params": "SendKeysParams",
+      "result": "ActionResult"
+    },
+    {
+      "name": "action.invoke",
+      "params": "InvokeParams",
+      "result": "ActionResult"
+    },
+    {
+      "name": "action.select",
+      "params": "SelectParams",
+      "result": "ActionResult"
+    },
+    {
+      "name": "action.focus",
+      "params": "FocusParams",
+      "result": "ActionResult"
     }
   ],
   "notifications": [
@@ -119,6 +149,10 @@
     "PickerBusy": -32005,
     "NotFound": -32006,
     "UnsupportedTech": -32007,
-    "NotCapturable": -32008
+    "NotCapturable": -32008,
+    "ActionsDisabled": -32009,
+    "ActionDenied": -32010,
+    "NotActionable": -32011,
+    "ActionFailed": -32012
   }
 }

@@ -29,6 +29,14 @@ internal sealed class ClientSession : IPickerClient, IAsyncDisposable
 
     public string ClientName { get; set; } = "(no hello)";
 
+    /// <summary>The pipe, for the client's process id (action guard, SPEC-PHASE4 §3.4 step 2).</summary>
+    internal Stream Connection => _stream;
+
+    /// <summary>Process id of the client, resolved on the first action; <c>null</c> = not yet or unknown.</summary>
+    internal int? ClientProcessId { get; set; }
+
+    internal bool ClientProcessResolved { get; set; }
+
     /// <summary>Completes (never faults) when the connection ends.</summary>
     public Task Completion { get; }
 

@@ -1,0 +1,200 @@
+using System.Text;
+using Uix.Core.Drivers;
+
+namespace Uix.Core.Actions;
+
+/// <summary>The six actions of SPEC-PHASE4 §5.</summary>
+public enum ActionKind
+{
+    Click,
+    Type,
+    SendKeys,
+    Invoke,
+    Select,
+    Focus,
+}
+
+/// <summary>How an action is carried out (SPEC-PHASE4 §5.8). <see cref="Auto"/> is resolved before the dispatch.</summary>
+public enum ActionMode
+{
+    Auto,
+    Semantic,
+    Hardware,
+}
+
+public enum ClickButton
+{
+    Left,
+    Right,
+    Middle,
+}
+
+/// <summary>A point in physical screen pixels, or an offset relative to an element's top-left corner.</summary>
+public readonly record struct ActionPoint(int X, int Y);
+
+/// <summary>
+/// What a client asks for, driver-neutral. <see cref="Text"/> is the only secret: <see cref="ToString"/> never prints it
+/// (CLAUDE.md invariant 19), and nothing in the daemon may log the request object itself either.
+/// </summary>
+public sealed record ActionRequest
+{
+    public required ActionKind Kind { get; init; }
+
+    public ActionMode Mode { get; init; } = ActionMode.Auto;
+
+    public ClickButton Button { get; init; } = ClickButton.Left;
+
+    /// <summary>1 or 2.</summary>
+    public int ClickCount { get; init; } = 1;
+
+    public KeyModifiers Modifiers { get; init; }
+
+    /// <summary>Click point relative to the element's top-left corner; <c>null</c> = its centre.</summary>
+    public ActionPoint? Offset { get; init; }
+
+    /// <summary><c>type</c>: the text (never logged, never part of a result or an error).</summary>
+    public string? Text { get; init; }
+
+    /// <summary><c>type</c>: replace the content (default) or append.</summary>
+    public bool Replace { get; init; } = true;
+
+    /// <summary><c>type</c>: the caller marks the target as sensitive (in addition to what the driver reports).</summary>
+    public bool Sensitive { get; init; }
+
+    /// <summary><c>sendKeys</c>: the parsed key sequence.</summary>
+    public KeySequence? Keys { get; init; }
+
+    /// <summary><c>select</c> on a container: the item's exact name.</summary>
+    public string? ItemText { get; init; }
+
+    /// <summary><c>select</c> on a container: the item's 1-based position among the selectable items.</summary>
+    public int? ItemNth { get; init; }
+
+    /// <summary><c>select</c>: add to the selection instead of replacing it.</summary>
+    public bool Additive { get; init; }
+
+    /// <summary>Left button, single click, no modifiers, no offset: the only click with semantic equivalents in most drivers.</summary>
+    public bool IsPlainClick => Kind == ActionKind.Click && Button == ClickButton.Left && ClickCount == 1 && Modifiers == KeyModifiers.None && Offset is null;
+
+    /// <summary><c>select</c> names an item of a container (<see cref="ItemText"/> or <see cref="ItemNth"/>).</summary>
+    public bool SelectsItemOfContainer => ItemText is not null || ItemNth is not null;
+
+    /// <summary>Redacted: the text appears only as its length.</summary>
+    public override string ToString()
+    {
+        var text = new StringBuilder($"{Kind} mode={Mode}");
+        if (Kind == ActionKind.Click)
+        {
+            text.Append($" button={Button} clicks={ClickCount} modifiers={Modifiers}{(Offset is { } o ? $" offset={o.X},{o.Y}" : "")}");
+        }
+
+        if (Text is not null)
+        {
+            text.Append($" text=<redacted {Text.Length} chars> replace={Replace} sensitive={Sensitive}");
+        }
+
+        if (Keys is not null)
+        {
+            text.Append($" keys={Keys}");
+        }
+
+        if (SelectsItemOfContainer || Additive)
+        {
+            text.Append($" item={ItemText ?? ItemNth?.ToString(System.Globalization.CultureInfo.InvariantCulture)} additive={Additive}");
+        }
+
+        return text.ToString();
+    }
+}
+
+/// <summary>
+/// What a driver knows about an element for one <see cref="ActionRequest"/> (read in one round trip where possible,
+/// SPEC-PHASE4 §6.1). The driver decides the semantic method and whether a hardware path exists; the planner and the
+/// actionability rules are driver-neutral.
+/// </summary>
+public sealed record ActionTargetState
+{
+    public required bool IsEnabled { get; init; }
+
+    public bool IsOffscreen { get; init; }
+
+    public NodeBounds? Bounds { get; init; }
+
+    /// <summary>Text input is possible (not read-only).</summary>
+    public bool IsEditable { get; init; }
+
+    /// <summary>The driver reports a secret field (UIA <c>IsPassword</c>, <c>input[type=password]</c>, …).</summary>
+    public bool IsSensitive { get; init; }
+
+    public bool IsFocusable { get; init; }
+
+    /// <summary><c>null</c> = unknown.</summary>
+    public bool? HasFocus { get; init; }
+
+    /// <summary>Process of the element itself.</summary>
+    public int ProcessId { get; init; }
+
+    /// <summary>Opaque handle of the element's top-level window (0 = unknown); its process decides the policy (SPEC-PHASE4 §3.5).</summary>
+    public long TopLevelWindow { get; init; }
+
+    /// <summary>The driver's semantic method for this request (e.g. <c>uia.invoke</c>); <c>null</c> = none.</summary>
+    public string? SemanticMethod { get; init; }
+
+    /// <summary>
+    /// The semantic method can block until a modal dialog closes and make the target unreachable meanwhile (probe P2: UIA
+    /// <c>Invoke</c> on WinForms, JAB <c>doAccessibleActions</c>); <c>auto</c> then prefers hardware (SPEC-PHASE4 §5.8).
+    /// </summary>
+    public bool SemanticMayBlock { get; init; }
+
+    /// <summary>The semantic method aims at a point (CDP <c>Input.dispatchMouseEvent</c>): it needs <c>receivesEvents</c> too.</summary>
+    public bool SemanticTargetsPoint { get; init; }
+
+    /// <summary>A hardware path exists for this request on this element (e.g. not for <c>invoke</c>/<c>focus</c>).</summary>
+    public bool HardwarePossible { get; init; }
+
+    /// <summary>The element can be scrolled into view (an offscreen element is then not "not visible" yet).</summary>
+    public bool CanScrollIntoView { get; init; }
+
+    /// <summary>Why the request is not supported on this element at all (no semantic and no hardware path), for messages.</summary>
+    public string? UnsupportedDetail { get; init; }
+}
+
+/// <param name="Mode">The resolved mode (never <see cref="ActionMode.Auto"/>).</param>
+/// <param name="Method">The concrete implementation, e.g. <c>uia.invoke</c> or <c>sendInput.click</c>.</param>
+public sealed record ActionPlan(ActionMode Mode, string Method)
+{
+    /// <summary>Semantic method that can block (warning <c>TargetBusy</c> if it does not return in time).</summary>
+    public bool MayBlock { get; init; }
+}
+
+/// <summary>Outcome of one prerequisite (<c>ActionCheck</c> on the wire).</summary>
+public sealed record ActionCheck(string Name, bool Passed, string? Detail = null);
+
+/// <summary>Result of the driver's executor.</summary>
+/// <param name="Dispatched">The call did not return within 1 s (e.g. a modal dialog); not an error.</param>
+/// <param name="Verified">Outcome of a re-read where possible; <c>null</c> = not checkable.</param>
+public sealed record ActionExecution(bool Dispatched = false, bool? Verified = null, IReadOnlyList<string>? Warnings = null);
+
+/// <summary>
+/// Reads what an action needs to know about an element of this driver's tech (S19: for <c>dryRun</c> and the waiter). Pure
+/// reads: never changes the target (no scrolling, no focus).
+/// </summary>
+public interface IActionableDriver
+{
+    string Tech { get; }
+
+    /// <exception cref="ElementStaleException">The element is gone.</exception>
+    ValueTask<ActionTargetState> ReadStateAsync(INode node, ActionRequest request, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Whether input at <paramref name="point"/> reaches the element: the hit-tested element there is the target or lies inside
+    /// it, and the window under the point belongs to the target's process (SPEC-PHASE4 §4.2 <c>receivesEvents</c>).
+    /// </summary>
+    ValueTask<bool> ReceivesEventsAsync(INode node, ActionTargetState state, ActionPoint point, CancellationToken cancellationToken);
+}
+
+/// <summary>Carries out a planned action (semantic: the driver's thread model; hardware: the input thread). S20+.</summary>
+public interface IActionExecutor
+{
+    ValueTask<ActionExecution> ExecuteAsync(INode node, ActionRequest request, ActionPlan plan, CancellationToken cancellationToken);
+}

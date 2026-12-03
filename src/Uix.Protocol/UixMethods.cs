@@ -27,6 +27,13 @@ public static class UixMethods
     public const string SelectorBuild = "selector.build";
     public const string SelectorAnchor = "selector.anchor";
 
+    public const string ActionClick = "action.click";
+    public const string ActionType = "action.type";
+    public const string ActionSendKeys = "action.sendKeys";
+    public const string ActionInvoke = "action.invoke";
+    public const string ActionSelect = "action.select";
+    public const string ActionFocus = "action.focus";
+
     // Notifications (server -> client)
     public const string PickerHover = "picker.hover";
     public const string PickerPicked = "picker.picked";

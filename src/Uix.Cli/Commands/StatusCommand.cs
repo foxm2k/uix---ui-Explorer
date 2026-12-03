@@ -9,14 +9,17 @@ internal static class StatusCommand
 {
     public static Command Create()
     {
+        var pipe = new Option<string>("--pipe") { Description = "Private pipe of a daemon started with 'uix daemon --pipe NAME'." };
         var command = new Command("status", "Show whether a daemon is running in this session (does not start one).");
-        command.SetAction(async (_, cancellationToken) =>
+        command.Options.Add(pipe);
+        command.SetAction(async (parseResult, cancellationToken) =>
         {
+            var pipeName = parseResult.GetValue(pipe);
             try
             {
-                await using var client = await ClientFactory.ConnectAsync("status", autoStart: false, cancellationToken);
+                await using var client = await ClientFactory.ConnectAsync("status", autoStart: false, cancellationToken, pipeName);
                 Console.Out.WriteLine($"running: Uix daemon {client.Server.ServerVersion}, protocol {client.Server.ProtocolVersion}");
-                Console.Out.WriteLine($"pipe:    \\\\.\\pipe\\{ProtocolInfo.CurrentPipeName}");
+                Console.Out.WriteLine($"pipe:    \\\\.\\pipe\\{pipeName ?? ProtocolInfo.CurrentPipeName}");
                 Console.Out.WriteLine($"drivers: {string.Join(", ", client.Server.Drivers)}; capabilities: {string.Join(", ", client.Server.Capabilities)}");
                 foreach (var driver in client.Server.DriverStatus?.Where(d => d.State != DriverState.Ready || d.Detail is not null) ?? [])
                 {
@@ -25,6 +28,10 @@ internal static class StatusCommand
                     Console.Out.WriteLine($"  {driver.Tech}: {driver.State.ToString().ToLowerInvariant()}{(driver.Detail is { } detail ? " – " + detail : "")}");
                 }
 
+                var actions = client.Server.ActionPolicy;
+                Console.Out.WriteLine(actions is { Enabled: true }
+                    ? $"actions: enabled for {string.Join(", ", actions.Processes)}; modes {string.Join(", ", actions.Modes)}; sensitive input {actions.SensitiveInput}"
+                    : "actions: disabled (read-only)");
                 Console.Out.WriteLine($"log:     {DaemonCommand.LogFilePath} (background mode only)");
                 return 0;
             }

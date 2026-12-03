@@ -124,3 +124,10 @@ QUEUE_STATUS_FLAGS
 MSG_WAIT_FOR_MULTIPLE_OBJECTS_EX_FLAGS
 INFINITE
 WAIT_EVENT
+
+// Action guard (Phase 4, S19): pipe client, process tree, AppContainer tokens
+GetNamedPipeClientProcessId
+CreateToolhelp32Snapshot
+Process32FirstW
+Process32NextW
+PROCESSENTRY32W

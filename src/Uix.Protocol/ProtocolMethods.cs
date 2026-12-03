@@ -34,6 +34,12 @@ public static class ProtocolMethods
         new(UixMethods.SelectorModel, typeof(SelectorModelParams), typeof(SelectorModelResult)),
         new(UixMethods.SelectorBuild, typeof(SelectorBuildParams), typeof(SelectorBuildResult)),
         new(UixMethods.SelectorAnchor, typeof(SelectorAnchorParams), typeof(SelectorAnchorResult)),
+        new(UixMethods.ActionClick, typeof(ClickParams), typeof(ActionResult)),
+        new(UixMethods.ActionType, typeof(TypeParams), typeof(ActionResult)),
+        new(UixMethods.ActionSendKeys, typeof(SendKeysParams), typeof(ActionResult)),
+        new(UixMethods.ActionInvoke, typeof(InvokeParams), typeof(ActionResult)),
+        new(UixMethods.ActionSelect, typeof(SelectParams), typeof(ActionResult)),
+        new(UixMethods.ActionFocus, typeof(FocusParams), typeof(ActionResult)),
     ];
 
     public static IReadOnlyList<ProtocolNotification> Notifications { get; } =
@@ -48,7 +54,7 @@ public static class ProtocolMethods
     /// Types that travel only inside <c>error.data</c> or in files, not as params/results, but are still part of the
     /// exported schema (e.g. <see cref="SelectorSyntaxErrorData"/>).
     /// </summary>
-    public static IReadOnlyList<Type> ExtraTypes { get; } = [typeof(SelectorSyntaxErrorData)];
+    public static IReadOnlyList<Type> ExtraTypes { get; } = [typeof(SelectorSyntaxErrorData), typeof(ActionErrorData)];
 
     /// <summary>Error codes by name (<see cref="UixErrorCodes"/>), in declaration order.</summary>
     public static IReadOnlyList<KeyValuePair<string, int>> ErrorCodes { get; } =

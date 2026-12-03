@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text.Json;
+using Uix.Daemon.Actions;
 using Uix.Daemon.Windows;
 using Uix.Driver.Cdp;
 using Uix.Driver.Java;
@@ -18,11 +19,18 @@ namespace Uix.Daemon;
 /// <param name="CdpOptions">CDP driver settings (S15); <c>null</c> = <c>%LOCALAPPDATA%\Uix\config.json</c> plus <c>UIX_CDP_ENDPOINTS</c>.</param>
 /// <param name="MsaaOptions">MSAA/IA2 driver settings (S16); <c>null</c> = <c>drivers.msaa</c> of <c>%LOCALAPPDATA%\Uix\config.json</c>.</param>
 /// <param name="JavaOptions">Java Access Bridge settings (S17); <c>null</c> = <c>drivers.java</c> of <c>%LOCALAPPDATA%\Uix\config.json</c>.</param>
+/// <param name="Actions">Action policy (SPEC-PHASE4 §3.2); <c>null</c> = read-only.</param>
+/// <param name="ShutdownRunning">
+/// <c>--replace</c>: asks a daemon already running on this pipe to shut down (<c>system.shutdown</c>); the host then waits up to 5 s
+/// for its single-instance object. <c>null</c> = a second daemon ends with <see cref="DaemonHost.ExitAlreadyRunning"/>.
+/// </param>
 public sealed record DaemonHostOptions(
     IDaemonLog Log, string? PipeName = null, string? DiscoveryFilePath = null, UiaAutomationKind Automation = UiaAutomationKind.Uia3,
     CdpOptions? CdpOptions = null,
     MsaaOptions? MsaaOptions = null,
-    JavaOptions? JavaOptions = null);
+    JavaOptions? JavaOptions = null,
+    ActionPolicy? Actions = null,
+    Func<CancellationToken, Task>? ShutdownRunning = null);
 
 /// <summary>Composes the real Windows daemon (UIA driver, hooks, overlay) and runs it until cancelled or shut down.</summary>
 public static class DaemonHost
@@ -33,13 +41,23 @@ public static class DaemonHost
     /// <summary>Named kernel object that marks "a daemon runs in this session" (no thread affinity, unlike a mutex).</summary>
     public const string SingleInstanceName = @"Local\Uix.Daemon.v1";
 
+    /// <summary>How long <c>--replace</c> waits for the running daemon to release its single-instance object.</summary>
+    public static readonly TimeSpan ReplaceTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// Single-instance object of a pipe: the session pipe uses <see cref="SingleInstanceName"/>, a private pipe (<c>--pipe</c>, tests)
+    /// its own, so a private daemon never collides with the session's.
+    /// </summary>
+    public static string SingleInstanceNameFor(string? pipeName) =>
+        pipeName is null || pipeName == ProtocolInfo.CurrentPipeName ? SingleInstanceName : $"{SingleInstanceName}.{pipeName}";
+
     /// <summary>
     /// Feature flags reported by <c>system.hello</c> (S8: <c>pause</c> = F2 pause with <c>picker.paused</c>; S10: <c>screenshot</c> =
     /// <c>element.screenshot</c>; S11 <c>fuzzy</c>; S12a <c>spatial</c>; S14 <c>multitech</c> = <c>tech::</c> switches, namespaces, <c>[key]</c>,
     /// stitching and <c>driverStatus</c>).
     /// </summary>
     public static IReadOnlyList<string> Capabilities { get; } =
-        ["picker", "tree", "properties", "selectors", "highlight", "generator", "pause", "screenshot", "fuzzy", "spatial", "multitech"];
+        ["picker", "tree", "properties", "selectors", "highlight", "generator", "pause", "screenshot", "fuzzy", "spatial", "multitech", "actions"];
 
     /// <summary>Capabilities of a daemon with the given backend: UIA2 adds <c>uia2</c>.</summary>
     public static IReadOnlyList<string> CapabilitiesFor(UiaAutomationKind automation) =>
@@ -54,7 +72,35 @@ public static class DaemonHost
         ArgumentNullException.ThrowIfNull(options);
         var log = options.Log;
 
-        using var instance = new EventWaitHandle(false, EventResetMode.ManualReset, SingleInstanceName, out var createdNew);
+        var instanceName = SingleInstanceNameFor(options.PipeName);
+        var instance = new EventWaitHandle(false, EventResetMode.ManualReset, instanceName, out var createdNew);
+        if (!createdNew && options.ShutdownRunning is { } shutdown)
+        {
+            log.Info("--replace: asking the running daemon to shut down");
+            instance.Dispose();
+            try
+            {
+                await shutdown(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                log.Warn($"--replace: shutdown request failed: {ex.Message}");
+            }
+
+            var deadline = DateTime.UtcNow + ReplaceTimeout;
+            do
+            {
+                await Task.Delay(50, cancellationToken).ConfigureAwait(false);
+                instance = new EventWaitHandle(false, EventResetMode.ManualReset, instanceName, out createdNew);
+                if (!createdNew)
+                {
+                    instance.Dispose();
+                }
+            }
+            while (!createdNew && DateTime.UtcNow < deadline);
+        }
+
+        using var instanceScope = instance;
         if (!createdNew)
         {
             log.Warn("another Uix daemon is already running in this session");
@@ -67,7 +113,8 @@ public static class DaemonHost
         }
 
         var pipeName = options.PipeName ?? ProtocolInfo.CurrentPipeName;
-        var discoveryPath = options.DiscoveryFilePath ?? ProtocolInfo.DefaultDiscoveryFilePath;
+        // A private pipe writes no discovery file: clients of the session must never find a test or script daemon.
+        var discoveryPath = options.DiscoveryFilePath ?? (options.PipeName is null ? ProtocolInfo.DefaultDiscoveryFilePath : "");
 
         // Pool overlays are created on demand: report a refused capture exclusion whenever it happens.
         Action<string> exclusionRefused = title =>
@@ -116,7 +163,8 @@ public static class DaemonHost
         await using var server = new DaemonServer(
             serverOptions, new WindowsPickerPlatform(ui, overlay),
             new UiaElementService(driver, registry, foreign: [new CdpInspectionDriver(cdp), new MsaaInspectionDriver(msaa), new JavaInspectionDriver(java)], log: log), log,
-            new WindowsHighlightPlatform(highlightPool), new WindowsScreenCapturePlatform());
+            new WindowsHighlightPlatform(highlightPool), new WindowsScreenCapturePlatform(),
+            new ActionComposition(options.Actions ?? ActionPolicy.Disabled, new WindowsActionPlatform(), [new UiaActionableDriver(driver)]));
 
         var run = server.RunAsync(cancellationToken);
         await server.Listening.ConfigureAwait(false);

@@ -91,6 +91,17 @@ public sealed class FakeNode : INode
         return this;
     }
 
+    /// <summary>Removes a child (the UI changed).</summary>
+    public FakeNode Remove(FakeNode child)
+    {
+        if (_children.Remove(child))
+        {
+            child.Parent = null;
+        }
+
+        return this;
+    }
+
     /// <summary>Pre-order (document order), excluding this node.</summary>
     public IEnumerable<FakeNode> Descendants()
     {

@@ -43,4 +43,14 @@ public static class ProtocolLimits
 
     /// <summary>Largest captured area per edge (after padding and clipping).</summary>
     public const int MaxCaptureEdge = 8192;
+
+    /// <summary>Default and maximum of <c>action.*</c> <c>timeoutMs</c> (0 = check once, SPEC-PHASE4 §4.3).</summary>
+    public const int DefaultActionTimeoutMs = 5000;
+    public const int MaxActionTimeoutMs = 60000;
+
+    /// <summary>Longest <c>action.type</c> text (UTF-16 code units).</summary>
+    public const int MaxTypeTextLength = 65536;
+
+    /// <summary>Longest <c>action.sendKeys</c> key string.</summary>
+    public const int MaxKeysLength = 256;
 }

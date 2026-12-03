@@ -1,6 +1,8 @@
 using System.Globalization;
 using StreamJsonRpc;
+using Uix.Core.Actions;
 using Uix.Core.Drivers;
+using Uix.Daemon.Actions;
 using Uix.Daemon.Elements;
 using Uix.Daemon.Highlight;
 using Uix.Daemon.Picker;
@@ -9,6 +11,8 @@ using Uix.Daemon.Selectors;
 using Uix.Platform.Windows.Overlay;
 using Uix.Protocol;
 using Uix.Protocol.Dtos;
+using CoreActionMode = Uix.Core.Actions.ActionMode;
+using WireActionMode = Uix.Protocol.Dtos.ActionMode;
 
 namespace Uix.Daemon.Rpc;
 
@@ -38,6 +42,7 @@ internal sealed class DaemonRpcTarget(ClientSession session, DaemonServer server
             Drivers = statuses.Where(s => s.State == DriverState.Ready).Select(s => s.Tech).ToArray(),
             Capabilities = server.Options.Capabilities,
             DriverStatus = statuses,
+            ActionPolicy = server.Actions.PolicyInfo,
         };
     }
 
@@ -359,6 +364,239 @@ internal sealed class DaemonRpcTarget(ClientSession session, DaemonServer server
     {
         await server.Highlights.ClearAsync(request?.HighlightId).ConfigureAwait(false);
         return EmptyResult.Instance;
+    }
+
+    [JsonRpcMethod(UixMethods.ActionClick, UseSingleObjectParameterDeserialization = true)]
+    public Task<ActionResult> ActionClickAsync(ClickParams request, CancellationToken cancellationToken = default)
+    {
+        if (request.ClickCount is < 1 or > 2)
+        {
+            throw InvalidParams("clickCount must be 1 or 2.");
+        }
+
+        var core = new ActionRequest
+        {
+            Kind = ActionKind.Click,
+            Mode = ToCore(request.Mode),
+            Button = request.Button switch
+            {
+                MouseButton.Right => ClickButton.Right,
+                MouseButton.Middle => ClickButton.Middle,
+                _ => ClickButton.Left,
+            },
+            ClickCount = request.ClickCount ?? 1,
+            Modifiers = ParseModifiers(request.Modifiers),
+            Offset = request.Offset is { } offset ? new ActionPoint(offset.X, offset.Y) : null,
+        };
+        return RunActionAsync(UixMethods.ActionClick, request.ElementId, request.Selector, request.TimeoutMs, request.DryRun, request.ProcessScope, core, cancellationToken);
+    }
+
+    [JsonRpcMethod(UixMethods.ActionType, UseSingleObjectParameterDeserialization = true)]
+    public Task<ActionResult> ActionTypeAsync(TypeParams request, CancellationToken cancellationToken = default)
+    {
+        // Never echo the text: the messages name only its length (invariant 19).
+        if (request.Text.Length is 0 or > ProtocolLimits.MaxTypeTextLength)
+        {
+            throw InvalidParams($"text must have 1 to {ProtocolLimits.MaxTypeTextLength} characters (got {request.Text.Length}).");
+        }
+
+        var core = new ActionRequest
+        {
+            Kind = ActionKind.Type,
+            Mode = ToCore(request.Mode),
+            Text = request.Text,
+            Replace = request.Replace ?? true,
+            Sensitive = request.Sensitive ?? false,
+        };
+        return RunActionAsync(UixMethods.ActionType, request.ElementId, request.Selector, request.TimeoutMs, request.DryRun, request.ProcessScope, core, cancellationToken);
+    }
+
+    [JsonRpcMethod(UixMethods.ActionSendKeys, UseSingleObjectParameterDeserialization = true)]
+    public Task<ActionResult> ActionSendKeysAsync(SendKeysParams request, CancellationToken cancellationToken = default)
+    {
+        var parsed = KeyChordParser.Parse(request.Keys);
+        if (parsed.Error is { } error)
+        {
+            throw new LocalRpcException($"Invalid keys at {error.Start}: {error.Message}")
+            {
+                ErrorCode = UixErrorCodes.InvalidParams,
+                ErrorData = new SelectorSyntaxErrorData { Start = error.Start, End = error.End, Expected = error.Expected },
+            };
+        }
+
+        var core = new ActionRequest { Kind = ActionKind.SendKeys, Mode = ToCore(request.Mode), Keys = parsed.Sequence };
+        return RunActionAsync(UixMethods.ActionSendKeys, request.ElementId, request.Selector, request.TimeoutMs, request.DryRun, request.ProcessScope, core, cancellationToken);
+    }
+
+    [JsonRpcMethod(UixMethods.ActionInvoke, UseSingleObjectParameterDeserialization = true)]
+    public Task<ActionResult> ActionInvokeAsync(InvokeParams request, CancellationToken cancellationToken = default)
+    {
+        var core = new ActionRequest { Kind = ActionKind.Invoke, Mode = SemanticOnly(request.Mode, "invoke") };
+        return RunActionAsync(UixMethods.ActionInvoke, request.ElementId, request.Selector, request.TimeoutMs, request.DryRun, request.ProcessScope, core, cancellationToken);
+    }
+
+    [JsonRpcMethod(UixMethods.ActionSelect, UseSingleObjectParameterDeserialization = true)]
+    public Task<ActionResult> ActionSelectAsync(SelectParams request, CancellationToken cancellationToken = default)
+    {
+        if (request.ItemText is not null && request.ItemNth is not null)
+        {
+            throw InvalidParams("Give at most one of 'itemText' or 'itemNth'.");
+        }
+
+        if (request.ItemNth is < 1)
+        {
+            throw InvalidParams("itemNth is 1-based and must be at least 1.");
+        }
+
+        var core = new ActionRequest
+        {
+            Kind = ActionKind.Select,
+            Mode = ToCore(request.Mode),
+            ItemText = request.ItemText,
+            ItemNth = request.ItemNth,
+            Additive = request.Additive ?? false,
+        };
+        return RunActionAsync(UixMethods.ActionSelect, request.ElementId, request.Selector, request.TimeoutMs, request.DryRun, request.ProcessScope, core, cancellationToken);
+    }
+
+    [JsonRpcMethod(UixMethods.ActionFocus, UseSingleObjectParameterDeserialization = true)]
+    public Task<ActionResult> ActionFocusAsync(FocusParams request, CancellationToken cancellationToken = default)
+    {
+        var core = new ActionRequest { Kind = ActionKind.Focus, Mode = SemanticOnly(request.Mode, "focus") };
+        return RunActionAsync(UixMethods.ActionFocus, request.ElementId, request.Selector, request.TimeoutMs, request.DryRun, request.ProcessScope, core, cancellationToken);
+    }
+
+    private Task<ActionResult> RunActionAsync(
+        string method, string? elementId, string? selector, int? timeoutMs, bool? dryRun, IReadOnlyList<string>? processScope, ActionRequest request,
+        CancellationToken cancellationToken)
+    {
+        if ((elementId is null) == (selector is null))
+        {
+            throw InvalidParams("Give exactly one of 'elementId' or 'selector'.");
+        }
+
+        if (elementId is not null)
+        {
+            RequireElementId(elementId);
+        }
+        else
+        {
+            RequireSelectorText(selector!);
+        }
+
+        if (timeoutMs is < 0 or > ProtocolLimits.MaxActionTimeoutMs)
+        {
+            throw InvalidParams($"timeoutMs must be between 0 and {ProtocolLimits.MaxActionTimeoutMs}.");
+        }
+
+        IReadOnlyList<ProcessRule>? scope = null;
+        if (processScope is not null)
+        {
+            try
+            {
+                scope = processScope.Select(p => ProcessRule.Parse(p ?? "", allowConfirmation: false)).ToArray();
+            }
+            catch (ArgumentException ex)
+            {
+                throw InvalidParams($"processScope: {ex.Message}");
+            }
+        }
+
+        var call = new ActionCall
+        {
+            Method = method,
+            ElementId = elementId,
+            Selector = selector,
+            TimeoutMs = timeoutMs,
+            DryRun = dryRun ?? false,
+            Scope = scope,
+            Request = request,
+        };
+        return GuardAsync(method, async () =>
+        {
+            try
+            {
+                return await server.Actions.RunAsync(Caller(), call, cancellationToken).ConfigureAwait(false);
+            }
+            catch (ActionRejectedException ex)
+            {
+                throw new LocalRpcException(ex.Message)
+                {
+                    ErrorCode = ex.Verdict.Code,
+                    ErrorData = ex.Verdict.Code == UixErrorCodes.ActionsDisabled ? null : new ActionErrorData { Reason = ex.Verdict.Reason, Process = ex.Verdict.Process },
+                };
+            }
+            catch (ActionNotActionableException ex)
+            {
+                throw new LocalRpcException(ex.Message)
+                {
+                    ErrorCode = UixErrorCodes.NotActionable,
+                    ErrorData = new ActionErrorData
+                    {
+                        Reason = ex.Reason,
+                        Count = ex.Count,
+                        WaitedMs = (int)Math.Clamp(ex.Waited.TotalMilliseconds, 0, int.MaxValue),
+                        Unmet = ex.Unmet.Count == 0 ? null : ex.Unmet,
+                        Matches = ex.Matches.Count == 0 ? null : ex.Matches.Select(server.Elements.Register).ToArray(),
+                    },
+                };
+            }
+            catch (ActionFailedException ex)
+            {
+                throw new LocalRpcException(ex.Message)
+                {
+                    ErrorCode = UixErrorCodes.ActionFailed,
+                    ErrorData = new ActionErrorData { Reason = ex.Reason, Partial = ex.Partial ? true : null },
+                };
+            }
+            catch (SelectorSyntaxException ex)
+            {
+                throw new LocalRpcException(ex.Message)
+                {
+                    ErrorCode = UixErrorCodes.SelectorSyntax,
+                    ErrorData = new SelectorSyntaxErrorData { Start = ex.Diagnostic.Span.Start, End = ex.Diagnostic.Span.End, Expected = ex.Diagnostic.Expected ?? [] },
+                };
+            }
+        });
+    }
+
+    private ActionCaller Caller()
+    {
+        if (!session.ClientProcessResolved)
+        {
+            session.ClientProcessId = server.ActionPlatform?.ClientProcessId(session.Connection);
+            session.ClientProcessResolved = true;
+        }
+
+        return new ActionCaller(session.Id, session.ClientName, session.ClientProcessId);
+    }
+
+    private static CoreActionMode ToCore(WireActionMode? mode) => mode switch
+    {
+        WireActionMode.Semantic => CoreActionMode.Semantic,
+        WireActionMode.Hardware => CoreActionMode.Hardware,
+        _ => CoreActionMode.Auto,
+    };
+
+    private static CoreActionMode SemanticOnly(WireActionMode? mode, string action) => mode == WireActionMode.Hardware
+        ? throw InvalidParams($"{action} is always semantic; mode 'hardware' is not possible.")
+        : ToCore(mode);
+
+    private static KeyModifiers ParseModifiers(IReadOnlyList<string>? modifiers)
+    {
+        var result = KeyModifiers.None;
+        foreach (var modifier in modifiers ?? [])
+        {
+            result |= modifier?.ToLowerInvariant() switch
+            {
+                "ctrl" or "control" => KeyModifiers.Ctrl,
+                "shift" => KeyModifiers.Shift,
+                "alt" => KeyModifiers.Alt,
+                _ => throw InvalidParams($"Unknown modifier '{modifier}'; expected 'ctrl', 'shift' or 'alt'."),
+            };
+        }
+
+        return result;
     }
 
     private static async Task<T> GuardTargetAsync<T>(Func<Task<T>> call)
