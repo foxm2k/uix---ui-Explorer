@@ -4,7 +4,8 @@ import { useConnectionState } from './connection/useConnection.ts';
 import type { Workspace } from './inspector/workspace.ts';
 import { DetailsPane } from './ui/DetailsPane.tsx';
 import { StatusBar } from './ui/StatusBar.tsx';
-import { Chips, StatusPanel } from './ui/StatusPanel.tsx';
+import { driverStatusesOf } from './inspector/drivers.ts';
+import { Chips, DriverStatusList, StatusPanel } from './ui/StatusPanel.tsx';
 import { Toolbar } from './ui/Toolbar.tsx';
 import { TreePane } from './ui/TreePane.tsx';
 
@@ -51,7 +52,7 @@ export function App({ manager, workspace }: { manager: ConnectionManager; worksp
               <footer className="daemon-info" aria-label="Daemon">
                 <span className="muted">Protocol v{state.hello.protocolVersion}</span>
                 <span className="muted">Drivers</span>
-                <Chips items={state.hello.drivers} />
+                <DriverStatusList statuses={driverStatusesOf(state.hello)} />
                 <span className="muted">Capabilities</span>
                 <Chips items={state.hello.capabilities} />
               </footer>

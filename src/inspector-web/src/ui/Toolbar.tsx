@@ -1,6 +1,8 @@
-import { Crosshair, Highlighter, RefreshCw, Search, X } from 'lucide-react';
+import { Crosshair, Highlighter, LoaderCircle, RefreshCw, ScanSearch, Search, X } from 'lucide-react';
 import type { TreeView } from '../generated/protocol.ts';
 import type { Workspace } from '../inspector/workspace.ts';
+import { nodeLabel } from '../inspector/requests.ts';
+import { techTitle } from '../selector/display.ts';
 import { useStoreState, useStoreVersion } from './useStore.ts';
 
 const views: { value: TreeView; label: string }[] = [
@@ -15,13 +17,21 @@ export interface ToolbarProps {
   onFilterChange: (filter: string) => void;
 }
 
-/** Pick / cancel, view switch, refresh, filter and highlight. */
+/**
+ * Pick / cancel (with the preferred driver, SPEC-PHASE3 §3.5), view switch, refresh, filter, highlight and
+ * "Inspect with …" for the selection (SPEC-PHASE3 §11).
+ */
 export function Toolbar({ workspace, filter, onFilterChange }: ToolbarProps) {
   const pick = useStoreState(workspace.pick);
   useStoreVersion(workspace.tree);
+  useStoreVersion(workspace);
   const tree = workspace.tree;
   const picking = pick.status !== 'idle';
   const matches = filter.trim() === '' ? undefined : tree.countMatches(filter);
+  const selected = tree.selectedNode;
+  const inspectTechs = workspace.inspectTechs(selected);
+  const ready = workspace.readyTechs;
+  const pickTech = workspace.pickTech !== undefined && ready.includes(workspace.pickTech) ? workspace.pickTech : '';
 
   return (
     <div className="toolbar" role="toolbar" aria-label="Inspector">
@@ -39,6 +49,26 @@ export function Toolbar({ workspace, filter, onFilterChange }: ToolbarProps) {
         <button type="button" className="icon-button primary" onClick={() => void workspace.startPick()} title="Pick an element on screen">
           <Crosshair size={16} /> Pick
         </button>
+      )}
+      {workspace.multitechSupported && (
+        <label className="field" title="Driver the picker prefers while hovering; where it has nothing, the UIA element is shown">
+          <span className="small muted">with</span>
+          <select
+            aria-label="Pick driver"
+            value={pickTech}
+            disabled={picking}
+            onChange={(event) => {
+              workspace.setPickTech(event.target.value === '' ? undefined : event.target.value);
+            }}
+          >
+            <option value="">Auto</option>
+            {workspace.driverStatuses.map((d) => (
+              <option key={d.tech} value={d.tech} disabled={d.state !== 'ready'} title={d.detail ?? techTitle(d.tech)}>
+                {d.state === 'ready' ? d.tech : `${d.tech} (${d.state})`}
+              </option>
+            ))}
+          </select>
+        </label>
       )}
       <span className="separator" />
       <label className="field">
@@ -77,6 +107,18 @@ export function Toolbar({ workspace, filter, onFilterChange }: ToolbarProps) {
       >
         <Highlighter size={16} /> Highlight
       </button>
+      {inspectTechs.map((tech) => (
+        <button
+          key={tech}
+          type="button"
+          className="icon-button"
+          onClick={() => void workspace.inspectWith(tech)}
+          disabled={picking || workspace.inspecting !== undefined}
+          title={`Inspect the ${tech} element at the centre of ${selected ? nodeLabel(selected.summary) : 'the selection'} (${techTitle(tech)})`}
+        >
+          {workspace.inspecting === tech ? <LoaderCircle size={16} className="spin" /> : <ScanSearch size={16} />} {`Inspect with ${tech}`}
+        </button>
+      ))}
     </div>
   );
 }

@@ -61,6 +61,7 @@ export function StatusBar({ workspace }: { workspace: Workspace }) {
             {pick.hover?.process && <span className="muted">{pick.hover.process}</span>}
             <span className="spacer" />
             <span className="muted">
+              {pick.tech ? `Preferring ${pick.tech} · ` : ''}
               {anchorFor ? 'Click the anchor (the target stays) · F2 pauses 3 s · Esc to cancel' : 'Click to pick · F2 pauses 3 s · Esc to cancel'}
             </span>
           </>

@@ -116,10 +116,44 @@ describe('tokenizeSelector', () => {
     expect(pieces('a[attr.data-testid="x\ny"]')).toEqual([
       ['role', 'a'],
       ['bracket', '['],
-      ['key', 'attr.data-testid'],
+      ['namespace', 'attr.'],
+      ['key', 'data-testid'],
       ['operator', '='],
       ['string', '"x\ny"'],
       ['bracket', ']'],
+    ]);
+  });
+
+  it('colours tech switches, namespace keys and presence filters (SPEC-PHASE3 §4)', () => {
+    expect(pieces('window >> cdp::input[attr.type="checkbox", attr.disabled] > msaa::*[childid="2"]')).toEqual([
+      ['role', 'window'],
+      ['combinator', '>>'],
+      ['tech', 'cdp'],
+      ['techSeparator', '::'],
+      ['role', 'input'],
+      ['bracket', '['],
+      ['namespace', 'attr.'],
+      ['key', 'type'],
+      ['operator', '='],
+      ['string', '"checkbox"'],
+      ['comma', ','],
+      ['namespace', 'attr.'],
+      ['key', 'disabled'],
+      ['bracket', ']'],
+      ['combinator', '>'],
+      ['tech', 'msaa'],
+      ['techSeparator', '::'],
+      ['wildcard', '*'],
+      ['bracket', '['],
+      ['key', 'childid'],
+      ['operator', '='],
+      ['string', '"2"'],
+      ['bracket', ']'],
+    ]);
+    // A presence filter alone, and a tech prefix inside a spatial anchor.
+    expect(pieces('>> cdp::input[aid]:right-of(cdp::label[attr.for="email"])').map(([t]) => t)).toEqual([
+      'combinator', 'tech', 'techSeparator', 'role', 'bracket', 'key', 'bracket', 'pseudo', 'paren',
+      'tech', 'techSeparator', 'role', 'bracket', 'namespace', 'key', 'operator', 'string', 'bracket', 'paren',
     ]);
   });
 

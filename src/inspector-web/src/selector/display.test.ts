@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { nodeLabel } from '../inspector/requests.ts';
 import { OPERATORS, RELATIONS, describePosition, diagnosticHint, operatorChoices, parseMaxDistance, parseThreshold, relationChoices, segmentLabel } from './display.ts';
 
 describe('operatorChoices (S11)', () => {
@@ -16,6 +17,27 @@ describe('operatorChoices (S11)', () => {
     // SPEC-PHASE2 §2: clients tolerate unknown enum values in results.
     const unknown = 'soundex' as unknown as Parameters<typeof operatorChoices>[0];
     expect(operatorChoices(unknown, true).at(-1)).toMatchObject({ op: 'soundex', symbol: 'soundex' });
+  });
+});
+
+describe('operatorChoices: exists (S18)', () => {
+  it('offers the presence operator only with multitech, or when the attribute already uses it', () => {
+    expect(operatorChoices('eq', true, true).map((o) => o.symbol)).toEqual(['=', '!=', '*=', '^=', '$=', '=~', '~=', 'exists']);
+    expect(operatorChoices('eq', true, false).map((o) => o.op)).not.toContain('exists');
+    expect(operatorChoices('exists', false, false).map((o) => o.op)).toContain('exists');
+  });
+});
+
+describe('segmentLabel and nodeLabel with techs (S18)', () => {
+  it('puts a foreign tech in front and finds names of foreign drivers', () => {
+    expect(segmentLabel({ role: 'button', tech: 'uia', attributes: [{ key: 'name', op: 'eq', value: 'OK', included: false, caseInsensitive: false }] })).toBe('button · OK');
+    expect(segmentLabel({ role: 'input', tech: 'cdp', attributes: [{ key: 'attr.data-testid', op: 'eq', value: 'email', included: false, caseInsensitive: false }] })).toBe(
+      'cdp · input · email',
+    );
+    expect(segmentLabel({ role: 'text', tech: 'java', attributes: [{ key: 'vname', op: 'eq', value: 'Kunde', included: false, caseInsensitive: false }] })).toBe('java · text · Kunde');
+    expect(nodeLabel({ role: 'push-button', name: 'OK', tech: 'java' })).toBe('java · push-button · OK');
+    expect(nodeLabel({ role: 'button', name: 'OK', tech: 'uia' })).toBe('button · OK');
+    expect(nodeLabel({ role: 'button' })).toBe('button');
   });
 });
 

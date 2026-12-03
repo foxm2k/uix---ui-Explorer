@@ -22,7 +22,7 @@ export interface AnchorPickPurpose {
 
 export type PickState =
   | { status: 'idle'; message: string | undefined }
-  | { status: 'starting'; anchorFor?: AnchorPickPurpose }
+  | { status: 'starting'; anchorFor?: AnchorPickPurpose; tech?: string }
   | {
       status: 'picking';
       hover: NodeSummary | undefined;
@@ -31,6 +31,8 @@ export type PickState =
       pausedUntil?: number;
       /** Set while picking an anchor (S12b). */
       anchorFor?: AnchorPickPurpose;
+      /** Preferred driver (`picker.start { tech }`); absent = Auto. */
+      tech?: string;
     };
 
 export type Subscribe = <K extends keyof UixNotificationMap>(
@@ -125,15 +127,19 @@ export class PickController {
     return this.state.status === 'idle' ? undefined : this.state.anchorFor;
   }
 
-  /** Starts a pick; with `anchorFor` the picked element becomes an anchor of that segment (S12b) instead of the new target. */
-  async start(anchorFor?: AnchorPickPurpose): Promise<void> {
+  /**
+   * Starts a pick; with `anchorFor` the picked element becomes an anchor of that segment (S12b) instead of the new target.
+   * `tech` is the preferred driver while hovering (`picker.start { tech }`, SPEC-PHASE3 §3.5): where it has nothing, the
+   * daemon shows the UIA element; absent = the daemon's default choice.
+   */
+  async start(anchorFor?: AnchorPickPurpose, tech?: string): Promise<void> {
     if (this.state.status !== 'idle') {
       return;
     }
-    const purpose = anchorFor === undefined ? {} : { anchorFor };
+    const purpose = { ...(anchorFor === undefined ? {} : { anchorFor }), ...(tech === undefined ? {} : { tech }) };
     this.setState({ status: 'starting', ...purpose });
     try {
-      await this.options.request('picker.start', {});
+      await this.options.request('picker.start', tech === undefined ? {} : { tech });
       // A notification may already have ended the pick while the response was on its way.
       if (this.getState().status === 'starting') {
         this.setState({ status: 'picking', hover: undefined, cancelling: false, ...purpose });

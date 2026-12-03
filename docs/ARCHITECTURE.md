@@ -438,7 +438,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S15 Chromium/CDP** | `Uix.Driver.Cdp`: CDP-Client, Discovery, DOM/Shadow/Frames/OOPIF, `attr.*`, Koordinaten, Allowlist | Fake-Browser (Protokoll), Edge-Fixture (eigenes Profil, `--app`, `--remote-debugging-port=0`, Skalierung/Zoom), lokale Testseite, UIA als Vergleichswert, CLI mit Auto-Discovery; AK-C1…C3 |
 | ✅ | **S16 MSAA/IA2** | `Uix.Driver.Msaa`, generischer `WorkerPool` mit STA, IA2 per `[GeneratedComInterface]`, `Uix.TestApp.Msaa` | Desktop gegen die TestApp (prozessübergreifend über `ia2comproxy.dll`); AK-M1 |
 | ✅ | **S17 Java Access Bridge** | `Uix.Driver.Java` hinter `IJabApi`, Message-Loop-Thread, Claims für `SunAwt*`, DPI-Kalibrierung, Diagnosen | `FakeJab` (mit Leck-Zählung), Swing-TestApp per `javac` (übersprungen ohne JDK), `-Dsun.java2d.uiScale=1.5`; AK-J1, AK-J2 |
-| ⬜ | **S18 Multi-Tech-Inspector & Abschluss** | Badges, „Inspect with …“, `attr.*`/`exists` im Panel, CDP-Alternative im Generator, MCP-Hilfe, Python, Phase-3-AKs | Vitest, Inspector-Desktop, MCP- und Python-Tests; AK-X1 |
+| ✅ | **S18 Multi-Tech-Inspector & Abschluss** | Badges, „Inspect with …“, `attr.*`/`exists` im Panel, CDP-Alternative im Generator, MCP-Hilfe, Python, Phase-3-AKs | Vitest, Inspector-Desktop, MCP- und Python-Tests; AK-X1 |
 
 ### Plan Phase 2 (Stand 2026-11-29)
 - **Was:** `docs/SPEC-PHASE2.md` (verbindlich). Reihenfolge S10 → S11 → S12a → S12b → S13; das Python-Paket kommt zuletzt, damit die
@@ -454,6 +454,59 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   reines UIA. Keine neuen NuGet-Abhängigkeiten (CDP über .NET-Bordmittel, COM-Source-Generator, JAB per `NativeLibrary`). Uix startet
   oder konfiguriert nie Browser/JVMs; Tests aktivieren die Access Bridge pro JVM (System-Property), nie per `jabswitch`. Der manuelle
   Endtest von Phase 1–3 findet gesammelt am Ende statt.
+
+### Übergabe (Stand nach S18 · Phase 3 automatisiert fertig · 2026-12-03)
+- **Stand:** S18 (Multi-Tech im Inspector, MCP-/Python-Abgleich, Abschluss Phase 3; `docs/SPEC-PHASE3.md` §5.2, §9–§14, AK-X1) ist
+  fertig (Commit „feat: add the multi-tech inspector and finish Phase 3 (S18)“). Damit sind S14–S18 umgesetzt und die DoD Phase 3
+  automatisiert erfüllt (SPEC-PHASE3 §14).
+- **Tests:**
+  - `dotnet build` (clean) ohne Warnungen; `tools/SchemaExport --check` aktuell (keine Protokolländerung).
+  - Web: `npm run lint`, `test` (266) und `build` sauber.
+  - .NET Unit/Contract mit Python: 1045 grün, 0 übersprungen.
+  - Desktop sequenziell: 238 grün, 0 übersprungen. Nach den Review-Fixes liefen erneut: Inspector-, Python- und CDP-Desktop,
+    `McpMultiTechDesktopTests` und das ganze Daemon-Projekt.
+  - Keine verwaisten Edge-, JVM- oder TestApp-Prozesse.
+- **Neu:** siehe §10.1 „Multi-Tech“ und §14.7.
+  - Inspector:
+    - Treiberstatus, Tech-Badges, „Pick driver“, „Inspect with …“ (MSAA-Elemente ohne Stitching werden unter ihrem Fenster
+      angehängt);
+    - `attr.`-Namensraum im Tokenizer;
+    - `exists` ohne Wertfeld und mit gemerktem Wert;
+    - Alternativen-Liste.
+  - Daemon: CDP-Variante als erste Alternative von `selector.generate`.
+  - CDP: Refresh-ahead der Snapshots für Hit-Tests (NFR p95 von 44–66 ms auf 20–28 ms).
+  - MCP: `instructions` mit Multi-Tech, Treiberzeile in `uix_tree_roots`, treiberneutrale Beschreibungen.
+  - AK-X1-Tests auf drei Ebenen (Inspector, `uix.exe mcp`, Python über MSAA und Java); `WebAlternativeRpcTests`.
+- **Review per Sub-Agent:** gegen `CLAUDE.md` und `SPEC-PHASE3.md`. Keine Verletzung der Invarianten 1–15, keine UIA-Regression (ohne
+  Präfix bleibt alles UIA; die Alternative gibt es nur über RPC, nicht im Picker). Behoben, jeweils mit Test:
+  1. „Inspect with“ übernahm ein Element eines anderen Fensters (etwa des Inspectors selbst, wenn er die Mitte verdeckt). Jetzt
+     wird das Top-Level-Fenster geprüft und sonst ein Hinweis gezeigt.
+  2. Eine späte Antwort überschrieb eine neuere Auswahl. Sie wird jetzt verworfen.
+  3. Refresh-ahead verdoppelte bei langsamen Aufnahmen (> 150 ms) die Last. Jetzt gibt es einen Kosten-Grenzwert pro Seite.
+  4. Der Timing-Test war wackelig. Er läuft jetzt mit manueller Uhr und einem Test für langsame Aufnahmen.
+  5. Für die CDP-Alternative fehlten Daemon-Tests. Neu: `WebAlternativeRpcTests` (Rechteck, `fw`, Treiber nicht bereit, Fehler,
+     Budget, Abbruch).
+  6. Fehler einer Hintergrundaufnahme blieben unbeobachtet. Jetzt werden sie beobachtet.
+  7. Eine Hintergrundaufnahme konnte einen nach Detach entfernten Eintrag zurückschreiben. Jetzt ersetzt sie nur vorhandene,
+     ältere Einträge.
+  8. Die Doku zu Reihenfolge und Neuladen angehängter Knoten stimmte nicht mit dem Code überein; korrigiert.
+  9. Der Python-Hit-Test hatte keinen Verdeckungsschutz; jetzt gibt es einen.
+- **Entscheidungen S18:**
+  - (a) Keine Protokolländerung: „Inspect with …“ nutzt `element.fromPoint { tech }` auf die Elementmitte; `element.alternatives`
+    entfällt.
+  - (b) Die CDP-Alternative gibt es nur in `selector.generate`, nicht im Picker-Budget. Bedingungen: Kanten auf ≤ 3 px, eindeutig,
+    eigenes Budget 1,5 s.
+  - (c) Chips und Badges tragen `aria-label` bzw. `role="img"`: Ein bloßes `title` wird in Chromium zum UIA-Namen.
+  - (d) Angehängte MSAA-Knoten gelten bis zum nächsten Neuladen.
+- **Offen nach Phase 3:**
+  1. **Gesammelter manueller Endtest Phase 1–3** (`docs/manual-tests.md`: Schnelldurchläufe Phase 1, 2, 3 und die offenen
+     Einträge bis S18-06) durch den User.
+  2. Danach die Übernahme von `docs/SPEC-PHASE2.md` und `docs/SPEC-PHASE3.md` in `SPEC.md`, samt Protokoll-Tabelle.
+  3. Bekannte Grenzen:
+     - JVM-Isolation per Helper-Prozess und 32-Bit-Java;
+     - kein Text-, Tabellen- oder Wert-Interface von JAB/IA2;
+     - UIA-Events/Auto-Refresh weiter verschoben;
+     - das Vite-Bundle > 500 kB (Warnung von Vite, schon vor S18).
 
 ### Übergabe (Stand nach S17 · 2026-12-02)
 - **Stand:** S17 (Java-Access-Bridge-Treiber, `docs/SPEC-PHASE3.md` §8, AK-J1/J2) ist fertig (Commit „feat: add the Java Access Bridge
@@ -947,6 +1000,31 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   danach ausgeführt (kein verschachteltes Dispatch); der Dedupe-Schlüssel enthält den Text, damit gleiche Diagnosen für neu getippten
   Text die gemappten Marker ersetzen. `Mod-Enter` (Prec.highest) validiert. Die View
   hängt in einem Shadow Root (CSP, siehe Übergabe S7); `#selector-editor` ist die AutomationId für Desktop-Tests.
+- **Multi-Tech (ab S18, SPEC-PHASE3 §11):** Alles hängt an der Capability `multitech` und am Treiberstatus aus `system.hello`
+  (`bindWorkspace` reicht `drivers` + `driverStatus` als `WorkspaceConnection.drivers` durch; `driverStatusesOf` erzeugt für ältere
+  Daemons Status `ready` aus `drivers`).
+  - `Workspace.inspectTechs(node)`: `alternateTechs` des Knotens und seiner Vorfahren desselben Techs, nur bereite Treiber, nie der
+    eigene Tech.
+  - `inspectWith(tech)`: `element.fromPoint { tech }` auf die Mitte des Rechtecks, dann `tree.ancestors` → `reveal` →
+    `generate(replace)`. Schutzregeln:
+    - Liegt das Ergebnis in einem anderen Top-Level-Fenster als die Quelle (z. B. weil der Inspector darüber liegt), erscheint ein
+      Hinweis statt des Ergebnisses.
+    - Hat der User inzwischen etwas anderes gewählt, wird die Antwort verworfen.
+    - `NotFound` erscheint als Hinweis.
+  - `pickTech` geht nur an `picker.start`, wenn der Treiber bereit ist; ein Anker-Pick bevorzugt den Tech seines Segments.
+  - `TreeStore.reveal` hängt ein Fremdelement, das in `tree.children` fehlt (MSAA ohne Stitching), als `attachedIds` unter sein
+    Elternteil. Das gilt nur bei Tech-Wechsel, nie für Lücken desselben Treibers. `shownChildren()` = Kinder + angehängte.
+    Ein Neuladen (Refresh, Ansichtswechsel) beginnt wieder bei `tree.children`; das Element erscheint erst nach erneutem Aufdecken.
+  - `SelectorEditor`: `exists` setzt `value ""` und merkt den alten Wert (`stashedValues`, bis zum nächsten `load`); ein Wert
+    schaltet auf `=` zurück.
+  - Ansichten:
+    - `TechBadge` (`role="img"` + `aria-label`, Tooltip = Treiber);
+    - `DriverStatusList` (Fußzeile/Status-Panel, Chips mit `aria-label`, Hinweise der nicht bereiten Treiber);
+    - Toolbar mit „Pick driver“ und „Inspect with T“;
+    - Alternativen-Liste im Selector-Panel;
+    - Tokenizer-Typ `namespace` für `attr.`.
+  - Tests gegen `fakeDaemon.multiTechTree()` (UIA-Fenster mit `alternateTechs`, gestitchter CDP-Teil, ungestitchter MSAA-Teil) und
+    einen tech-bewussten `fakeSelectors`.
 
 ## 11. MCP-Server (`Uix.Mcp`, ab S9)
 ```
@@ -1299,3 +1377,30 @@ Eine `WM_NULL`-Probe erkennt den Hänger nicht: Die Fensternachrichten verarbeit
   `tests/TestApps/Swing/UixSwingTestApp.java` wird von `tests/Shared/Java/SwingTestApp.cs` zur Testzeit per `javac --release 17` nach
   `artifacts/swing-testapp` gebaut (Mutex, nur bei neuerer Quelle) und mit der Bridge-System-Property gestartet; ohne JDK überspringen
   sich die Tests. Steuerung über stdin (`bounds`, `freeze <ms>`, `remove <name>`, `exit`; EOF beendet die JVM).
+
+### 14.7 Multi-Tech im Inspector, Generator-Alternative, MCP, Python (S18)
+- **Inspector:** siehe §10.1 „Multi-Tech“. Keine Protokolländerung: „Inspect with …“ nutzt `element.fromPoint { tech }` auf die
+  Elementmitte (das optionale `element.alternatives` aus SPEC-PHASE3 §9 war nicht nötig).
+- **CDP-Alternative im Generator** (`SelectorService.TryWebAlternativeAsync`, nur `selector.generate` über RPC, nicht im Picker):
+  - Voraussetzungen: UIA-Element mit `fw = "Chrome"`, sichtbares Rechteck und Treiber `cdp` bereit.
+  - Ablauf: strenger Hit-Test `cdp` auf die Mitte. Die Kanten müssen auf ≤ 3 px passen, und der generierte CDP-Selektor muss
+    eindeutig sein.
+  - Ergebnis: Die Variante kommt an die erste Stelle der höchstens drei Alternativen.
+  - Budget: eigenes Budget von 1,5 s. Fehler oder ein Zeitablauf lassen nur die Variante weg; ein Abbruch durch den Aufrufer wird
+    weitergereicht.
+- **CDP-Hit-Test (NFR):** `CdpBrowser.SnapshotAsync(…, refreshAhead: true)` aus `CdpDriver.HitAsync`.
+  - Ist der gecachte Snapshot älter als die halbe Lebensdauer (150 ms), startet genau eine Hintergrundaufnahme pro Seite
+    (`_prefetching`). Voraussetzung: Die letzte Aufnahme der Seite dauerte weniger als 150 ms (`_captureCosts`); sonst käme der
+    Snapshot halb gealtert an und würde die Arbeit des Renderers nur verdoppeln.
+  - Die Hintergrundaufnahme ersetzt nur einen vorhandenen, älteren Eintrag. Damit gewinnt eine erzwungene Aufnahme, und eine
+    getrennte Session bleibt entfernt. Fehler werden beobachtet und verworfen.
+  - Das Höchstalter von 300 ms ändert sich nicht.
+  - Picker-Hover wartet damit praktisch nie auf eine Aufnahme: p95 vorher 44–66 ms, nachher 20–28 ms.
+- **MCP:** `McpHost.Instructions` nennt die Fremdtreiber, den Tech-Präfix und `also:` (< 4096 Zeichen, `McpServerTests`).
+  `ToolText.Drivers(hello)` ergibt die Zeile „Drivers: …“ in `uix_tree_roots`. Beschreibungen sind treiberneutral.
+- **AK-X1-Tests:**
+  - `InspectorDesktopTests.Multi_tech_inspect_…`: echte Shell, echter Daemon per Autostart, MSAA-TestApp.
+  - `McpMultiTechDesktopTests` in `Uix.Cli.Tests`: echte `uix.exe mcp`, MSAA und Java.
+  - `PythonMultiTechDesktopTests` in `Uix.Python.Tests`, mit `python/tests/test_multitech.py`: einziger Desktop-Test dieses Projekts.
+    Er startet den Daemon dieses Builds über `UIX_EXE`.
+  - `CdpDesktopTests.Generator_offers_the_cdp_selector_…`.

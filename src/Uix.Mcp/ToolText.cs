@@ -65,6 +65,28 @@ internal static class ToolText
         return line.ToString();
     }
 
+    /// <summary>
+    /// <c>Drivers: uia ready, msaa ready, cdp unavailable (No CDP endpoint …)</c> from <c>system.hello</c>; a daemon without
+    /// <c>driverStatus</c> lists only its ready drivers.
+    /// </summary>
+    public static string Drivers(HelloResult hello)
+    {
+        var statuses = hello.DriverStatus
+            ?? hello.Drivers.Select(d => new DriverStatus { Tech = d, State = DriverState.Ready }).ToArray();
+        return "Drivers: " + string.Join(", ", statuses.Select(s =>
+        {
+            var state = s.State switch
+            {
+                DriverState.Ready => "ready",
+                DriverState.Disabled => "disabled",
+                _ => "unavailable",
+            };
+            return s.State != DriverState.Ready && !string.IsNullOrEmpty(s.Detail)
+                ? $"{s.Tech} {state} ({Shorten(s.Detail, MaxValueLength)})"
+                : $"{s.Tech} {state}";
+        })) + ".";
+    }
+
     /// <summary><c>window "App" &gt; pane &gt; button "OK"</c>, without the desktop root.</summary>
     public static string Path(IReadOnlyList<NodeSummary> path)
     {

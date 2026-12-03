@@ -18,7 +18,7 @@ internal sealed class FakeWeb
     public const long Window = 0x100;
     public const long Widget = 0x200;
 
-    public FakeWeb()
+    public FakeWeb(TimeProvider? time = null)
     {
         Host.Windows[Window] = new NodeBounds(90, 120, 1620, 1290);
         Host.Parents[Widget] = Window;
@@ -60,7 +60,7 @@ internal sealed class FakeWeb
         Page.Accessibility[main.ById("agree").BackendNodeId] = ("Bedingungen", "checkbox");
         Browser.Pages.Add(Page);
 
-        Driver = new CdpDriver(new CdpOptions { AutoDiscover = true, CommandTimeout = TimeSpan.FromMilliseconds(300) }, Host);
+        Driver = new CdpDriver(new CdpOptions { AutoDiscover = true, CommandTimeout = TimeSpan.FromMilliseconds(300) }, Host, time);
 
         // UIA side: desktop → browser window (attach point).
         BrowserWindow = new FakeNode("window", ("name", "Fake Page - Edge"), ("process", "msedge.exe"), ("class", "Chrome_WidgetWin_1")).Hwnd(Window).At(90, 120, 1620, 1290);

@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, type KeyboardEvent } from 'react';
 import type { Workspace } from '../inspector/workspace.ts';
 import { navigateTree } from '../tree/treeNavigation.ts';
 import { CHILD_PAGE_SIZE, type TreeRow } from '../tree/treeStore.ts';
+import { HOST_TECH } from '../selector/display.ts';
+import { TechBadge } from './TechBadge.tsx';
 import { useStoreVersion } from './useStore.ts';
 
 export const ROW_HEIGHT = 24;
@@ -156,9 +158,11 @@ function TreeRowView({ row, top, selected, workspace }: { row: TreeRow; top: num
           >
             {expandable && (node.expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />)}
           </span>
+          {s.tech !== HOST_TECH && <TechBadge tech={s.tech} />}
           <span className="role">{s.role}</span>
           {s.name && <span className="name">{s.name}</span>}
           {s.aid && <span className="aid">#{s.aid}</span>}
+          {s.alternateTechs?.map((tech) => <TechBadge key={tech} tech={tech} alternate />)}
         </div>
       );
     }

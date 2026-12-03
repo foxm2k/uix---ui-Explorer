@@ -5,12 +5,15 @@ import type { Workspace } from '../inspector/workspace.ts';
 import type { ModelState, SelectorEditor } from '../selector/selectorEditor.ts';
 import { DEFAULT_FUZZY_THRESHOLD, operatorChoices, parseThreshold } from '../selector/display.ts';
 import { AnchorSection } from './AnchorSection.tsx';
+import { TechBadge } from './TechBadge.tsx';
 import { DiagnosticList } from './DiagnosticList.tsx';
 import { useStoreState } from './useStore.ts';
 
 /**
  * Attribute panel (F8): ancestor chain as segments, attributes of the chosen segment; changes rebuild the text live.
- * With the `fuzzy` capability `~=` is offered (S11), with `spatial` the segment's anchors and "Pick anchor" (S12b).
+ * With the `fuzzy` capability `~=` is offered (S11), with `spatial` the segment's anchors and "Pick anchor" (S12b), with
+ * `multitech` the presence operator `exists` (S18); every segment shows its tech, `attr.*` keys of foreign drivers are listed
+ * like any other attribute, and tech switches in the text come from `selector.build` (SPEC-PHASE3 §11).
  */
 export function AttributePanel({ workspace }: { workspace: Workspace }) {
   const editor = workspace.editor;
@@ -96,7 +99,14 @@ function AttributeEditor({ workspace, model, textEmpty }: { workspace: Workspace
           ))}
         </ol>
         {selected && (
-          <SegmentDetails editor={editor} segment={selected} index={model.selected} count={segments.length} fuzzySupported={workspace.fuzzySupported} />
+          <SegmentDetails
+            editor={editor}
+            segment={selected}
+            index={model.selected}
+            count={segments.length}
+            fuzzySupported={workspace.fuzzySupported}
+            existsSupported={workspace.multitechSupported}
+          />
         )}
       </fieldset>
       {/* Outside the fieldset: its outcome message and "Cancel anchor pick" stay usable while out of sync (review S12b). */}
@@ -113,8 +123,10 @@ function summarize(segment: ModelSegment): string {
 }
 
 function SegmentRow({ editor, segment, index, selected }: { editor: SelectorEditor; segment: ModelSegment; index: number; selected: boolean }) {
-  // labeledby (S12a) names an unnamed field by its label.
-  const name = ['name', 'labeledby', 'aid'].map((key) => segment.attributes.find((a) => a.key === key && a.value !== '')?.value).find((v) => v !== undefined);
+  // labeledby (S12a) names an unnamed field by its label; foreign drivers (S18) often have only vname or attr.* ids.
+  const name = ['name', 'labeledby', 'vname', 'aid', 'attr.data-testid', 'attr.id']
+    .map((key) => segment.attributes.find((a) => a.key === key && a.value !== '')?.value)
+    .find((v) => v !== undefined);
   const anchors = segment.anchors?.filter((a) => a.included).length ?? 0;
   return (
     <li className={`segment${selected ? ' selected' : ''}${segment.included ? '' : ' unused'}`}>
@@ -124,7 +136,7 @@ function SegmentRow({ editor, segment, index, selected }: { editor: SelectorEdit
         onChange={(event) => {
           editor.setSegmentIncluded(index, event.target.checked);
         }}
-        aria-label={`Use segment ${String(index + 1)} (${segment.role})`}
+        aria-label={segment.tech === 'uia' ? `Use segment ${String(index + 1)} (${segment.role})` : `Use segment ${String(index + 1)} (${segment.tech}::${segment.role})`}
       />
       <button
         type="button"
@@ -135,6 +147,7 @@ function SegmentRow({ editor, segment, index, selected }: { editor: SelectorEdit
         aria-pressed={selected}
         title="Show the attributes of this segment"
       >
+        <TechBadge tech={segment.tech} />
         <span className="role">{segment.role}</span>
         {name && <span className="segment-name">{name}</span>}
         {anchors > 0 && <span className="muted small">{anchors === 1 ? '1 anchor' : `${String(anchors)} anchors`}</span>}
@@ -151,16 +164,19 @@ function SegmentDetails({
   index,
   count,
   fuzzySupported,
+  existsSupported,
 }: {
   editor: SelectorEditor;
   segment: ModelSegment;
   index: number;
   count: number;
   fuzzySupported: boolean;
+  existsSupported: boolean;
 }) {
   return (
     <div className="segment-details" aria-label={`Attributes of segment ${String(index + 1)}`} role="group">
       <div className="segment-details-header">
+        <TechBadge tech={segment.tech} />
         <span className="role">{segment.role}</span>
         <span className="muted small">
           segment {index + 1} of {count}
@@ -225,14 +241,14 @@ function SegmentDetails({
                   <select
                     value={attribute.op}
                     onChange={(event) => {
-                      const op = operatorChoices(attribute.op, fuzzySupported).find((o) => o.op === event.target.value)?.op;
+                      const op = operatorChoices(attribute.op, fuzzySupported, existsSupported).find((o) => o.op === event.target.value)?.op;
                       if (op) {
                         editor.setOperator(index, attribute.key, op);
                       }
                     }}
                     aria-label={`Operator for ${attribute.key}`}
                   >
-                    {operatorChoices(attribute.op, fuzzySupported).map((o) => (
+                    {operatorChoices(attribute.op, fuzzySupported, existsSupported).map((o) => (
                       <option key={o.op} value={o.op} title={o.title}>
                         {o.symbol}
                       </option>
@@ -245,19 +261,27 @@ function SegmentDetails({
                   )}
                 </td>
                 <td className="attr-value">
-                  <input
-                    type="text"
-                    value={attribute.value}
-                    spellCheck={false}
-                    onChange={(event) => {
-                      editor.setValue(index, attribute.key, event.target.value);
-                    }}
-                    aria-label={`Value of ${attribute.key}`}
-                  />
+                  {attribute.op === 'exists' ? (
+                    // A presence filter `[key]` has no value (SPEC-PHASE3 §4.4); choosing another operator brings the value back.
+                    <span className="muted small exists-note" title="Matches when the element has the attribute, also with an empty value">
+                      present (any value)
+                    </span>
+                  ) : (
+                    <input
+                      type="text"
+                      value={attribute.value}
+                      spellCheck={false}
+                      onChange={(event) => {
+                        editor.setValue(index, attribute.key, event.target.value);
+                      }}
+                      aria-label={`Value of ${attribute.key}`}
+                    />
+                  )}
                 </td>
                 <td>
                   <input
                     type="checkbox"
+                    disabled={attribute.op === 'exists'}
                     checked={attribute.caseInsensitive}
                     onChange={(event) => {
                       editor.setCaseInsensitive(index, attribute.key, event.target.checked);

@@ -13,6 +13,8 @@
     <ProjectReference Include="..\..\src\Uix.Client\Uix.Client.csproj" />
     <!-- Build order only: a desktop test lets the Inspector auto-start artifacts/bin/Uix.Cli/<pivot>/uix.exe. -->
     <ProjectReference Include="..\..\src\Uix.Cli\Uix.Cli.csproj" ReferenceOutputAssembly="false" />
+    <!-- S18: AK-X1 against the MSAA TestApp. -->
+    <ProjectReference Include="..\TestApps\Uix.TestApp.Msaa\Uix.TestApp.Msaa.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="System.IO" />

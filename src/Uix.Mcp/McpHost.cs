@@ -34,16 +34,22 @@ public static class McpHost
     public const string ServerName = "uix";
 
     internal const string Instructions =
-        "Uix inspects Windows desktop applications through UI Automation. It is read-only: it never clicks or types into " +
+        "Uix inspects Windows desktop applications through UI Automation and, where available, other technologies: web " +
+        "content of Chromium browsers started with a remote debugging port (cdp), MSAA/IAccessible2 (msaa) and Java Swing/AWT " +
+        "through the Java Access Bridge (java). It is read-only: it never clicks or types into " +
         "applications (uix_pick only swallows the user's own click). Elements are referenced by opaque elementIds (\"e:N\") " +
         "that stay valid while the Uix daemon runs and the element exists; never invent or persist them.\n" +
         "Typical flow: find elements with uix_selector_validate (CSS-like selectors, see its description), or browse with " +
         "uix_tree_roots -> uix_tree_children (paged); inspect one with uix_element_properties or uix_tree_ancestors; get a " +
         "robust selector for an element with uix_selector_generate; show elements to the user with uix_highlight; let the " +
         "user point at an element with uix_pick (tell them first what to click).\n" +
+        "Other technologies: elements of another driver show it in front of the role (e:42 cdp:button …); a window that " +
+        "another driver can read lists it as also:cdp,msaa – read that driver's element at a point with " +
+        "uix_element_from_point { tech }. Selectors switch with a tech:: prefix (window[process=\"msedge.exe\"] >> " +
+        "cdp::button[attr.data-testid=\"save\"]); without one everything is UIA. uix_tree_roots tells which drivers are ready.\n" +
         "Results are compact text plus the full protocol result as structured content. Lists are limited by default " +
         "(children 50, matches 20) and say when more exist. Errors name a code (ElementStale, Timeout, AccessDenied, " +
-        "SelectorSyntax, …) and what to do next. Coordinates are physical screen pixels.";
+        "SelectorSyntax, UnsupportedTech, …) and what to do next. Coordinates are physical screen pixels.";
 
     /// <summary>Serves MCP on <paramref name="input"/>/<paramref name="output"/> until the input ends or <paramref name="cancellationToken"/> fires.</summary>
     public static async Task<int> RunAsync(Stream input, Stream output, McpHostOptions options, CancellationToken cancellationToken)

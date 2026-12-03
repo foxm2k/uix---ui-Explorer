@@ -189,6 +189,26 @@ describe('TreeStore reveal (picked path)', () => {
     expect(tree.selectedId).toBe('e:11');
   });
 
+  // S18: a step into another driver that tree.children does not list (msaa) is shown under its parent; same-tech gaps are not.
+  it('attaches an unstitched foreign element under its parent, but never bridges a same-tech gap', async () => {
+    const { daemon, tree } = await setup();
+    const path = daemon.path('e:11');
+    path.push({ elementId: 'e:900', tech: 'msaa', role: 'client', pid: 200, isOffscreen: false });
+    path.push({ elementId: 'e:901', tech: 'msaa', role: 'push-button', pid: 200, isOffscreen: false });
+    daemon.addChild('e:11', { id: 'e:900', role: 'client', tech: 'msaa', unstitched: true, pid: 200, children: [{ id: 'e:901', role: 'push-button', tech: 'msaa', pid: 200 }] });
+    const result = await tree.reveal(path);
+    expect(result).toEqual({ complete: true, selectedId: 'e:901' });
+    expect(tree.node('e:11')?.childIds).toEqual([]);
+    expect(tree.node('e:11')?.attachedIds).toEqual(['e:900']);
+    const keys = tree.rows().filter((r) => r.kind === 'node').map((r) => r.key);
+    expect(keys.slice(keys.indexOf('e:11'), keys.indexOf('e:11') + 3)).toEqual(['e:11', 'e:900', 'e:901']);
+
+    // A same-tech element missing from its parent's children stays unrevealed (as before S18).
+    const gap = daemon.path('e:10');
+    gap.push({ elementId: 'e:998', tech: 'uia', role: 'text', pid: 1, isOffscreen: false });
+    expect(await tree.reveal(gap)).toEqual({ complete: false, selectedId: 'e:10' });
+  });
+
   // Regression (review): a window that opened after the Desktop was expanded must still be found by a later pick.
   it('reloads a complete cached child list once when the target is missing', async () => {
     const { daemon, tree } = await setup();

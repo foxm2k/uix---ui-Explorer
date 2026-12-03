@@ -28,16 +28,27 @@ public sealed partial class SelectorService
 {
     /// <exception cref="SelectorTargetException">The element is the root.</exception>
     /// <exception cref="SelectorTimeoutException">Generation took longer than <paramref name="timeout"/>.</exception>
-    public async Task<SelectorGenerateResult> GenerateAsync(string elementId, TimeSpan timeout, CancellationToken cancellationToken)
+    /// <param name="webAlternative">
+    /// <c>selector.generate</c> (S18, SPEC-PHASE3 §5.2): for a UIA element in Chromium content with a ready <c>cdp</c> driver, add
+    /// the CDP selector of the same element as the first alternative (best effort within the budget, never replacing the UIA
+    /// selector). The picker leaves it out (its notification has no alternatives).
+    /// </param>
+    public async Task<SelectorGenerateResult> GenerateAsync(string elementId, TimeSpan timeout, CancellationToken cancellationToken, bool webAlternative = false)
     {
         // One budget for resolving the element, reading its path and generating (the picker relies on that bound).
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         budget.CancelAfter(timeout);
         GenerationResult result;
+        IReadOnlyList<string> alternatives;
         try
         {
             var node = await elements.ResolveNodeAsync(elementId, budget.Token).ConfigureAwait(false);
             result = await SelectorGenerator.GenerateAsync(node, elements.Drivers, budget.Token).ConfigureAwait(false);
+            alternatives = result.Alternatives;
+            if (webAlternative && await TryWebAlternativeAsync(node, budget.Token, cancellationToken).ConfigureAwait(false) is { } web)
+            {
+                alternatives = [web, .. alternatives.Where(a => a != web).Take(SelectorGenerator.MaxAlternatives - 1)];
+            }
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -52,9 +63,59 @@ public sealed partial class SelectorService
         {
             Text = result.Text,
             Unique = result.Unique,
-            Alternatives = result.Alternatives,
+            Alternatives = alternatives,
             Model = ToDto(result.Model, result.Chain),
         };
+    }
+
+    /// <summary>Most a CDP rectangle may differ from the UIA rectangle per edge to count as the same element (AK-C2: 2 px, plus rounding).</summary>
+    internal const int WebAlternativeTolerancePx = 3;
+
+    /// <summary>Own budget of the CDP alternative: it must never cost the UIA selector its answer.</summary>
+    internal static readonly TimeSpan WebAlternativeBudget = TimeSpan.FromMilliseconds(1500);
+
+    /// <summary>
+    /// The CDP selector of the DOM element at the centre of a UIA element in Chromium content (<c>fw</c> = <c>Chrome</c>), if its
+    /// rectangle matches the UIA rectangle and the generated selector is unique; otherwise <c>null</c>. Uses the strict
+    /// <c>fromPoint { tech: "cdp" }</c>, so the browser window must be visible at that point.
+    /// </summary>
+    private async Task<string?> TryWebAlternativeAsync(INode node, CancellationToken budget, CancellationToken caller)
+    {
+        const string Web = "cdp";
+        if (!string.Equals(node.Tech, elements.Drivers.DefaultTech, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(node.GetAttribute("fw"), "Chrome", StringComparison.OrdinalIgnoreCase)
+            || node is not { Bounds: { Width: > 0, Height: > 0 } bounds, IsOffscreen: false }
+            || !elements.Drivers.TryGet(Web, out var driver) || !driver.Availability.IsReady)
+        {
+            return null;
+        }
+
+        using var own = CancellationTokenSource.CreateLinkedTokenSource(budget);
+        own.CancelAfter(WebAlternativeBudget);
+        try
+        {
+            var located = await elements.FromPointAsync(bounds.X + (bounds.Width / 2), bounds.Y + (bounds.Height / 2), Web, strict: true, own.Token)
+                .ConfigureAwait(false);
+            if (located?.Node.Rect is not { } rect
+                || Math.Abs(rect.X - bounds.X) > WebAlternativeTolerancePx || Math.Abs(rect.Y - bounds.Y) > WebAlternativeTolerancePx
+                || Math.Abs(rect.X + rect.Width - (bounds.X + bounds.Width)) > WebAlternativeTolerancePx
+                || Math.Abs(rect.Y + rect.Height - (bounds.Y + bounds.Height)) > WebAlternativeTolerancePx)
+            {
+                return null; // nothing there, or a different (enclosing/inner) DOM element
+            }
+
+            var web = await elements.ResolveNodeAsync(located.Node.ElementId, own.Token).ConfigureAwait(false);
+            var generated = await SelectorGenerator.GenerateAsync(web, elements.Drivers, own.Token).ConfigureAwait(false);
+            return generated.Unique ? generated.Text : null;
+        }
+        catch (OperationCanceledException) when (!caller.IsCancellationRequested)
+        {
+            return null; // its own budget or the generator's ran out: the UIA selector is ready and goes out without it
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null; // best effort: page gone, renderer hangs, unaddressable element, …
+        }
     }
 
     /// <summary>Without <paramref name="text"/>: the generated selection. With it: the text mapped onto the element's chain.</summary>

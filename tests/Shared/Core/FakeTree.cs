@@ -61,6 +61,13 @@ public sealed class FakeNode : INode
 
     public string? GetAttribute(string key) => _attributes.GetValueOrDefault(key);
 
+    /// <summary>Sets an attribute (the UI changed).</summary>
+    public FakeNode Set(string key, string value)
+    {
+        _attributes[key] = value;
+        return this;
+    }
+
     /// <summary>Snapshot rectangle (physical pixels); <c>null</c> = none (S12a anchors).</summary>
     public NodeBounds? Bounds { get; set; }
 

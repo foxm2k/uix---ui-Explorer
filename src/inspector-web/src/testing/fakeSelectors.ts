@@ -23,6 +23,16 @@ import { tokenizeSelector } from '../selector/selectorTokens.ts';
 import { summary, type FakeElement, type FakeRect } from './fakeDaemon.ts';
 
 const KNOWN_KEYS = ['aid', 'name', 'labeledby', 'class', 'fw', 'process'];
+/** Fixed keys of the foreign drivers the fake knows (SPEC-PHASE3 §6–§8), plus their namespace `attr.*`. */
+const FOREIGN_KEYS = ['name', 'description', 'vname', 'childid', 'process'];
+const HOST = 'uia';
+
+function isKnownKey(key: string, tech: string): boolean {
+  if (tech === HOST) {
+    return KNOWN_KEYS.includes(key);
+  }
+  return FOREIGN_KEYS.includes(key) || (key.startsWith('attr.') && key.length > 'attr.'.length);
+}
 
 // `exists` (presence filter `[key]`, S14) has no operator text; the fake parser never produces it.
 const OP_TEXT: Record<FilterOp, string> = { eq: '=', ne: '!=', regex: '=~', contains: '*=', prefix: '^=', suffix: '$=', fuzzy: '~=', exists: '' };
@@ -65,6 +75,8 @@ interface FakeSpatial {
 
 interface FakeSegment {
   combinator: '>' | '>>' | undefined;
+  /** Explicit `tech::` prefix; `undefined` = inherited (SPEC-PHASE3 §4.2). */
+  tech: string | undefined;
   role: string;
   filters: FakeFilter[];
   spatial: FakeSpatial[];
@@ -151,6 +163,7 @@ function parseSelector(text: string, tokens: Token[], cursor: { k: number }, inA
     }
     const segment: FakeSegment = {
       combinator,
+      tech: techToken?.type === 'tech' ? text.slice(techToken.from, techToken.to) : undefined,
       role: text.slice(role.from, role.to),
       filters: [],
       spatial: [],
@@ -163,6 +176,25 @@ function parseSelector(text: string, tokens: Token[], cursor: { k: number }, inA
     if (tokens[cursor.k]?.type === 'bracket' && text.charAt(tokens[cursor.k]?.from ?? 0) === '[') {
       cursor.k++;
       for (;;) {
+        // A dotted key comes as namespace + key tokens (`attr.` `data-testid`).
+        const namespace = tokens[cursor.k]?.type === 'namespace' ? tokens[cursor.k] : undefined;
+        if (namespace) {
+          cursor.k++;
+        }
+        const keyText = (token: Token): string => text.slice(namespace?.from ?? token.from, token.to).toLowerCase();
+        const presence = tokens[cursor.k + 1];
+        if (tokens[cursor.k]?.type === 'key' && (presence?.type === 'comma' || presence?.type === 'bracket')) {
+          // Presence filter `[key]` (SPEC-PHASE3 §4.4).
+          segment.filters.push({ key: keyText(tokens[cursor.k] as Token), op: 'exists', value: '', ci: false });
+          cursor.k++;
+          if (presence.type === 'comma') {
+            cursor.k++;
+            continue;
+          }
+          segment.to = presence.to;
+          cursor.k++;
+          break;
+        }
         const [key, op, value] = [tokens[cursor.k], tokens[cursor.k + 1], tokens[cursor.k + 2]];
         if (key?.type !== 'key' || op?.type !== 'operator' || value?.type !== 'string' || text.charAt(value.to - 1) !== '"' || value.to - value.from < 2) {
           const bad = [key, op, value].find((t) => t === undefined || t.type === 'invalid') ?? key;
@@ -188,7 +220,7 @@ function parseSelector(text: string, tokens: Token[], cursor: { k: number }, inA
           cursor.k++;
         }
         segment.filters.push({
-          key: text.slice(key.from, key.to).toLowerCase(),
+          key: keyText(key),
           op: opValue,
           value: unescape(text.slice(value.from + 1, value.to - 1)),
           ci,
@@ -276,17 +308,19 @@ function parseSelector(text: string, tokens: Token[], cursor: { k: number }, inA
   return { leading, segments };
 }
 
-function semanticDiagnostics(text: string, selector: FakeSelector): Diagnostic[] {
+function semanticDiagnostics(text: string, selector: FakeSelector, inherited = HOST): Diagnostic[] {
   const result: Diagnostic[] = [];
+  let tech = inherited;
   for (const segment of selector.segments) {
+    tech = segment.tech ?? tech;
     for (const filter of segment.filters) {
-      if (!KNOWN_KEYS.includes(filter.key)) {
+      if (!isKnownKey(filter.key, tech)) {
         const at = text.indexOf(filter.key, segment.from);
         result.push(error('UnknownKey', `Unknown key '${filter.key}'.`, at, at + filter.key.length));
       }
     }
     for (const spatial of segment.spatial) {
-      result.push(...semanticDiagnostics(text, spatial.anchor));
+      result.push(...semanticDiagnostics(text, spatial.anchor, tech));
     }
   }
   return result;
@@ -302,6 +336,9 @@ export function fakeSelectorParse(text: string): SelectorParseResult {
 }
 
 function attributeValue(element: FakeElement, key: string): string {
+  if (key.startsWith('attr.')) {
+    return element.attrs?.[key.slice('attr.'.length)] ?? '';
+  }
   switch (key) {
     case 'aid':
       return element.aid ?? '';
@@ -337,7 +374,8 @@ function filterMatches(element: FakeElement, filter: FakeFilter): boolean {
     case 'fuzzy':
       return similarity(value.trim(), wanted.trim()) >= (filter.threshold ?? 0.8);
     case 'exists':
-      return value !== '';
+      // Foreign attributes distinguish "missing" from "empty"; UIA keys only know "not empty" (SPEC-PHASE3 §4.4).
+      return filter.key.startsWith('attr.') ? element.attrs?.[filter.key.slice('attr.'.length)] !== undefined : value !== '';
   }
 }
 
@@ -360,8 +398,12 @@ function similarity(a: string, b: string): number {
   return 1 - (previous[y.length] ?? 0) / longer;
 }
 
-function segmentMatches(element: FakeElement, segment: FakeSegment): boolean {
-  return (segment.role === '*' || segment.role.toLowerCase() === element.role) && segment.filters.every((f) => filterMatches(element, f));
+function segmentMatches(element: FakeElement, segment: FakeSegment, tech: string): boolean {
+  return (
+    (element.tech ?? HOST) === tech &&
+    (segment.role === '*' || segment.role.toLowerCase() === element.role) &&
+    segment.filters.every((f) => filterMatches(element, f))
+  );
 }
 
 function controlChildren(element: FakeElement): FakeElement[] {
@@ -431,9 +473,11 @@ interface Evaluation {
  * Evaluates `selector` from `start` (the first segment searches descendants if `firstDescendant`). Spatial segments are
  * evaluated per context: anchors relative to the context, candidates ordered by distance to the first pseudo-class.
  */
-function evaluate(selector: FakeSelector, start: FakeElement[], firstDescendant: boolean, report: Evaluation | undefined): FakeElement[] {
+function evaluate(selector: FakeSelector, start: FakeElement[], firstDescendant: boolean, report: Evaluation | undefined, inherited = HOST): FakeElement[] {
   let contexts = start;
+  let tech = inherited;
   selector.segments.forEach((segment, index) => {
+    tech = segment.tech ?? tech;
     const descendant = index === 0 ? firstDescendant : segment.combinator === '>>';
     const next: FakeElement[] = [];
     const seen = new Set<string>();
@@ -441,10 +485,10 @@ function evaluate(selector: FakeSelector, start: FakeElement[], firstDescendant:
     const ambiguous = segment.spatial.map(() => 0);
     let missing = 0;
     for (const context of contexts) {
-      let found = (descendant ? descendants(context) : controlChildren(context)).filter((e) => segmentMatches(e, segment));
+      let found = (descendant ? descendants(context) : controlChildren(context)).filter((e) => segmentMatches(e, segment, tech));
       if (segment.spatial.length > 0) {
         const anchorsPerPseudo = segment.spatial.map((spatial, p) => {
-          const anchors = evaluate(spatial.anchor, [context], spatial.anchor.leading !== '>', undefined);
+          const anchors = evaluate(spatial.anchor, [context], spatial.anchor.leading !== '>', undefined, tech);
           anchorCounts[p] = (anchorCounts[p] ?? 0) + anchors.length;
           ambiguous[p] = Math.max(ambiguous[p] ?? 0, anchors.length);
           return anchors;
@@ -560,7 +604,12 @@ function baseModel(chain: FakeElement[]): SelectorModel {
           attributes.push({ key, op: 'eq', value, included: false, caseInsensitive: false, ...(isVolatile(value) ? { volatile: true } : {}) });
         }
       }
-      return { elementId: element.id, included: false, tech: 'uia', role: element.role, attributes };
+      // Namespace attributes alphabetically; an empty one is offered as presence filter (SPEC-PHASE3 §4.3/§5.3).
+      for (const name of Object.keys(element.attrs ?? {}).sort()) {
+        const value = element.attrs?.[name] ?? '';
+        attributes.push({ key: `attr.${name}`, op: value === '' ? 'exists' : 'eq', value, included: false, caseInsensitive: false });
+      }
+      return { elementId: element.id, included: false, tech: element.tech ?? HOST, role: element.role, attributes };
     }),
   };
 }
@@ -591,6 +640,7 @@ function generatedModel(chain: FakeElement[]): SelectorModel {
 export function fakeSelectorBuild(model: SelectorModel): SelectorBuildResult {
   let text = '';
   let previous: number | undefined;
+  let tech = HOST;
   model.segments.forEach((segment, index) => {
     if (!segment.included) {
       return;
@@ -609,7 +659,10 @@ export function fakeSelectorBuild(model: SelectorModel): SelectorBuildResult {
       .filter((a) => a.included)
       .map((a) => `:${RELATION_TEXT[a.relation]}(${a.selector}${a.maxDistance === undefined ? '' : `, ${String(a.maxDistance)}`})`)
       .join('');
-    const part = `${segment.role}${filters.length > 0 ? `[${filters.join(', ')}]` : ''}${anchors}${segment.nth === undefined ? '' : `:nth(${String(segment.nth)})`}`;
+    // A prefix only where the tech changes (SPEC-PHASE3 §4.2).
+    const prefix = segment.tech === tech ? '' : `${segment.tech}::`;
+    tech = segment.tech;
+    const part = `${prefix}${segment.role}${filters.length > 0 ? `[${filters.join(', ')}]` : ''}${anchors}${segment.nth === undefined ? '' : `:nth(${String(segment.nth)})`}`;
     if (previous === undefined) {
       text = index === 0 ? part : `>> ${part}`;
     } else {
@@ -645,13 +698,16 @@ export function fakeSelectorModel(tree: FakeSelectorTree, elementId: string, tex
   }
   const diagnostics: Diagnostic[] = [];
   const segments = [...empty.segments];
+  const techs: string[] = [];
+  parsed.segments.forEach((segment, k) => techs.push(segment.tech ?? techs[k - 1] ?? HOST));
   let position = chain.length; // exclusive upper bound for the next (more left) segment
   for (let k = parsed.segments.length - 1; k >= 0; k--) {
     const segment = parsed.segments[k] as FakeSegment;
     const isLast = k === parsed.segments.length - 1;
     let index = -1;
     for (let i = position - 1; i >= 0; i--) {
-      if (segment.role === '*' || segment.role.toLowerCase() === chain[i]?.role) {
+      // Same tech as the chain element (SPEC-PHASE3 §5.3).
+      if ((chain[i]?.tech ?? HOST) === techs[k] && (segment.role === '*' || segment.role.toLowerCase() === chain[i]?.role)) {
         index = i;
         break;
       }

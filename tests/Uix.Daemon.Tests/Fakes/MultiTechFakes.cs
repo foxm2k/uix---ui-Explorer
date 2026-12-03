@@ -76,15 +76,26 @@ internal sealed class FakeInspectionDriver(IDriver selectorDriver, FakeNode root
             Patterns = [],
         });
 
-    public Task<InspectedNode?> FromPointAsync(int x, int y, CancellationToken cancellationToken)
+    /// <summary>Delay of <see cref="FromPointAsync"/> (a slow renderer); honours the token.</summary>
+    public TimeSpan FromPointDelay { get; set; }
+
+    public ConcurrentQueue<(int X, int Y)> FromPointCalls { get; } = new();
+
+    public async Task<InspectedNode?> FromPointAsync(int x, int y, CancellationToken cancellationToken)
     {
+        FromPointCalls.Enqueue((x, y));
+        if (FromPointDelay > TimeSpan.Zero)
+        {
+            await Task.Delay(FromPointDelay, cancellationToken).ConfigureAwait(false);
+        }
+
         if (FromPointFailure is { } failure)
         {
-            return Task.FromException<InspectedNode?>(failure);
+            throw failure;
         }
 
         var hit = root.Descendants().LastOrDefault(n => n.Bounds is { } b && x >= b.X && y >= b.Y && x < b.X + b.Width && y < b.Y + b.Height);
-        return Task.FromResult(hit is null ? null : Inspected(hit));
+        return hit is null ? null : Inspected(hit);
     }
 
     public InspectedNode FromSelectorNode(INode node) => Inspected((FakeNode)node);

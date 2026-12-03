@@ -204,6 +204,83 @@ public sealed class CdpDriverProtocolTests : IAsyncDisposable
         Assert.Null(await _web.Driver.FromPointAsync(150, 270, Ct));
     }
 
+    // S18 (CDP hit-test NFR): a stream of picker hit tests never waits for a capture – past half its age the cached snapshot
+    // starts the next one in the background. Selector searches keep the plain cache (no extra captures). Ages run on a manual
+    // clock; capture costs are real (Stopwatch timestamps).
+    [Fact]
+    public async Task Hit_tests_refresh_the_snapshot_ahead_but_selectors_do_not()
+    {
+        var time = new ManualClock();
+        var web = new FakeWeb(time);
+        await using var _ = web.Driver;
+        web.Host.WindowAtPoint = FakeWeb.Widget;
+        int Captures() => web.Browser.Methods.Count(m => m == CdpMethods.DomSnapshotCaptureSnapshot);
+
+        Assert.NotNull(await web.Driver.FromPointAsync(150, 270, Ct));
+        var afterFirst = Captures(); // one capture = one captureSnapshot per session (page and out-of-process iframe)
+        Assert.True(afterFirst >= 1);
+        time.Advance(CdpBrowser.SnapshotLifetime / 2 - TimeSpan.FromMilliseconds(10));
+        Assert.NotNull(await web.Driver.FromPointAsync(150, 270, Ct)); // young snapshot: no capture, no prefetch
+        await Task.Delay(100, Ct);
+        Assert.Equal(afterFirst, Captures());
+
+        time.Advance(TimeSpan.FromMilliseconds(20)); // past half the age, still valid
+        Assert.Equal("save", (await web.Driver.FromPointAsync(150, 270, Ct))?.GetAttribute("attr.data-testid")); // served from the cache …
+        await Uix.Tests.Shared.Wait.UntilAsync(() => Captures() == 2 * afterFirst, TimeSpan.FromSeconds(2), "… while the next capture runs in the background");
+        await Task.Delay(50, Ct); // the background capture lands in the cache
+
+        // The prefetched snapshot (taken at the clock's current time) serves the next hit test without another capture.
+        time.Advance(CdpBrowser.SnapshotLifetime / 2 - TimeSpan.FromMilliseconds(10));
+        Assert.NotNull(await web.Driver.FromPointAsync(150, 270, Ct));
+        await Task.Delay(100, Ct);
+        Assert.Equal(2 * afterFirst, Captures());
+
+        // Selector searches: past half the age no prefetch.
+        time.Advance(CdpBrowser.SnapshotLifetime * 2);
+        Assert.NotEmpty((await MatchAsync(web, Window + " >> cdp::button")).Matches);
+        var beforeSelectors = Captures();
+        time.Advance(CdpBrowser.SnapshotLifetime / 2 + TimeSpan.FromMilliseconds(10));
+        Assert.NotEmpty((await MatchAsync(web, Window + " >> cdp::button")).Matches);
+        await Task.Delay(100, Ct);
+        Assert.Equal(beforeSelectors, Captures());
+    }
+
+    // Review S18: when a capture takes longer than half the age limit, a prefetch would land half aged – no refresh ahead then.
+    [Fact]
+    public async Task Slow_captures_are_not_refreshed_ahead()
+    {
+        var time = new ManualClock();
+        var web = new FakeWeb(time);
+        await using var _ = web.Driver;
+        web.Host.WindowAtPoint = FakeWeb.Widget;
+        int Captures() => web.Browser.Methods.Count(m => m == CdpMethods.DomSnapshotCaptureSnapshot);
+        web.Page.ResponseDelay = TimeSpan.FromMilliseconds(80); // a capture takes several round trips: well over 150 ms
+
+        Assert.NotNull(await web.Driver.FromPointAsync(150, 270, Ct));
+        var afterFirst = Captures();
+        time.Advance(CdpBrowser.SnapshotLifetime / 2 + TimeSpan.FromMilliseconds(10));
+        Assert.NotNull(await web.Driver.FromPointAsync(150, 270, Ct));
+        await Task.Delay(600, Ct);
+        Assert.Equal(afterFirst, Captures());
+    }
+
+    private static async Task<MatchResult> MatchAsync(FakeWeb web, string selector)
+    {
+        var parsed = SelectorEngine.Analyze(selector, web.Drivers);
+        Assert.NotNull(parsed.Ast);
+        return await SelectorMatcher.MatchAsync(parsed.Ast!, web.Drivers, null, Ct);
+    }
+
+    /// <summary>A clock the test moves by hand (snapshot ages); timestamps stay real.</summary>
+    private sealed class ManualClock : TimeProvider
+    {
+        private DateTimeOffset _now = new(2026, 12, 3, 12, 0, 0, TimeSpan.Zero);
+
+        public override DateTimeOffset GetUtcNow() => _now;
+
+        public void Advance(TimeSpan by) => _now += by;
+    }
+
     [Fact]
     public async Task Hung_page_is_skipped_and_known_hangs_fail_fast()
     {

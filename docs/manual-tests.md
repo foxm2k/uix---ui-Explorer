@@ -48,6 +48,17 @@ Vorbereitung: `dotnet build Uix.slnx`; läuft `uix mcp` aus Claude Code, MCP-Ser
 7. **Python:** frisches venv, `pip install ./python`, `uix stop`, Beispielskript (S13-01, S13-02) → Autostart, Treffer, `button.png`,
    `SelectorSyntaxError` mit Position; `Strg+C` während eines langen `wait_for` kehrt sofort zurück (S13-03).
 
+## Schnelldurchlauf Phase 3 (≈ 15 min)
+Vorbereitung: `dotnet build Uix.slnx`, `uix stop`; MSAA-TestApp, Swing-TestApp (S17-01) und ein Edge mit eigenem Profil und
+Debug-Port (S18-02) starten; dann `Inspector`.
+
+1. Fußzeile: Chips `uia`, `cdp`, `msaa`, `java` (ohne Edge mit Debug-Port: `cdp – unavailable` mit Hinweis) (S18-01).
+2. `uix validate "window[name=\"Uix MSAA TestApp\"] >> msaa::list-item[childid=\"2\"]" --highlight` → 1 Treffer, Rahmen sitzt (S16).
+3. `uix pick` (kurz, mit Ankündigung) über „Tief“ der Swing-App → `java::push-button[name="Tief"]` (S17-01).
+4. Inspector: „Pick driver“ = cdp über der Edge-Seite, danach „Inspect with msaa“ über der MSAA-TestApp (S18-02, S18-03).
+5. CDP-Alternative und `exists` im Panel (S18-04, S18-05).
+6. Claude Code mit `uix mcp`: Treiberstatus und ein Cross-Tech-Selektor (S18-06).
+
 ## Automatisiert abgedeckt (in S8 aus der Liste entfernt)
 | Eintrag | abgesichert durch |
 |---|---|
@@ -444,3 +455,34 @@ Diagnose; echte `uix.exe` (`CliJavaDesktopTests`).
   normal, über der Java-App nach ≤ 1 s UIA-Fallback; `uix status` zeigt „Java Access Bridge busy: …“; nach dem Auftauen wieder Java
 - [ ] S17-07 **Inspector:** Baum eines Swing-Fensters zeigt nach den UIA-Kindern den Knoten `java:frame`; `tree.ancestors` eines
   Java-Elements: Desktop → Fenster (UIA) → `java:frame` → …
+
+## S18 – Multi-Tech im Inspector, MCP und Python (Phase 3)
+Automatisch abgesichert:
+- Treiberstatus, Picker-Treiberwahl, Anker-Pick mit Segment-Tech, „Inspect with …“ (auch für Nachfahren eines Andockpunkts, nur
+  bereite Treiber, `NotFound` als Hinweis), MSAA-Elemente ohne Stitching unter ihrem Fenster, `exists` mit gemerktem Wert, Relink
+  über Tech-Grenzen, Tokenizer für Namensräume, Alternativen-Liste (Vitest: `multiTech.test.ts`, `multiTechViews.test.tsx`,
+  `treeStore.test.ts`, `display.test.ts`).
+- Echte `Uix.Inspector.exe` mit echtem Daemon und MSAA-TestApp: Chips, Badge in der Baumzeile, Generator mit `msaa::`, `exists` auf
+  `attr.id` ohne Wertfeld, „Inspect with msaa“ am UIA-Fenster (`InspectorDesktopTests.Multi_tech_inspect_…`).
+- Echte `uix.exe mcp` gegen MSAA und Java (`McpMultiTechDesktopTests`).
+- Python über UIA → MSAA und UIA → Java (`PythonMultiTechDesktopTests`).
+- CDP-Variante als erste Alternative des Generators (`CdpDesktopTests`).
+- Refresh-ahead der CDP-Snapshots bei Hit-Tests (`CdpDriverProtocolTests`, `CdpNfrDesktopTests`).
+
+- [ ] S18-01 **Optik:** Inspector hell und dunkel: Badges `cdp`/`msaa`/`java` in Baum und Attribut-Panel gut lesbar und farblich
+  unterscheidbar, `+cdp`/`+msaa` am Fenster dezent; Tooltips erklären den Treiber; Fußzeile mit Chips und Treiberhinweisen bricht
+  sauber um (schmales Fenster)
+- [ ] S18-02 **Picker mit Treiberwahl (echte Maus):** Edge mit `--remote-debugging-port=0 --user-data-dir=%TEMP%\uix-edge` und einer
+  Seite öffnen; im Inspector „Pick driver“ = `cdp`, „Pick“ → über der Seite Labels `cdp · …`, Statusleiste „Preferring cdp“; Klick →
+  `… >> cdp::…`, Badge im Baum; mit „Auto“ wieder UIA-Elemente
+- [ ] S18-03 **Inspect with:** im Baum das Edge-Fenster (bzw. einen UIA-Knoten der Seite) wählen → „Inspect with cdp“ springt auf das
+  DOM-Element in der Mitte, Hinweis „Inspecting cdp · …“; über der MSAA-TestApp „Inspect with msaa“; über Swing (S17-01-Setup) zeigt der
+  Baum die Java-Knoten mit Badge
+- [ ] S18-04 **CDP-Alternative:** UIA-Element der Edge-Seite wählen, „Generate selector“ → unter „Alternatives“ zuerst die
+  `cdp::`-Variante mit Badge, „Use“ übernimmt sie, Validate → 1 Treffer
+- [ ] S18-05 **`exists` im Panel:** MSAA-TestApp „Speichern“ picken, Operator von `attr.id` auf `exists` → Wertfeld verschwindet,
+  Text `[attr.id]`; zurück auf `=` → alter Wert `save` steht wieder da
+- [ ] S18-06 **MCP mit echtem Claude Code:** „Welche Treiber hat Uix gerade, und finde in der MSAA-TestApp den Button ‚Speichern‘“ →
+  `uix_tree_roots` (Zeile „Drivers: …“), danach ein `msaa::`-Selektor; „Was liegt in Edge an Punkt x,y laut DOM?“ →
+  `uix_element_from_point` mit `tech: "cdp"`
+

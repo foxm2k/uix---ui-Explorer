@@ -28,6 +28,8 @@ public sealed class CdpBrowser : ICdpSender, IAsyncDisposable
     private readonly ConcurrentDictionary<string, Lazy<Task<string>>> _pageSessions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, string>> _children = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, (DateTimeOffset At, Task<PageSnapshot> Task)> _snapshots = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte> _prefetching = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, TimeSpan> _captureCosts = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _axGate = new(MaxParallelAxReads);
     private readonly Lock _pagesLock = new();
     private (DateTimeOffset At, Task<IReadOnlyList<PageInfo>> Task)? _pages;
@@ -93,15 +95,25 @@ public sealed class CdpBrowser : ICdpSender, IAsyncDisposable
 
     /// <summary>
     /// A snapshot of a page that is at most <paramref name="maxAge"/> old (concurrent callers share one capture);
-    /// <see cref="TimeSpan.Zero"/> forces a new capture.
+    /// <see cref="TimeSpan.Zero"/> forces a new capture. With <paramref name="refreshAhead"/> (hit tests of the picker, which
+    /// come in a steady stream) a cached snapshot past half its age starts the next capture in the background, so the next
+    /// caller finds a young snapshot instead of waiting for a capture; the age limit itself does not change. Only while the
+    /// last capture of the page took less than half the age limit: otherwise a prefetch would land already half aged (or
+    /// expired) and only double the renderer's work.
     /// </summary>
-    public Task<PageSnapshot> SnapshotAsync(PageInfo page, TimeSpan maxAge, CancellationToken cancellationToken)
+    public Task<PageSnapshot> SnapshotAsync(PageInfo page, TimeSpan maxAge, CancellationToken cancellationToken, bool refreshAhead = false)
     {
         ArgumentNullException.ThrowIfNull(page);
         var now = _time.GetUtcNow();
         if (maxAge > TimeSpan.Zero && _snapshots.TryGetValue(page.TargetId, out var cached) && !cached.Task.IsFaulted && !cached.Task.IsCanceled &&
             now - cached.At <= maxAge && SamePlacement(cached.Task, page))
         {
+            if (refreshAhead && cached.Task.IsCompletedSuccessfully && now - cached.At > maxAge / 2 &&
+                (!_captureCosts.TryGetValue(page.TargetId, out var cost) || cost < maxAge / 2))
+            {
+                Prefetch(page);
+            }
+
             return cached.Task.WaitAsync(cancellationToken);
         }
 
@@ -315,10 +327,36 @@ public sealed class CdpBrowser : ICdpSender, IAsyncDisposable
         }
     }
 
+    /// <summary>One background capture per page; it replaces the cached snapshot only if that is older (a forced capture may win).</summary>
+    private void Prefetch(PageInfo page)
+    {
+        if (IsClosed || !_prefetching.TryAdd(page.TargetId, 0))
+        {
+            return;
+        }
+
+        var at = _time.GetUtcNow();
+        var task = CaptureAsync(page, CancellationToken.None);
+        _ = task.ContinueWith(t =>
+        {
+            _ = t.Exception; // observed: a failed prefetch just leaves the cache as it is
+            // Replace only an existing, older entry: a forced capture may have won, and a detached session removed its entry.
+            if (t.IsCompletedSuccessfully && !IsClosed && _snapshots.TryGetValue(page.TargetId, out var current) && current.At < at)
+            {
+                _snapshots.TryUpdate(page.TargetId, (at, t), current);
+            }
+
+            _prefetching.TryRemove(page.TargetId, out _);
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
     private async Task<PageSnapshot> CaptureAsync(PageInfo page, CancellationToken cancellationToken)
     {
+        var started = _time.GetTimestamp();
         var session = await SessionAsync(page.TargetId, cancellationToken).ConfigureAwait(false);
-        return await DomSnapshotBuilder.CaptureAsync(this, page, session, cancellationToken).ConfigureAwait(false);
+        var snapshot = await DomSnapshotBuilder.CaptureAsync(this, page, session, cancellationToken).ConfigureAwait(false);
+        _captureCosts[page.TargetId] = _time.GetElapsedTime(started);
+        return snapshot;
     }
 
     private static bool SamePlacement(Task<PageSnapshot> task, PageInfo page) =>

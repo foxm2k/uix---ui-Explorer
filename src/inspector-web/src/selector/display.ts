@@ -15,18 +15,22 @@ export const OPERATORS: readonly OperatorChoice[] = [
   { op: 'suffix', symbol: '$=', title: 'ends with' },
   { op: 'regex', symbol: '=~', title: 'matches the regular expression (.NET)' },
   { op: 'fuzzy', symbol: '~=', title: 'is similar to (tolerates typos; similarity at least the threshold, default 0.8)' },
+  { op: 'exists', symbol: 'exists', title: 'has the attribute, also with an empty value (presence filter [key]; no value)' },
 ];
 
 /** Threshold of `~=` when none is set (SPEC-PHASE2 §4.2); shown as the placeholder of the empty field. */
 export const DEFAULT_FUZZY_THRESHOLD = 0.8;
 
 /**
- * Operators for one attribute: `~=` only when the daemon reports the `fuzzy` capability (SPEC-PHASE2 §2) – or when the
- * attribute already uses it (e.g. after relinking a text). An operator this client does not know (a newer daemon) is
- * kept as an extra entry, so the selection never silently changes.
+ * Operators for one attribute: `~=` only when the daemon reports the `fuzzy` capability (SPEC-PHASE2 §2), `exists` (the
+ * presence filter `[key]`) only with `multitech` (SPEC-PHASE3 §4.4) – or when the attribute already uses it (e.g. after
+ * relinking a text). An operator this client does not know (a newer daemon) is kept as an extra entry, so the selection
+ * never silently changes.
  */
-export function operatorChoices(current: FilterOp, fuzzySupported: boolean): readonly OperatorChoice[] {
-  const choices = OPERATORS.filter((o) => o.op !== 'fuzzy' || fuzzySupported || current === 'fuzzy');
+export function operatorChoices(current: FilterOp, fuzzySupported: boolean, existsSupported = false): readonly OperatorChoice[] {
+  const choices = OPERATORS.filter(
+    (o) => (o.op !== 'fuzzy' || fuzzySupported || current === 'fuzzy') && (o.op !== 'exists' || existsSupported || current === 'exists'),
+  );
   return choices.some((o) => o.op === current) ? choices : [...choices, { op: current, symbol: current, title: 'operator of a newer daemon' }];
 }
 
@@ -91,11 +95,31 @@ export function parseMaxDistance(text: string): number | undefined | 'invalid' {
   return Number.isSafeInteger(value) && value >= 1 ? value : 'invalid';
 }
 
-/** `role · name` of a model segment (name, else labeledby, else aid) for labels such as "Picking anchor for …". */
-export function segmentLabel(segment: Pick<ModelSegment, 'role' | 'attributes'>): string {
+/**
+ * `role · name` of a model segment (name, else labeledby, else aid, else a few common `attr.*` keys) for labels such as
+ * "Picking anchor for …"; segments of other drivers carry their tech in front (`cdp · button · Speichern`).
+ */
+export function segmentLabel(segment: Pick<ModelSegment, 'role' | 'attributes'> & { tech?: string }): string {
   const value = (key: string): string | undefined => segment.attributes.find((a) => a.key === key && a.value !== '')?.value;
-  const name = value('name') ?? value('labeledby') ?? value('aid');
-  return name === undefined ? segment.role : `${segment.role} · ${name}`;
+  const name = value('name') ?? value('labeledby') ?? value('vname') ?? value('aid') ?? value('attr.data-testid') ?? value('attr.id');
+  const label = name === undefined ? segment.role : `${segment.role} · ${name}`;
+  return segment.tech === undefined || segment.tech === 'uia' ? label : `${segment.tech} · ${label}`;
+}
+
+/** The host technology (SPEC-PHASE3 §3.1): nodes and segments without a badge. */
+export const HOST_TECH = 'uia';
+
+/** Technologies the Inspector knows how to describe (badge colours, picker choice); others still work as plain text. */
+export const KNOWN_TECHS: readonly { tech: string; title: string }[] = [
+  { tech: 'uia', title: 'UI Automation (the default driver)' },
+  { tech: 'cdp', title: 'Chromium DevTools Protocol: DOM of Edge/Chrome/WebView2 pages (browser started with a remote debugging port)' },
+  { tech: 'msaa', title: 'MSAA / IAccessible2: classic Win32 and IA2 applications' },
+  { tech: 'java', title: 'Java Access Bridge: Swing/AWT windows' },
+];
+
+/** Tooltip for a tech badge. */
+export function techTitle(tech: string): string {
+  return KNOWN_TECHS.find((t) => t.tech === tech)?.title ?? `Driver '${tech}'`;
 }
 
 /** What to do about a diagnostic, for codes that need more than the daemon's message (spatial anchors, S12b). */

@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { ConnectionState } from '../connection/connectionManager.ts';
+import type { DriverStatus } from '../generated/protocol.ts';
+import { driverStatusesOf } from '../inspector/drivers.ts';
+import { techTitle } from '../selector/display.ts';
 
 const statusLabels: Record<ConnectionState['status'], string> = {
   connecting: 'Connecting…',
@@ -65,7 +68,7 @@ function StatusBody({ state, now }: { state: ConnectionState; now: number }) {
           </dd>
           <dt>Drivers</dt>
           <dd>
-            <Chips items={state.hello.drivers} />
+            <DriverStatusList statuses={driverStatusesOf(state.hello)} />
           </dd>
           <dt>Capabilities</dt>
           <dd>
@@ -92,6 +95,45 @@ function StatusBody({ state, now }: { state: ConnectionState; now: number }) {
     case 'unavailable':
       return <p className="error-text">{state.reason}</p>;
   }
+}
+
+/**
+ * Drivers with their state (SPEC-PHASE3 §3.1): ready ones as plain chips, the others marked with their state, and for
+ * those the daemon's reason as a note (e.g. how to start the browser with a debugging port, or to enable the Java Access
+ * Bridge). The detail of a ready driver (e.g. the CDP endpoints) is its tooltip.
+ */
+export function DriverStatusList({ statuses }: { statuses: readonly DriverStatus[] }) {
+  if (statuses.length === 0) {
+    return <span className="muted">none</span>;
+  }
+  const notes = statuses.filter((d) => d.state !== 'ready' && d.detail !== undefined && d.detail !== '');
+  return (
+    <span className="driver-status">
+      <ul className="chips" aria-label="Driver status">
+        {statuses.map((d) => {
+          const text = d.state === 'ready' ? d.tech : `${d.tech} – ${d.state}`;
+          // aria-label = the visible text: with only a title, Chromium names the list item after the tooltip (UIA, desktop tests).
+          return (
+            <li
+              key={d.tech}
+              className={d.state === 'ready' ? 'chip' : `chip chip-off driver-${d.state}`}
+              title={`${techTitle(d.tech)}: ${d.state}${d.detail ? ` – ${d.detail}` : ''}`}
+              aria-label={text}
+            >
+              {text}
+            </li>
+          );
+        })}
+      </ul>
+      {notes.length > 0 && (
+        <ul className="driver-notes" aria-label="Driver notes">
+          {notes.map((d) => (
+            <li key={d.tech} className="small muted">{`${d.tech}: ${d.detail ?? ''}`}</li>
+          ))}
+        </ul>
+      )}
+    </span>
+  );
 }
 
 export function Chips({ items }: { items: readonly string[] }) {

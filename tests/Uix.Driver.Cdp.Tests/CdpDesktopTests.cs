@@ -170,6 +170,35 @@ public sealed class CdpDesktopTests(EdgeAppFixture fixture) : IClassFixture<Edge
         Assert.Contains(generated.Model.Segments[^1].Attributes, a => a.Key == "attr.data-testid");
     }
 
+    /// <summary>
+    /// S18 (SPEC-PHASE3 §5.2): <c>selector.generate</c> for a UIA element in Chromium content keeps the UIA selector and adds the
+    /// CDP selector of the same DOM element as the first alternative.
+    /// </summary>
+    [Fact]
+    public async Task Generator_offers_the_cdp_selector_as_alternative_for_a_uia_web_element()
+    {
+        fixture.RequireEdge();
+        await using var client = await fixture.ConnectAsync(Ct);
+        var save = Assert.Single((await Validate(client, Window + " >> button[name=\"Speichern\"]")).Matches);
+        Assert.Equal("uia", save.Tech);
+        var (x, y) = (save.Rect!.X + (save.Rect.Width / 2), save.Rect.Y + (save.Rect.Height / 2));
+        if (Uix.Platform.Windows.WindowProbe.ProcessIdsAt(x, y).Root != fixture.Edge!.ProcessId)
+        {
+            Assert.Skip("Another window covers the Edge window.");
+        }
+
+        var generated = await client.SelectorGenerateAsync(save.ElementId, Ct);
+        Assert.DoesNotContain("cdp::", generated.Text, StringComparison.Ordinal); // the UIA selector stays the selector
+        Assert.Equal("uia", generated.Model.Segments[^1].Tech);
+        var web = generated.Alternatives.FirstOrDefault();
+        Assert.True(web is not null && web.EndsWith(" >> cdp::button[attr.data-testid=\"save\"]", StringComparison.Ordinal),
+            $"first alternative should be the CDP selector, got: {string.Join(" | ", generated.Alternatives)}");
+        Assert.True(generated.Alternatives.Count <= 3);
+        var check = await Validate(client, web!);
+        Assert.Equal(1, check.Count);
+        Assert.Equal("cdp", check.Matches[0].Tech);
+    }
+
     /// <summary>AK-C2 at scale 1.0: CDP rectangles match UIA (same element by AutomationId = HTML id) within 2 px.</summary>
     [Fact]
     public async Task Rectangles_match_uia_within_two_pixels() => await CdpRectangles.AssertMatchUiaAsync(fixture, Ct);

@@ -117,13 +117,15 @@ internal sealed class UixToolset
 
         Define<TreeRootsParams>(
             "uix_tree_roots", "Tree roots",
-            "Root of the UI tree: the Windows desktop. Its children (uix_tree_children) are the top-level windows.",
+            "Root of the UI tree: the Windows desktop. Its children (uix_tree_children) are the top-level windows. Also lists " +
+            "the drivers (uia, cdp, msaa, java) and whether each is ready, with the reason if not.",
             [view], ReadOnly("Tree roots"), _ => McpLimits.CallBudget, TreeRootsAsync);
 
         Define<TreeChildrenParams>(
             "uix_tree_children", "Tree children",
             $"Direct children of an element, paged (default {McpLimits.DefaultChildren}, at most {McpLimits.MaxChildren} per call). " +
-            "The text tells how many there are and the offset of the next page. To find specific elements, prefer uix_selector_validate.",
+            "The text tells how many there are and the offset of the next page. Under a window that the Java or CDP driver reads, " +
+            "its entry points (java root, cdp #document per page) follow the UIA children. To find specific elements, prefer uix_selector_validate.",
             [elementId, view,
              new ToolArgument("offset", "Index of the first child to return.", Default: 0, Minimum: 0),
              new ToolArgument("limit", "Children per page.", McpLimits.DefaultChildren, 1, McpLimits.MaxChildren)],
@@ -137,12 +139,14 @@ internal sealed class UixToolset
 
         Define<TreeAncestorsParams>(
             "uix_tree_ancestors", "Element path",
-            "Path from the desktop down to and including the element (one line per level).",
+            "Path from the desktop down to and including the element (one line per level); for an element of another driver the " +
+            "UIA path to its window, then that driver's path.",
             [elementId, view], ReadOnly("Element path"), _ => McpLimits.CallBudget, TreeAncestorsAsync);
 
         Define<ElementPropertiesParams>(
             "uix_element_properties", "Element properties",
-            "All UI Automation properties of an element (pattern properties prefixed, e.g. Toggle.ToggleState) and its supported patterns.",
+            "All properties of an element: UI Automation properties (pattern properties prefixed, e.g. Toggle.ToggleState) and " +
+            "supported patterns, or for an element of another driver that driver's properties (e.g. attr.* HTML attributes for cdp).",
             [elementId], ReadOnly("Element properties"), _ => McpLimits.CallBudget, ElementPropertiesAsync);
 
         Define<ElementFromPointParams>(
@@ -198,7 +202,9 @@ internal sealed class UixToolset
         Define<SelectorGenerateParams>(
             "uix_selector_generate", "Generate selector",
             "Generates a robust selector for an element (anchored at its top-level window, stable attributes only) and validates " +
-            "that it matches exactly this element. Returns up to three alternatives and the SelectorModel (structured content).",
+            "that it matches exactly this element. Elements of other drivers get a selector that switches tech at their window " +
+            "(window[…] >> cdp::button[attr.data-testid=\"save\"]); for a UIA element in browser content with a ready cdp driver the " +
+            "CDP selector is the first alternative. Returns up to three alternatives and the SelectorModel (structured content).",
             [elementId], ReadOnly("Generate selector"),
             _ => McpLimits.BudgetFor(ProtocolLimits.GenerateTimeoutMs), SelectorGenerateAsync);
 
@@ -284,6 +290,9 @@ internal sealed class UixToolset
         {
             text.AppendLine(ToolText.Node(node));
         }
+
+        // Driver status as of the connection's system.hello (SPEC-PHASE3 §9): which tech:: prefixes work here.
+        text.AppendLine(ToolText.Drivers(client.Server));
 
         if (result.Nodes.Count > 0)
         {

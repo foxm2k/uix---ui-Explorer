@@ -40,13 +40,17 @@ export function describeElementError(error: unknown): ElementError {
       hint: 'Nothing visible to capture: scroll the element into view or bring its window to the front.',
     };
   }
+  if (isRpcError(error, 'UnsupportedTech')) {
+    return { kind: 'other', message, hint: 'That driver is unknown or not ready here; see the driver status at the bottom of the window.' };
+  }
   if (isRpcError(error, 'ConnectionClosed')) {
     return { kind: 'connection', message, hint: 'The connection to the daemon is gone.' };
   }
   return { kind: 'other', message, hint: undefined };
 }
 
-/** `role · name` (or just the role) for labels and status lines. */
-export function nodeLabel(node: { role: string; name?: string }): string {
-  return node.name ? `${node.role} · ${node.name}` : node.role;
+/** `role · name` (or just the role) for labels and status lines; elements of other drivers carry their tech (`cdp · button · OK`). */
+export function nodeLabel(node: { role: string; name?: string; tech?: string }): string {
+  const label = node.name ? `${node.role} · ${node.name}` : node.role;
+  return node.tech === undefined || node.tech === 'uia' ? label : `${node.tech} · ${label}`;
 }

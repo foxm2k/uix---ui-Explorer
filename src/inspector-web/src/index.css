@@ -978,3 +978,120 @@ div.anchor-outcome.error-text {
 .diagnostic-hint {
   opacity: 0.85;
 }
+
+/* ---------- multi-tech (S18) ---------- */
+.tech-badge {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: 10.5px;
+  line-height: 15px;
+  font-weight: 600;
+  background: var(--chip-bg);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.tech-badge.tech-cdp {
+  background: #e3effd;
+  color: #0b4f9c;
+}
+
+.tech-badge.tech-msaa {
+  background: #f2e6fb;
+  color: #6a2c91;
+}
+
+.tech-badge.tech-java {
+  background: #fdeedc;
+  color: #8a4b00;
+}
+
+.tech-badge.host {
+  font-weight: 400;
+}
+
+.tech-badge.alternate {
+  background: transparent;
+  border-color: var(--border);
+  color: var(--muted);
+  font-weight: 400;
+}
+
+@media (prefers-color-scheme: dark) {
+  .tech-badge.tech-cdp {
+    background: #173556;
+    color: #9ccbff;
+  }
+
+  .tech-badge.tech-msaa {
+    background: #35214a;
+    color: #dcb8ff;
+  }
+
+  .tech-badge.tech-java {
+    background: #43301a;
+    color: #ffc98a;
+  }
+}
+
+.tree-row .tech-badge {
+  margin-right: 2px;
+}
+
+.chip-off {
+  color: var(--muted);
+  text-decoration: line-through dotted;
+}
+
+.chip-off.driver-unavailable {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  text-decoration: none;
+}
+
+.driver-status {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.driver-notes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.driver-notes li {
+  max-width: 60ch;
+}
+
+.exists-note {
+  font-style: italic;
+}
+
+.alternatives {
+  margin: 4px 0 6px;
+}
+
+.alternatives ul {
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.alternatives li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 0;
+}
+
+.alternative-text {
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}

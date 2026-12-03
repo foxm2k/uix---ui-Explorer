@@ -27,6 +27,8 @@ public sealed class McpServerTests : IAsyncDisposable
         var instructions = result.GetProperty("instructions").GetString()!;
         Assert.Contains("uix_selector_validate", instructions);
         Assert.True(instructions.Length < 4096, "Claude Code truncates server instructions at 4096 characters");
+        Assert.Contains("tech::", instructions, StringComparison.Ordinal); // S18: multi-tech in the instructions
+        Assert.Contains("uix_element_from_point { tech }", instructions, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -60,6 +62,7 @@ public sealed class McpServerTests : IAsyncDisposable
         Assert.False(roots.IsError, roots.Text);
         Assert.Contains("e:1 pane \"Desktop 1\" class=\"#32769\"", roots.Text);
         Assert.Contains("uix_tree_children with elementId=e:1", roots.Text);
+        Assert.Contains("Drivers: uia ready.", roots.Text); // S18: which tech:: prefixes work here
 
         var page = await client.CallToolAsync("uix_tree_children", new JsonObject { ["elementId"] = FakeElementService.WindowId }, ct: Ct);
         Assert.False(page.IsError, page.Text);

@@ -33,6 +33,14 @@ export interface FakeElement {
   children?: FakeElement[];
   /** Present only in the raw view (e.g. a pane the control view skips). */
   rawOnly?: boolean;
+  /** Driver of the element (SPEC-PHASE3); absent = `uia`. Children of another tech hang under their attach point. */
+  tech?: string;
+  /** `NodeSummary.alternateTechs` at an attach point (drivers that claim its window). */
+  alternateTechs?: string[];
+  /** Free attributes `attr.<name>` of a foreign element (CDP: HTML attributes); `""` = present but empty. */
+  attrs?: Record<string, string>;
+  /** Not listed by `tree.children` of its parent (a driver without stitching, e.g. `msaa`); paths and selectors still see it. */
+  unstitched?: boolean;
 }
 
 export interface Call {
@@ -49,11 +57,13 @@ export const FAKE_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAA
 export function summary(element: FakeElement): NodeSummary {
   return {
     elementId: element.id,
-    tech: 'uia',
+    tech: element.tech ?? 'uia',
     role: element.role,
     ...(element.name === undefined ? {} : { name: element.name }),
     ...(element.aid === undefined ? {} : { aid: element.aid }),
     pid: element.pid ?? 100,
+    ...(element.rect === undefined ? {} : { rect: element.rect }),
+    ...(element.alternateTechs === undefined ? {} : { alternateTechs: element.alternateTechs }),
     isOffscreen: false,
     hasChildren: (element.children?.length ?? 0) > 0,
   };
@@ -79,10 +89,14 @@ export class FakeDaemon {
     this.index(root, undefined);
   }
 
-  /** The UI changed: a new element (e.g. a window or popup) appears under `parentId`. */
-  addChild(parentId: string, child: FakeElement): void {
+  /** The UI changed: a new element (e.g. a window or popup) appears under `parentId` (`inFront`: first child = top of the z-order for hit tests). */
+  addChild(parentId: string, child: FakeElement, inFront = false): void {
     const parent = this.element(parentId);
-    (parent.children ??= []).push(child);
+    if (inFront) {
+      (parent.children ??= []).unshift(child);
+    } else {
+      (parent.children ??= []).push(child);
+    }
     this.index(child, parent);
   }
 
@@ -185,6 +199,19 @@ export class FakeDaemon {
     return result;
   }
 
+  /** Deepest element of `tech` whose rectangle contains the point (unstitched elements included). */
+  private deepestAt(element: FakeElement, x: number, y: number, tech: string): FakeElement | undefined {
+    for (const child of element.children ?? []) {
+      const deeper = this.deepestAt(child, x, y, tech);
+      if (deeper) {
+        return deeper;
+      }
+    }
+    const r = element.rect;
+    const inside = r !== undefined && x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height;
+    return inside && (element.tech ?? 'uia') === tech ? element : undefined;
+  }
+
   element(id: string): FakeElement {
     const entry = this.byId.get(id);
     if (!entry) {
@@ -196,6 +223,9 @@ export class FakeDaemon {
   private children(element: FakeElement, view: string): FakeElement[] {
     const result: FakeElement[] = [];
     for (const child of element.children ?? []) {
+      if (child.unstitched) {
+        continue; // reachable only through paths (fromPoint, validation matches)
+      }
       if (view !== 'raw' && child.rawOnly) {
         result.push(...this.children(child, view)); // the view skips it and lifts its children
       } else {
@@ -303,6 +333,15 @@ export class FakeDaemon {
       case 'selector.build':
         result = fakeSelectorBuild((params as UixMethodMap['selector.build']['params']).model);
         break;
+      case 'element.fromPoint': {
+        const tech = typeof p.tech === 'string' ? p.tech : 'uia';
+        const found = this.deepestAt(this.root, Number(p.x), Number(p.y), tech);
+        if (!found) {
+          throw new RpcError(-32006, `No ${tech} element at ${String(p.x)},${String(p.y)}.`);
+        }
+        result = { node: summary(found) };
+        break;
+      }
       case 'picker.start':
       case 'picker.cancel':
         result = {};
@@ -396,6 +435,79 @@ export function formTree(): FakeElement {
           { id: 'e:37', role: 'text', name: 'Hinweis', pid: 200, rect: at(10, 300, 80, 20) },
           { id: 'e:38', role: 'text', name: 'Hinweis', pid: 200, rect: at(400, 300, 80, 20) },
           { id: 'e:39', role: 'edit', pid: 200 },
+        ],
+      },
+    ],
+  };
+}
+
+/**
+ * Multi-tech (S18): a browser window (attach point with `alternateTechs: ['cdp', 'msaa']`) with a UIA document and button,
+ * the stitched CDP document with a form, and an unstitched MSAA client with a list item. Rectangles make
+ * `element.fromPoint { tech }` work.
+ *
+ *   e:2 window "Browser"            0,0 800x600   alternateTechs cdp, msaa
+ *     e:40 document (uia)                 0,100 800x500
+ *       e:41 button "Speichern" (uia)     100,200 120x30
+ *     e:50 cdp #document (stitched)       0,100 800x500
+ *       e:51 cdp form                     0,100 800x500
+ *         e:52 cdp button "Speichern"     100,200 120x30   attr.data-testid=save, attr.disabled=""
+ *     e:60 msaa client (unstitched)       0,100 800x500
+ *       e:61 msaa list-item "Rechnung"    300,300 100x20
+ */
+export function multiTechTree(): FakeElement {
+  const at = (x: number, y: number, width: number, height: number): FakeRect => ({ x, y, width, height });
+  return {
+    id: 'e:1',
+    role: 'pane',
+    name: 'Desktop 1',
+    pid: 4,
+    children: [
+      {
+        id: 'e:2',
+        role: 'window',
+        name: 'Browser',
+        aid: 'BrowserWindow',
+        pid: 700,
+        rect: at(0, 0, 800, 600),
+        alternateTechs: ['cdp', 'msaa'],
+        children: [
+          {
+            id: 'e:40',
+            role: 'document',
+            name: 'Page',
+            pid: 700,
+            rect: at(0, 100, 800, 500),
+            children: [{ id: 'e:41', role: 'button', name: 'Speichern', pid: 700, rect: at(100, 200, 120, 30) }],
+          },
+          {
+            id: 'e:50',
+            role: '#document',
+            tech: 'cdp',
+            pid: 700,
+            rect: at(0, 100, 800, 500),
+            children: [
+              {
+                id: 'e:51',
+                role: 'form',
+                tech: 'cdp',
+                pid: 700,
+                rect: at(0, 100, 800, 500),
+                children: [
+                  { id: 'e:52', role: 'button', name: 'Speichern', tech: 'cdp', pid: 700, rect: at(100, 200, 120, 30), attrs: { 'data-testid': 'save', disabled: '' } },
+                ],
+              },
+            ],
+          },
+          {
+            id: 'e:60',
+            role: 'client',
+            tech: 'msaa',
+            unstitched: true,
+            pid: 700,
+            rect: at(0, 100, 800, 500),
+            children: [{ id: 'e:61', role: 'list-item', name: 'Rechnung', tech: 'msaa', pid: 700, rect: at(300, 300, 100, 20) }],
+          },
         ],
       },
     ],

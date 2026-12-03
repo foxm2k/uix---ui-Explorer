@@ -1,5 +1,5 @@
 # SPEC – Uix Phase 3 (Multi-Tech: Driver-Router, CDP, MSAA/IA2, Java Access Bridge)
-Status: v0.4 · 2026-12-02 · S14–S17 umgesetzt (S15 präzisiert §3.2 und §6 nach Befunden in Edge 139, S16 präzisiert §7, S17 präzisiert §8) · verbindlich für Phase 3, ergänzt `SPEC.md` (v0.7) und `docs/SPEC-PHASE2.md`
+Status: v0.5 · 2026-12-03 · S14–S18 umgesetzt, Phase 3 automatisiert fertig (S15 präzisiert §3.2 und §6 nach Befunden in Edge 139, S16 präzisiert §7, S17 präzisiert §8, S18 präzisiert §5.2, §9–§11 und §13) · verbindlich für Phase 3, ergänzt `SPEC.md` (v0.7) und `docs/SPEC-PHASE2.md`
 (v0.6). Bei Widerspruch gilt für Phase-3-Themen dieses Dokument; alles, was hier nicht geändert wird, gilt unverändert aus den beiden
 anderen. Die Übernahme von Phase 2 und 3 in `SPEC.md` folgt nach dem gesammelten manuellen Endtest.
 
@@ -180,7 +180,11 @@ window[process="msedge.exe"] >> cdp::input:right-of(label[attr.for="email"])
   Andockpunkt (UIA-Segment) wie ein Zwischenanker aufgenommen.
 - Schritt 4b (räumliche Anker) nutzt die Label-Rollen des Ziel-Treibers im Fremdinhalt unter dem Fenster.
 - S18: Für UIA-Elemente in Chromium-Inhalt mit erreichbarem Endpoint liefert der Generator zusätzlich eine CDP-Variante als
-  Alternative (`alternatives`), ohne den UIA-Selektor zu ersetzen.
+  Alternative (`alternatives`), ohne den UIA-Selektor zu ersetzen. Umsetzung: nur in `selector.generate` (nicht im Picker-Budget);
+  Bedingungen: Element des Host-Treibers mit `fw = "Chrome"`, sichtbares Rechteck, Treiber `cdp` bereit; strenger Hit-Test
+  `cdp` auf die Elementmitte, das CDP-Element muss das UIA-Rechteck auf ≤ 3 px treffen und einen **eindeutigen** Selektor ergeben.
+  Die CDP-Variante steht dann an erster Stelle der Alternativen (höchstens drei). Eigenes Budget 1,5 s; Fehler oder Zeitablauf
+  lassen nur die Variante weg, nie den UIA-Selektor.
 
 ### 5.3 SelectorModel
 - `ModelSegment.tech` trägt pro Segment den Tech; `selector.build` schreibt Präfixe nur bei Wechseln. Die Zuordnung Text → Panel
@@ -318,7 +322,7 @@ window[process="msedge.exe"] >> cdp::input:right-of(label[attr.for="email"])
 | Diagnosen `TechUnavailable` (error), `NoForeignContent` (warning); `UnsupportedTech` jetzt auch für unerlaubte Wechsel und Anker-Präfixe | S14 |
 | Gestitchte Kinder in `tree.children` (in `total`), `tree.ancestors` über die Grenze | S14 |
 | `aid`/`class`/`fw` pro Treiber belegt (CDP: `attr.id`, `attr.class`, `fw: "dom"`; MSAA: –, Fensterklasse, `fw: "msaa"`; Java: –, –, `fw: "java"`), keine neuen Felder | S15–S17 |
-| Optional `element.alternatives { elementId }`, nur falls `fromPoint { tech }` auf die Elementmitte für „Inspect with …“ nicht reicht | S18 |
+| ~~Optional `element.alternatives { elementId }`~~ – nicht nötig: „Inspect with …“ nutzt `fromPoint { tech }` auf die Elementmitte (S18) | – |
 
 Jede Änderung folgt Invariante 11 (DTO → `tools/SchemaExport` → TS und Python → Protokoll-Tabelle → Contract-Snapshots). MCP: neues
 Argument `tech` bei `uix_pick` und `uix_element_from_point` (mit `ToolArgument`-Beschreibung), Textzeile mit Tech-Präfix bei
@@ -327,11 +331,32 @@ Argument `tech` bei `uix_pick` und `uix_element_from_point` (mit `ToolArgument`-
 ## 10. CLI, MCP, Python
 - CLI: `uix pick --tech T`, `uix at x y --tech T`, `uix tree` zeigt `tech` bei Fremdknoten, `uix status` zeigt `driverStatus`.
 - MCP und Python: nur regenerierte Typen und die neuen optionalen Argumente; Python-Enums sind tolerant (`exists`).
+- MCP (S18): Die `instructions` nennen die Fremdtreiber, den Tech-Präfix im Text (`e:42 cdp:button …`), `also:` am Andockpunkt,
+  `uix_element_from_point { tech }` und `tech::` in Selektoren (weiterhin < 4096 Zeichen). `uix_tree_roots` hängt eine Zeile
+  `Drivers: uia ready, cdp unavailable (…), …` aus `system.hello` an; die Beschreibungen von `uix_tree_children`,
+  `uix_tree_ancestors`, `uix_element_properties` und `uix_selector_generate` sind treiberneutral bzw. erklären Fremdinhalt.
 
 ## 11. Inspector (S18)
 - Tech-Badge an jedem Fremdknoten im Baum und an jedem Segment im Attribut-Panel; „Inspect with …“ an Knoten mit `alternateTechs`
   (über `element.fromPoint { tech }` auf die Elementmitte) und als Auswahl des Pickers.
 - Attribut-Panel: `attr.*`-Attribute, Operator „exists“, Tech-Wechsel im Text nur über `selector.build`.
+- Umsetzung:
+  - Treiberstatus in der Fußzeile und im Status-Panel: bereite Treiber als Chips, andere mit Zustand (`cdp – unavailable`) und dem
+    `detail` als Hinweis.
+  - Baum: Badge `cdp`/`msaa`/`java` vor der Rolle, `+tech` für `alternateTechs`.
+  - Ein Fremdelement, das `tree.children` nicht listet (MSAA ohne Stitching), wird beim Aufdecken unter seinem Fenster
+    angehängt; Lücken desselben Treibers werden nie überbrückt.
+  - Toolbar mit „Pick driver“ (Auto + Treiber; nicht bereite deaktiviert; nur mit Capability `multitech`) und je einem Knopf
+    „Inspect with T“. Angeboten wird er für den Knoten und für Nachfahren desselben Treibers, deren Vorfahr `T` als `alternateTechs`
+    trägt, und nur für bereite Treiber. Das Ergebnis wird aufgedeckt und bekommt einen generierten Selektor.
+  - Ein Treffer in einem anderen Top-Level-Fenster (z. B. wenn der Inspector die Mitte verdeckt) wird mit einem Hinweis abgelehnt.
+    Eine Antwort nach einer neuen Auswahl wird verworfen.
+  - Kein Treffer an der Mitte → Hinweis statt Fehlerzustand.
+  - Ein Anker-Pick bevorzugt den Tech seines Segments.
+  - Tokenizer: Namensraum (`attr.`) eigens hervorgehoben.
+  - „exists“ nur mit `multitech` (oder wenn schon gesetzt): kein Wertfeld, „Ignore case“ deaktiviert. Ein Wechsel merkt sich den
+    alten Wert und stellt ihn beim Zurückwechseln wieder her.
+  - Alternativen des Generators als Liste mit Tech-Badge und „Use“.
 
 ## 12. Akzeptanzkriterien Phase 3
 - **AK-T1 (S14):** Ein Korpus aus Phase-1/2-Selektoren liefert mit aktivem Router dieselben Treffer in derselben Reihenfolge;
@@ -351,16 +376,37 @@ Argument `tech` bei `uix_pick` und `uix_element_from_point` (mit `ToolArgument`-
   Rechtecke ≤ 2 px bei `uiScale` 1.0 und 1.5.
 - **AK-J2 (S17):** Bridge aus, 32-Bit-JVM oder fehlende DLL ergeben eine klare Diagnose; der Daemon bleibt benutzbar.
 - **AK-X1 (S18):** Cross-Tech-Selektoren funktionieren aus dem Inspector, über MCP (echte `uix.exe mcp`) und aus Python.
+  Abgesichert durch:
+  - `InspectorDesktopTests.Multi_tech_inspect_with_badges_and_exists_against_the_MSAA_TestApp`: echte `Uix.Inspector.exe`,
+    echter Daemon, MSAA-TestApp;
+  - `McpMultiTechDesktopTests`: echte `uix.exe mcp` gegen MSAA und Java;
+  - `PythonMultiTechDesktopTests` mit `python/tests/test_multitech.py`: UIA → MSAA und UIA → Java in einer Sitzung;
+  - `CdpDesktopTests.Generator_offers_the_cdp_selector_as_alternative_for_a_uia_web_element` für die CDP-Alternative.
 
 ## 13. Nicht-funktionale Anforderungen (zusätzlich zu SPEC §8 und SPEC-PHASE2 §11)
 - Ohne Fremdinhalt keine messbare Mehrlast: Overlay-Update p95 ≤ 50 ms, Daemon-Start ≤ 1 s, RAM im Leerlauf < 150 MB (Treiber laden
   erst bei Bedarf).
 - CDP: `tree.children` ≤ 200 ms bei ≤ 500 Kindern; Hit-Test im Picker p95 ≤ 50 ms. Java: Hit-Test p95 ≤ 50 ms.
+  - Befund S18: Das p95 schwankte zwischen 44 und 66 ms. Ursache waren die Hit-Tests, die auf eine neue DOM-Aufnahme warten mussten
+    (Cache 300 ms, Aufnahme ~40–80 ms bei 500 Elementen).
+  - Lösung: Hit-Tests starten ab halbem Alter des Snapshots die nächste Aufnahme im Hintergrund („refresh ahead“). Das Höchstalter
+    von 300 ms bleibt gleich; Selektor-Suchen bleiben unverändert.
+  - Danach liegt das p95 bei 20–28 ms (drei Läufe).
 - Ein hängender Fremdinhalt (Renderer, EDT, MSAA-Server) blockiert weder UIA noch andere Fremdinhalte.
 
 ## 14. Definition of Done Phase 3
 Alle Slices S14–S18 umgesetzt, AK-T1…AK-X1 automatisiert abgesichert, soweit möglich; Unit-, Contract-, Desktop- und CLI-Tests grün;
 rein visuelle bzw. umgebungsabhängige Prüfungen in `docs/manual-tests.md`; SPEC, SPEC-PHASE3 und ARCHITECTURE entsprechen dem Code.
+
+**Stand 2026-12-03: automatisiert erfüllt.**
+- S14–S18 umgesetzt; AK-T1…AK-X1 durch Tests abgesichert.
+- Build ohne Warnungen; `SchemaExport --check` grün.
+- Web: Lint, Vitest und Build grün.
+- .NET: alle Unit-, Contract-, Python-, Desktop- und CLI-Tests grün.
+
+Offen sind:
+- der gesammelte manuelle Endtest von Phase 1–3 (`docs/manual-tests.md`);
+- danach die Übernahme von `docs/SPEC-PHASE2.md` und dieser Spezifikation in `SPEC.md`.
 
 ## 15. Offene Fragen
 - ~~Thread-Modell der Access Bridge und Verhalten bei hängendem EDT~~ – geklärt durch die Probe vor S14 (§8).

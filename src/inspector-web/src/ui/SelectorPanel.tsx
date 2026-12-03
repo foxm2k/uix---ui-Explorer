@@ -11,6 +11,8 @@ import {
 } from '../selector/selectorEditor.ts';
 import { DiagnosticList } from './DiagnosticList.tsx';
 import { SelectorEditorField } from './SelectorEditorField.tsx';
+import { TechBadge } from './TechBadge.tsx';
+import { tokenizeSelector } from '../selector/selectorTokens.ts';
 import { useStoreState, useStoreVersion } from './useStore.ts';
 
 /** Selector editor (F6): CodeMirror text with live diagnostics, Generate/Validate/Copy, validation results. */
@@ -61,6 +63,7 @@ export function SelectorPanel({ workspace }: { workspace: Workspace }) {
       </div>
       <SelectorEditorField editor={editor} />
       <SyntaxStatus state={state} />
+      <Alternatives workspace={workspace} state={state} />
       {state.generateError && (
         <p className="error-text small" role="alert">
           No selector: {state.generateError}
@@ -68,6 +71,51 @@ export function SelectorPanel({ workspace }: { workspace: Workspace }) {
       )}
       <ValidationView workspace={workspace} state={state} />
     </section>
+  );
+}
+
+/** The tech a selector switches to (first `tech::` prefix, via the editor's tokenizer), only for the badge of an alternative. */
+function switchedTech(text: string): string | undefined {
+  const token = tokenizeSelector(text).find((t) => t.type === 'tech');
+  return token === undefined ? undefined : text.slice(token.from, token.to);
+}
+
+/**
+ * Further unique selectors of the generator (`alternatives`), e.g. the CDP selector of a UIA element in Chromium content
+ * (SPEC-PHASE3 §5.2). "Use" puts one into the editor; the panel then describes the previous text until it is relinked.
+ */
+function Alternatives({ workspace, state }: { workspace: Workspace; state: SelectorEditorState }) {
+  const alternatives = state.model?.alternatives ?? [];
+  if (alternatives.length === 0) {
+    return null;
+  }
+  return (
+    <div className="alternatives" role="region" aria-label="Alternative selectors">
+      <span className="muted small">Alternatives</span>
+      <ul>
+        {alternatives.map((text, index) => {
+          const tech = switchedTech(text);
+          return (
+            <li key={text}>
+              {tech && <TechBadge tech={tech} />}
+              <code className="alternative-text">{text}</code>
+              <span className="spacer" />
+              <button
+                type="button"
+                className="icon-button ghost"
+                onClick={() => {
+                  workspace.editor.setText(text);
+                }}
+                aria-label={`Use alternative ${String(index + 1)}`}
+                title="Put this selector into the editor (the attribute panel keeps the previous one until you relink)"
+              >
+                Use
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 

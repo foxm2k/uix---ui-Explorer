@@ -22,6 +22,10 @@ export function bindWorkspace(manager: ConnectionManager): { workspace: Workspac
       const state = manager.getState();
       return state.status === 'connected' ? state.hello.capabilities : [];
     },
+    drivers: () => {
+      const state = manager.getState();
+      return state.status === 'connected' ? { ready: state.hello.drivers, status: state.hello.driverStatus } : { ready: [], status: [] };
+    },
   });
 
   let connected = false;

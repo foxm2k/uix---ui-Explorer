@@ -228,7 +228,7 @@ internal sealed class DaemonRpcTarget(ClientSession session, DaemonServer server
     {
         RequireElementId(request.ElementId);
         return GuardAsync(UixMethods.SelectorGenerate, () => GuardTargetAsync(() => server.Selectors.GenerateAsync(
-            request.ElementId, TimeSpan.FromMilliseconds(ProtocolLimits.GenerateTimeoutMs), cancellationToken)));
+            request.ElementId, TimeSpan.FromMilliseconds(ProtocolLimits.GenerateTimeoutMs), cancellationToken, webAlternative: true)));
     }
 
     [JsonRpcMethod(UixMethods.SelectorModel, UseSingleObjectParameterDeserialization = true)]

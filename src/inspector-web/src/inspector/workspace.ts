@@ -1,10 +1,12 @@
-import type { NodeSummary, PickerPickedNotification, TreeView } from '../generated/protocol.ts';
+import type { DriverStatus, NodeSummary, PickerPickedNotification, TreeView } from '../generated/protocol.ts';
+import { isRpcError } from '../rpc/errors.ts';
 import { PickController, type Subscribe } from '../picker/pickController.ts';
-import { segmentLabel } from '../selector/display.ts';
+import { HOST_TECH, segmentLabel } from '../selector/display.ts';
 import { PropertyLoader } from '../properties/propertyLoader.ts';
 import { ScreenshotLoader } from '../screenshot/screenshotLoader.ts';
 import { SelectorEditor, shownValidation } from '../selector/selectorEditor.ts';
-import { TreeStore } from '../tree/treeStore.ts';
+import { TreeStore, type TreeNode } from '../tree/treeStore.ts';
+import { driverStatusesOf } from './drivers.ts';
 import { describeElementError, nodeLabel, type ElementError, type UixRequest } from './requests.ts';
 
 export type Notice = { level: 'info' | 'error'; text: string; hint?: string | undefined } | undefined;
@@ -17,6 +19,11 @@ export interface WorkspaceConnection {
   activateHost: () => void;
   /** Capabilities of the connected daemon (`system.hello`); absent = none of the optional features (tests). */
   capabilities?: () => readonly string[];
+  /**
+   * Drivers of the connected daemon with their state (`system.hello.driverStatus`, SPEC-PHASE3 §9); a daemon before
+   * Phase 3 only lists the ready ones in `drivers`. Absent = only UIA (tests).
+   */
+  drivers?: () => { ready: readonly string[]; status: readonly DriverStatus[] | undefined };
 }
 
 type Listener = () => void;
@@ -38,6 +45,10 @@ export class Workspace {
   private readonly listeners = new Set<Listener>();
   private notice: Notice;
   private version = 0;
+  /** Preferred driver of the next pick (`picker.start { tech }`); `undefined` = the daemon's default choice ("Auto"). */
+  private pickTechChoice: string | undefined;
+  /** "Inspect with …" in progress (tech). */
+  private inspectingTech: string | undefined;
 
   constructor(connection: WorkspaceConnection) {
     this.connection = connection;
@@ -90,6 +101,154 @@ export class Workspace {
     return this.connection.capabilities?.().includes('spatial') ?? false;
   }
 
+  /** The daemon speaks multi-tech selectors and driver choices (capability `multitech`, SPEC-PHASE3 §2). */
+  get multitechSupported(): boolean {
+    return this.connection.capabilities?.().includes('multitech') ?? false;
+  }
+
+  /**
+   * Every configured driver with its state: `driverStatus` of `system.hello`, or – from a daemon that does not send it –
+   * the ready drivers of `drivers`.
+   */
+  get driverStatuses(): readonly DriverStatus[] {
+    const drivers = this.connection.drivers?.();
+    if (!drivers) {
+      return [{ tech: HOST_TECH, state: 'ready' }];
+    }
+    return driverStatusesOf({ drivers: [...drivers.ready], ...(drivers.status === undefined ? {} : { driverStatus: [...drivers.status] }) });
+  }
+
+  /** Ready drivers (the picker's choice offers these; others are shown disabled with their reason). */
+  get readyTechs(): readonly string[] {
+    return this.driverStatuses.filter((d) => d.state === 'ready').map((d) => d.tech);
+  }
+
+  get pickTech(): string | undefined {
+    return this.pickTechChoice;
+  }
+
+  /** Picker driver choice: `undefined` = Auto (UIA, or the driver that owns the window, e.g. Java). */
+  setPickTech(tech: string | undefined): void {
+    if (tech !== this.pickTechChoice) {
+      this.pickTechChoice = tech;
+      this.changed();
+    }
+  }
+
+  get inspecting(): string | undefined {
+    return this.inspectingTech;
+  }
+
+  /**
+   * Drivers that can inspect `node` instead of its own driver ("Inspect with …", SPEC-PHASE3 §11): the `alternateTechs` the
+   * daemon reports at a window that other drivers claim, inherited by the UIA elements inside it (the hit test at the
+   * element's centre finds that driver's element there). Only ready drivers, never the node's own tech.
+   */
+  inspectTechs(node: TreeNode | undefined): readonly string[] {
+    if (!node || !this.multitechSupported) {
+      return [];
+    }
+    const own = node.summary.tech;
+    const ready = new Set(this.readyTechs);
+    const result: string[] = [];
+    for (let current: TreeNode | undefined = node; current; current = current.parentId === undefined ? undefined : this.tree.node(current.parentId)) {
+      if (current.summary.tech !== own) {
+        break; // only within the node's own technology (a foreign subtree has its own entry point)
+      }
+      for (const tech of current.summary.alternateTechs ?? []) {
+        if (tech !== own && ready.has(tech) && !result.includes(tech)) {
+          result.push(tech);
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * "Inspect with …": the element of `tech` at the centre of the selected element (`element.fromPoint { tech }`, strict) is
+   * revealed in the tree (an `msaa` element appears under its window, SPEC-PHASE3 §3.2), selected, and gets its selector –
+   * like a pick with that driver, without the picker.
+   */
+  async inspectWith(tech: string): Promise<void> {
+    const node = this.tree.selectedNode;
+    if (!node || this.inspectingTech !== undefined) {
+      return;
+    }
+    const source = nodeLabel(node.summary);
+    const rect = node.summary.rect;
+    if (!rect || rect.width <= 0 || rect.height <= 0) {
+      this.setNotice({ level: 'error', text: `${source} has no rectangle on screen, so there is no point to inspect with ${tech}.`, hint: 'Scroll it into view or pick the element with that driver.' });
+      return;
+    }
+    this.inspectingTech = tech;
+    this.setNotice(undefined);
+    const sourceId = node.summary.elementId;
+    const sourceWindow = this.topLevelOf(node);
+    // A late answer must not override what the user selected meanwhile (fromPoint can take seconds with a slow app).
+    const superseded = (): boolean => this.tree.selectedId !== sourceId;
+    try {
+      const x = rect.x + Math.floor(rect.width / 2);
+      const y = rect.y + Math.floor(rect.height / 2);
+      const found = (await this.connection.request('element.fromPoint', { x, y, tech })).node;
+      if (superseded()) {
+        return;
+      }
+      const target = { elementId: found.elementId, label: nodeLabel(found) };
+      const path = (await this.connection.request('tree.ancestors', { elementId: found.elementId, view: this.tree.view })).nodes;
+      if (superseded()) {
+        return;
+      }
+      // The hit test takes whatever window is at the point (e.g. the Inspector itself, if it covers the element).
+      if (sourceWindow !== undefined && path[1]?.elementId !== sourceWindow) {
+        this.setNotice({
+          level: 'error',
+          text: `The ${tech} element at the centre of ${source} belongs to another window (${nodeLabel(path[1] ?? found)}).`,
+          hint: 'The window must be visible there: bring it to the front (move the Inspector aside) and try again.',
+        });
+        return;
+      }
+      const result = await this.tree.reveal(path);
+      void this.editor.generate(target, { replace: true });
+      this.syncProperties();
+      this.setNotice({
+        level: 'info',
+        text: result.complete
+          ? `Inspecting ${target.label} (the ${tech} element at the centre of ${source}).`
+          : `Inspecting ${target.label}; it is not in the ${this.tree.view} view of the tree (the closest ancestor is selected).`,
+      });
+    } catch (error) {
+      if (isRpcError(error, 'NotFound')) {
+        this.setNotice({
+          level: 'error',
+          text: `No ${tech} element at the centre of ${source}.`,
+          hint: `The window must be visible there. Try “Pick” with ${tech} as driver and point at the element.`,
+        });
+      } else if (isRpcError(error, 'UnsupportedTech')) {
+        this.setNotice({ level: 'error', text: `Inspect with ${tech} failed: ${error.message}`, hint: 'See the driver status at the bottom of the window.' });
+      } else {
+        this.showError(`Inspect with ${tech} failed`, describeElementError(error));
+      }
+    } finally {
+      this.inspectingTech = undefined;
+      this.changed();
+    }
+  }
+
+  /** Element id of the top-level window (child of a root) that contains `node`; `undefined` for a root itself. */
+  private topLevelOf(node: TreeNode): string | undefined {
+    let current = node;
+    for (;;) {
+      if (current.parentId === undefined) {
+        return undefined; // a root
+      }
+      const parent = this.tree.node(current.parentId);
+      if (parent?.parentId === undefined) {
+        return current.summary.elementId;
+      }
+      current = parent;
+    }
+  }
+
   /**
    * "Pick anchor" for a segment of the selector model (S12b): runs the normal picker, but the picked element becomes a
    * spatial anchor of that segment (`selector.anchor` → model → `selector.build`); Esc, Cancel or a click into the
@@ -101,7 +260,9 @@ export class Workspace {
       return;
     }
     this.setNotice(undefined);
-    await this.pick.start({ segment: index, segmentElementId: segment.elementId, targetLabel: segmentLabel(segment) });
+    // An anchor has the tech of its segment (SPEC-PHASE3 §4.5): prefer that driver while hovering.
+    const tech = segment.tech === HOST_TECH ? undefined : segment.tech;
+    await this.pick.start({ segment: index, segmentElementId: segment.elementId, targetLabel: segmentLabel(segment) }, tech);
   }
 
   /**
@@ -180,7 +341,9 @@ export class Workspace {
   /** Pick button: a new pick replaces any older notice, so the status line shows the pick's own outcome. */
   async startPick(): Promise<void> {
     this.setNotice(undefined);
-    await this.pick.start();
+    // A choice whose driver is not ready (any more, e.g. after a reconnect) falls back to Auto.
+    const tech = this.multitechSupported && this.pickTechChoice !== undefined && this.readyTechs.includes(this.pickTechChoice) ? this.pickTechChoice : undefined;
+    await this.pick.start(undefined, tech);
   }
 
   /** Highlights the selected element on screen (F2) with the daemon's default colour and duration. */

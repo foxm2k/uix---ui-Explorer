@@ -18,6 +18,12 @@ export interface TreeNode {
   childIds: string[] | undefined;
   /** All children of this view (`tree.children.total`); may exceed `childIds.length`. */
   total: number | undefined;
+  /**
+   * Elements of another driver shown under this node although `tree.children` does not list them (SPEC-PHASE3 §3.2: a
+   * driver without stitching, e.g. `msaa`), added when a path into them is revealed ("Inspect with …", a validation match).
+   * A reload (Refresh, view switch) starts from `tree.children` again; reveal the element again to show it.
+   */
+  attachedIds?: string[];
   loading: boolean;
   expanded: boolean;
   error: ElementError | undefined;
@@ -113,6 +119,9 @@ export class TreeStore {
 
   /** False only if the node is known to have no children. */
   mayHaveChildren(node: TreeNode): boolean {
+    if ((node.attachedIds?.length ?? 0) > 0) {
+      return true;
+    }
     if (node.childIds !== undefined) {
       return node.childIds.length > 0 || (node.total ?? 0) > 0;
     }
@@ -239,7 +248,7 @@ export class TreeStore {
         parent.expanded = true;
         this.expandedIds.add(parentId);
       }
-      if (!found) {
+      if (!found && !this.attachForeign(parentId, path[i + 1])) {
         this.select(deepest, true);
         return { complete: false, selectedId: deepest };
       }
@@ -247,6 +256,32 @@ export class TreeStore {
     }
     this.select(deepest, true);
     return { complete: true, selectedId: deepest };
+  }
+
+  /**
+   * A path step into another driver that `tree.children` does not list (no stitching, e.g. an `msaa` entry root under its
+   * window): the element is shown under its parent from now on, marked by its tech badge. Same-tech gaps (an element that
+   * vanished, a different view) are not bridged.
+   */
+  private attachForeign(parentId: string, child: NodeSummary | undefined): boolean {
+    const parent = this.nodes.get(parentId);
+    if (!parent || !child || child.tech === parent.summary.tech) {
+      return false;
+    }
+    if (!parent.attachedIds?.includes(child.elementId)) {
+      parent.attachedIds = [...(parent.attachedIds ?? []), child.elementId];
+    }
+    this.addNode(child, parentId, parent.depth + 1);
+    parent.expanded = true;
+    this.expandedIds.add(parentId);
+    this.changed();
+    return true;
+  }
+
+  /** Children as shown: those of `tree.children`, then attached elements of other drivers (without duplicates). */
+  private shownChildren(node: TreeNode): readonly string[] {
+    const attached = node.attachedIds?.filter((id) => !(node.childIds?.includes(id) ?? false)) ?? [];
+    return attached.length === 0 ? (node.childIds ?? []) : [...(node.childIds ?? []), ...attached];
   }
 
   /**
@@ -272,7 +307,7 @@ export class TreeStore {
         return false;
       }
       let any = false;
-      for (const child of node.childIds ?? []) {
+      for (const child of this.shownChildren(node)) {
         any = mark(child) || any;
       }
       if (matches(node.summary, needle)) {
@@ -293,7 +328,7 @@ export class TreeStore {
         return;
       }
       rows.push({ kind: 'node', key: id, depth: node.depth, node, match: matching.has(id) });
-      for (const child of node.childIds ?? []) {
+      for (const child of this.shownChildren(node)) {
         push(child);
       }
     };
@@ -320,7 +355,7 @@ export class TreeStore {
     if (!node.expanded) {
       return;
     }
-    for (const child of node.childIds ?? []) {
+    for (const child of this.shownChildren(node)) {
       this.pushExpanded(child, rows);
     }
     const depth = node.depth + 1;
@@ -491,6 +526,7 @@ export class TreeStore {
       depth,
       childIds: keep?.childIds,
       total: keep?.total,
+      ...(keep?.attachedIds === undefined ? {} : { attachedIds: keep.attachedIds }),
       loading: false,
       expanded: keep?.expanded ?? false,
       error: undefined,
@@ -505,7 +541,7 @@ export class TreeStore {
   }
 }
 
-/** Case-insensitive substring match on role, name, aid and class (the attributes the tree shows). */
+/** Case-insensitive substring match on role, name, aid, class and a foreign tech (what the tree shows). */
 export function matches(node: NodeSummary, needle: string): boolean {
-  return [node.role, node.name, node.aid, node.class].some((value) => value?.toLowerCase().includes(needle) ?? false);
+  return [node.role, node.name, node.aid, node.class, node.tech === 'uia' ? undefined : node.tech].some((value) => value?.toLowerCase().includes(needle) ?? false);
 }

@@ -461,6 +461,90 @@ public sealed class InspectorDesktopTests
         }
     }
 
+    /// <summary>
+    /// AK-X1 in the Inspector (S18): the real <c>Uix.Inspector.exe</c> with the real daemon (auto-started) and the MSAA
+    /// TestApp – driver status, a <c>msaa::</c> selector validated and shown in the tree with its tech badge, "Inspect with
+    /// msaa" at the UIA window (an attach point with <c>alternateTechs</c>), the generated cross-tech selector, and the
+    /// presence operator <c>exists</c> on an <c>attr.*</c> key in the attribute panel (without a value field).
+    /// </summary>
+    [Fact]
+    public async Task Multi_tech_inspect_with_badges_and_exists_against_the_MSAA_TestApp()
+    {
+        Assert.True(File.Exists(InspectorExe), $"Inspector not built: {InspectorExe}");
+        StopRealDaemon();
+        using var app = TestAppSession.Launch(TestAppKind.Msaa);
+        using var process = Process.Start(new ProcessStartInfo(InspectorExe) { UseShellExecute = false })!;
+        using var automation = new UIA3Automation();
+        const string Window = "window[name=\"Uix MSAA TestApp\"]";
+        try
+        {
+            var window = await WaitForAsync(() => FindWindow(automation, process.Id), TimeSpan.FromSeconds(30), "Inspector window");
+            await WaitForTextAsync(window, "Connected", "status", TimeSpan.FromSeconds(30));
+            await WaitForTextAsync(window, "msaa", "driver status chip of the real daemon");
+
+            // A msaa:: selector: validated, shown in the tree with its tech badge.
+            await SetEditorTextAsync(window, Window + " > msaa::push-button[attr.id=\"save\"]");
+            Invoke(await WaitForButtonAsync(window, "Validate"));
+            await WaitForTextAsync(window, "1 match", "validation of the msaa selector", substring: true);
+            Invoke(await WaitForButtonAsync(window, "Show msaa · push-button · Speichern in the tree"));
+            // The tree also lists the UIA button of UIA's own MSAA proxy ("button Speichern #save"); the msaa row has the badge.
+            await WaitForAsync(
+                () => window.FindAllDescendants(cf => cf.ByControlType(FlaUI.Core.Definitions.ControlType.TreeItem))
+                    .FirstOrDefault(r => r.Name.Contains("push-button Speichern", StringComparison.Ordinal) && HasText(r, "msaa")),
+                TimeSpan.FromSeconds(20), "tree row of the msaa button with its msaa badge");
+
+            // Generate for the tree selection: one tech switch; the panel shows attr.* keys of IA2.
+            Invoke(await WaitForButtonAsync(window, "Generate selector"));
+            await WaitForEditorTextAsync(window, "window[class=\"UixMsaaTestApp\", process=\"Uix.TestApp.Msaa.exe\"] > msaa::push-button[attr.id=\"save\"]");
+            await WaitForTextAsync(window, "in sync", "panel sync badge");
+            Assert.True(Checkbox(window, "Use attr.id").IsChecked);
+            Assert.NotNull(window.FindFirstDescendant(cf => cf.ByName("Use segment 2 (msaa::push-button)")));
+
+            // exists: no value field, the text becomes a presence filter (selector.build) and still matches.
+            SelectOperator(window, "attr.id", "exists");
+            await WaitForEditorTextAsync(window, "window[class=\"UixMsaaTestApp\", process=\"Uix.TestApp.Msaa.exe\"] > msaa::push-button[attr.id]");
+            await WaitForTextAsync(window, "present (any value)", "exists without a value field");
+            Assert.Null(window.FindFirstDescendant(cf => cf.ByName("Value of attr.id")));
+            Invoke(await WaitForButtonAsync(window, "Validate"));
+            await WaitForTextAsync(window, "1 match", "validation of the presence filter", substring: true);
+
+            // Inspect with msaa at the UIA window (an attach point): the msaa element at its centre, with a generated selector.
+            await SetEditorTextAsync(window, Window);
+            Invoke(await WaitForButtonAsync(window, "Validate"));
+            await WaitForTextAsync(window, "1 match", "validation of the window", substring: true);
+            Invoke(await WaitForButtonAsync(window, "Show window · Uix MSAA TestApp in the tree"));
+            Invoke(await WaitForButtonAsync(window, "Inspect with msaa"));
+            await WaitForTextAsync(window, "Inspecting msaa · ", "notice of Inspect with", substring: true);
+            var inspected = await WaitForAsync(() => EditorTextNormalized(window) is { } t && t.Contains(" msaa::", StringComparison.Ordinal) ? t : null,
+                TimeSpan.FromSeconds(20), "generated msaa selector after Inspect with");
+            Assert.StartsWith("window[", inspected, StringComparison.Ordinal);
+            Invoke(await WaitForButtonAsync(window, "Validate"));
+            await WaitForTextAsync(window, "1 match", "validation of the inspected element's selector", substring: true);
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+
+            StopRealDaemon();
+        }
+    }
+
+    private static async Task SetEditorTextAsync(Window window, string text)
+    {
+        var editor = EditorElement(window);
+        // Focus first: in the editor's shadow root, Chromium applies a UIA SetValue only to the focused contenteditable.
+        editor.Focus();
+        editor.Patterns.Value.Pattern.SetValue(text);
+        await WaitForEditorTextAsync(window, text);
+    }
+
+    /// <summary>The element's own name or one of its descendants has exactly <paramref name="text"/> (a badge span).</summary>
+    private static bool HasText(AutomationElement element, string text) =>
+        element.Name.Split(' ').Contains(text) || element.FindFirstDescendant(cf => cf.ByName(text)) is not null;
+
     /// <summary>Selects an option of the panel's operator <c>&lt;select&gt;</c> through UIA (expand, select the item).</summary>
     private static void SelectOperator(Window window, string key, string symbol) => SelectOption(window, $"Operator for {key}", symbol);
 

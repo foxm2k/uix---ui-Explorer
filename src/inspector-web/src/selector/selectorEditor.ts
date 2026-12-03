@@ -185,6 +185,8 @@ export class SelectorEditor {
   private generateAbort: AbortController | undefined;
   private anchorAbort: AbortController | undefined;
   private pendingBuild: Promise<void> | undefined;
+  /** Values an `exists` operator replaced (`elementId|segment|key`), restored when the operator changes back. */
+  private readonly stashedValues = new Map<string, string>();
 
   constructor(request: UixRequest) {
     this.request = request;
@@ -227,6 +229,7 @@ export class SelectorEditor {
   /** Shows a generated selector (from `picker.picked` or `selector.generate`): text and panel in sync. */
   load(target: EditorTarget, generated: Pick<SelectorGenerateResult, 'text' | 'unique' | 'alternatives' | 'model'>): void {
     this.abortAll();
+    this.stashedValues.clear();
     const last = generated.model.segments.length - 1;
     this.state = {
       text: generated.text,
@@ -343,12 +346,30 @@ export class SelectorEditor {
   /**
    * Changing the operator, value, case flag or threshold uses the attribute (and its segment). Leaving `~=` drops the
    * threshold (it only belongs to `fuzzy`); switching to `~=` starts with the default (no threshold, 0.8).
+   * `exists` (presence filter `[key]`, SPEC-PHASE3 §5.3) has `value: ""` and no case flag; the value it replaced is kept
+   * aside and comes back when another operator is chosen again.
    */
   setOperator(index: number, key: string, op: FilterOp): void {
+    const segment = this.state.model?.model.segments[index];
+    const current = segment?.attributes.find((a) => a.key === key);
+    if (!segment || !current || current.op === op) {
+      return;
+    }
+    const stashKey = `${segment.elementId}|${String(index)}|${key}`;
+    if (op === 'exists' && current.value !== '') {
+      this.stashedValues.set(stashKey, current.value);
+    }
+    const restored = current.op === 'exists' && current.value === '' ? this.stashedValues.get(stashKey) : undefined;
     this.editAttribute(index, key, (a) => {
       const next: ModelAttribute = { ...a, op, included: true };
       if (op !== 'fuzzy') {
         delete next.threshold;
+      }
+      if (op === 'exists') {
+        next.value = '';
+        next.caseInsensitive = false;
+      } else if (restored !== undefined) {
+        next.value = restored;
       }
       return next;
     }, true);
@@ -370,11 +391,16 @@ export class SelectorEditor {
     }, true);
   }
 
+  /** A value for an `exists` attribute turns it into `=` (a presence filter has no value). */
   setValue(index: number, key: string, value: string): void {
-    this.editAttribute(index, key, (a) => ({ ...a, value, included: true }), true);
+    this.editAttribute(index, key, (a) => ({ ...a, value, op: a.op === 'exists' ? 'eq' : a.op, included: true }), true);
   }
 
+  /** Ignored for `exists` (` i` is not allowed after a presence filter). */
   setCaseInsensitive(index: number, key: string, caseInsensitive: boolean): void {
+    if (this.state.model?.model.segments[index]?.attributes.find((a) => a.key === key)?.op === 'exists') {
+      return;
+    }
     this.editAttribute(index, key, (a) => ({ ...a, caseInsensitive, included: true }), true);
   }
 

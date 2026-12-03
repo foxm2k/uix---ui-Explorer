@@ -23,7 +23,7 @@ describe('StatusPanel', () => {
     expect(html).toContain('v1');
     expect(html).toContain('WebView2 bridge');
     expect(html).toContain('daemon started by the Inspector');
-    expect(html).toContain('<li class="chip">uia</li>');
+    expect(html).toMatch(/<li class="chip"[^>]*>uia<\/li>/);
     expect(html).toContain('<li class="chip">generator</li>');
     expect(html).not.toContain('Reconnect');
   });

@@ -1,6 +1,7 @@
 /**
  * Lexical highlighting of the selector language (SPEC §5.1; v2: `~=` with an optional threshold and the spatial pseudo-classes
- * `:right-of(…)` etc. with a nested anchor selector, SPEC-PHASE2 §4.1) for the editor. Purely visual and deliberately lenient:
+ * `:right-of(…)` etc. with a nested anchor selector, SPEC-PHASE2 §4.1; v3: `tech::` switches mid-selector, dotted namespace keys
+ * such as `attr.data-testid` and the presence filter `[key]`, SPEC-PHASE3 §4.1) for the editor. Purely visual and deliberately lenient:
  * it never rejects input (half-typed selectors still colour sensibly), and it knows no vocabulary – roles and keys are
  * open strings (CLAUDE.md invariant 2). Syntax and semantics come from the daemon (`selector.parse`).
  */
@@ -12,7 +13,8 @@ export type SelectorTokenType =
   | 'wildcard' // `*` as role
   | 'combinator' // `>` or `>>`
   | 'bracket' // `[` `]`
-  | 'key' // `aid` (dotted names included: `attr.data-testid`)
+  | 'namespace' // `attr.` of a dotted key `attr.data-testid` (namespace plus the dot, SPEC-PHASE3 §4.3)
+  | 'key' // `aid`, or the rest of a dotted key after its namespace (`data-testid`); alone in `[key]` it is a presence filter
   | 'operator' // `=` `!=` `=~` `*=` `^=` `$=` `~=`
   | 'string' // `"…"` including the quotes (an unterminated string runs to the end)
   | 'escape' // `\"` or `\\` inside a string (sub-range of a string token)
@@ -177,9 +179,17 @@ export function tokenizeSelector(text: string): SelectorToken[] {
         const end = readIdent(i, true);
         if (afterString && end - i === 1 && (c === 'i' || c === 'I')) {
           push('flag', i, end);
-        } else {
-          push(expectKey ? 'key' : 'invalid', i, end);
+        } else if (expectKey) {
+          const dot = text.indexOf('.', i);
+          if (dot > i && dot < end) {
+            push('namespace', i, dot + 1);
+            push('key', dot + 1, end);
+          } else {
+            push('key', i, end);
+          }
           expectKey = false;
+        } else {
+          push('invalid', i, end);
         }
         afterString = false;
         i = end;

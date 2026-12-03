@@ -323,7 +323,7 @@ public sealed class CdpDriver : IDriver, IAsyncDisposable
 
             for (var attempt = 0; attempt < 2; attempt++)
             {
-                var snapshot = await browser.SnapshotAsync(page, attempt > 0 ? TimeSpan.Zero : CdpBrowser.SnapshotLifetime, cancellationToken).ConfigureAwait(false);
+                var snapshot = await browser.SnapshotAsync(page, attempt > 0 ? TimeSpan.Zero : CdpBrowser.SnapshotLifetime, cancellationToken, refreshAhead: true).ConfigureAwait(false);
                 if (await browser.HitTestAsync(snapshot, x, y, cancellationToken).ConfigureAwait(false) is { } dom)
                 {
                     await browser.LoadAccessibilityAsync([dom], cancellationToken).ConfigureAwait(false);
