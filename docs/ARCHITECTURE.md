@@ -1,5 +1,5 @@
 # Architektur – Uix
-Status: v1.4 · 2026-12-03 · Phase 2 und 3 umgesetzt, Phase 4 läuft (S19 und S20 umgesetzt, S21–S23 geplant) · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`,
+Status: v1.4 · 2026-12-03 · Phase 2 und 3 umgesetzt, Phase 4 läuft (S19 und S20 umgesetzt, S21a/S21b–S23 geplant) · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`,
 `docs/SPEC-PHASE3.md` und `docs/SPEC-PHASE4.md` (das *Was*) um das *Wie*
 
 ## 1. Überblick
@@ -480,7 +480,8 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S18 Multi-Tech-Inspector & Abschluss** | Badges, „Inspect with …“, `attr.*`/`exists` im Panel, CDP-Alternative im Generator, MCP-Hilfe, Python, Phase-3-AKs | Vitest, Inspector-Desktop, MCP- und Python-Tests; AK-X1 |
 | ✅ | **S19 Sicherheit, Auto-Wait, Protokoll (Phase 4)** | `ActionPolicy` (config/CLI), `ActionGuard` (Default-Deny, Client-/Ziel-IL, `blocked`/`guarded`, Allowlist ∩ `processScope`, sensible Eingabe, Chords), `ActionAudit` mit Redaction, `ActionWaiter` + `KeyChordParser` in Core (test-first), `action.*`-DTOs, Capability `actions`, `hello.actionPolicy`, Fehlercodes -32009…-32012, Schema-Export TS + Python, `ActionService` mit `FakeActionDriver`, UIA-Zustandslesen für `dryRun`, `uix daemon --allow-actions/--allow-process/--policy/--replace/--exit-with/--pipe` | Core-, Daemon-, Contract-Tests, Desktop-`dryRun` gegen WPF; AK-G1…G3, AK-W1 (Fake) |
 | ✅ | **S20 UIA-Aktionen & Win32-Input** | UIA-Patterns auf Action-Workern, `InputInjector`/`KeyboardMap`/`ForegroundControl`/`UserInputWatch`, Moduswahl, UIPI, Cursor-Restore, Flash; TestApps mit Action-Log, verzögerten/bewegten/verdeckten Elementen, PasswordBox, ComboBox, Modaldialog | Desktop (semantisch), `Category=Input` mit `UIX_TEST_INPUT=1`; AK-U1, AK-H1, AK-W1 |
-| ⬜ | **S21 Multi-Tech-Aktionen** (ggf. S21a CDP, S21b MSAA + Java) | CDP-Aktionsstufe mit Freigabe und Funktionskatalog, MSAA `accDoDefaultAction`/`accSelect`/`put_accValue`, JAB-Aktionen hinter `IJabApi`; Action-Logs in Web-, MSAA- und Swing-TestApp | Fake-Browser/FakeJab/Desktop; AK-C4, AK-MS2, AK-J3 |
+| ⬜ | **S21a CDP-Aktionen** | CDP-Aktionsstufe mit `CdpActionGrant` und Funktionskatalog `CdpActionFunctions`, Zustände (`visible`/`enabled`/`editable`/`sensitive`, `receivesEvents` per `DOM.getNodeForLocation`), `Input.*`, `insertText`, `selectOption`, `DOM.focus`; Action-Log in der Web-TestApp | Fake-Browser (inkl. Read-only-Beweis), Edge-Desktop mit privater Pipe; AK-C4 |
+| ⬜ | **S21b MSAA- und Java-Aktionen** | MSAA `accDoDefaultAction`/`accSelect`/`put_accValue` auf der STA-Lane, JAB-Aktionen hinter `IJabApi`; Action-Logs in MSAA- und Swing-TestApp | FakeJab/Desktop; AK-MS2, AK-J3 |
 | ⬜ | **S22 CLI, Python, MCP** | `uix click/type/send-keys/invoke/select/focus`, Python-Ergonomie und Exceptions, `uix.pytest`-Fixture, `uix mcp --allow-actions` mit `processScope` | CLI-, Python-, MCP-Tests; AK-P3, AK-MC1 |
 | ⬜ | **S23 Inspector-Sandbox & Abschluss** | „Test Action“-Leiste mit Dry-Run, Read-only-Status, Cross-Tech-Akzeptanz, Review, Doku | Vitest, Inspector-Desktop; AK-I1, AK-T3 |
 
@@ -500,7 +501,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   Endtest von Phase 1–3 findet gesammelt am Ende statt.
 
 ### Plan Phase 4 (Stand 2026-12-03)
-- **Was:** `docs/SPEC-PHASE4.md` (verbindlich). Reihenfolge S19 → S20 → S21 (ggf. S21a/S21b) → S22 → S23; vor S19 die Wegwerf-Probes
+- **Was:** `docs/SPEC-PHASE4.md` (verbindlich). Reihenfolge S19 → S20 → S21a (CDP) → S21b (MSAA + Java) → S22 → S23; vor S19 die Wegwerf-Probes
   P1–P5 im Scratchpad (Ergebnisse §15.1).
 - **Leitplanken:** `protocolVersion` bleibt 1 (Capability `actions`, `hello.actionPolicy`, Fehlercodes -32009…-32012). Default-Deny:
   Autostart und Standard-Daemon bleiben read-only, die Policy steht nur beim Start fest. Höchstens eine Ausführung pro Aufruf, nie bei
@@ -537,7 +538,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
      `MsaaReadOnlyContractTests` erweitern), JAB-Aktionen; `IActionExecutors.Semantic(tech)` und `HardwareExecutor` (Zustandsleser pro
      Tech, `IActionTargetControl` pro Tech) sind darauf vorbereitet.
   3. Python-`repr` der generierten `TypeParams` enthält weiterhin den Text (S22).
-  4. Zwei kleine Abweichungen von SPEC-PHASE4 §6.1/§5.9 (§15.3 „Bewusste Abweichungen“) – bestätigen oder SPEC anpassen.
+  4. ~~Zwei kleine Abweichungen von SPEC-PHASE4 §6.1/§5.9~~ – vom User bestätigt, SPEC-PHASE4 v0.5 entsprechend angepasst.
 
 ### Übergabe (Stand nach S19 · 2026-12-03)
 - **Stand:** S19 (Sicherheitsmodell, Auto-Wait, Protokoll; `docs/SPEC-PHASE4.md` §3, §4, §5.8, §7, AK-G1…G3, AK-W1 gegen Fakes) ist
@@ -1681,7 +1682,7 @@ Hardware-Teile nur gegen eigene Testfenster, mit Idle-Prüfung und Low-Level-Hoo
   `IsSelected`) macht nie einen Fehler, sondern `verified: null`; die MSAA-Default-Aktion prüft Objekt und Default-Aktion **vor**
   `DispatchGate.Begin` (fehlt sie → `NotActionable unsupported`, nichts ausgeführt). Test-Daemons in Desktop-Tests ohne
   `Category=Input` laufen mit `--no-hardware` (Hardware nur für `dryRun`-Fälle per `StartWithHardwareAsync`).
-- **Bewusste Abweichungen (zur Klärung, siehe Übergabe):** (1) SPEC §6.1: Meldet UIA beim Dispatch `ElementNotEnabled` bzw.
+- **Abweichungen von SPEC v0.4 (vom User bestätigt, in SPEC-PHASE4 v0.5 §5.9/§6.1 übernommen):** (1) SPEC §6.1: Meldet UIA beim Dispatch `ElementNotEnabled` bzw.
   `ElementNotAvailable`, kommt sofort `NotActionable notEnabled` bzw. `ElementStale` – kein erneutes Warten/Auflösen im Ausführer (der
   Waiter hat unmittelbar davor „aktiviert“/„vorhanden“ festgestellt; ein Retry nach begonnenem Dispatch widerspräche Invariante 17).
   (2) SPEC §5.9 „Vordergrund vor dem Klick“: Für Zeigeraktionen ersetzt der Hit-Test (Wurzelfenster unter dem Punkt gehört dem

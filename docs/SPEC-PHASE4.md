@@ -1,5 +1,5 @@
 # SPEC – Uix Phase 4 (Aktionen, Auto-Waiting, Sicherheitsmodell)
-Status: v0.4 · 2026-12-03 · Planung freigegeben, Probes P1–P5 eingearbeitet (D1 Vordergrund, D2 Moduswahl), S19 und S20 umgesetzt (AK-U1 präzisiert), S21–S23 offen · verbindlich für Phase 4, ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`
+Status: v0.5 · 2026-12-03 · Planung freigegeben, Probes P1–P5 eingearbeitet (D1 Vordergrund, D2 Moduswahl), S19 und S20 umgesetzt (AK-U1 präzisiert, §5.9/§6.1 an S20 angeglichen), S21 geteilt in S21a (CDP) und S21b (MSAA + Java), S21a–S23 offen · verbindlich für Phase 4, ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`
 und `docs/SPEC-PHASE3.md`. Bei Widerspruch gilt für Phase-4-Themen dieses Dokument; alles, was hier nicht geändert wird, gilt unverändert
 aus den drei anderen.
 
@@ -8,7 +8,8 @@ aus den drei anderen.
 |----|---------|-------|
 | F18 | **Sicherheitsmodell, Auto-Waiting und Protokoll:** `ActionGuard` mit Default-Deny, Policy, geschützten Prozessen, Integritätsregeln, Audit-Log mit Redaction, `dryRun`; treiberneutrale Auto-Waiting-Engine in `Uix.Core`; `action.*`-Methoden, `IActionableDriver`, `FakeActionDriver`; `dryRun` gegen echtes UIA | S19 |
 | F19 | **UIA-Aktionen und Win32-Hardware-Input:** semantische UIA-Patterns ohne Mausbewegung, `SendInput` für Klick, Text und Tastenkombinationen, Moduswahl, UIPI-Erkennung, interaktive TestApps | S20 |
-| F20 | **Multi-Tech-Aktionen:** CDP (zweistufige Allowlist), MSAA/IA2, Java Access Bridge | S21 (bei Bedarf S21a CDP, S21b MSAA + Java) |
+| F20a | **CDP-Aktionen:** zweistufige Allowlist mit `CdpActionGrant` und Funktionskatalog, Zustände, `Input.*`, `insertText`, `selectOption` | S21a |
+| F20b | **MSAA/IA2- und Java-Aktionen:** `accDoDefaultAction`/`accSelect`/`put_accValue`, JAB-Aktionen hinter `IJabApi` | S21b |
 | F21 | **CLI, Python, MCP:** `uix click/type/send-keys/invoke/select/focus`, ergonomische Python-Methoden und Exceptions, MCP-Action-Tools nur mit Opt-in | S22 |
 | F22 | **Inspector-Sandbox und Abschluss:** „Test Action“ mit Dry-Run-Vorschau, Cross-Tech-Akzeptanz, Review, Doku-Abgleich | S23 |
 
@@ -366,8 +367,12 @@ Bei CDP gilt der Weg über `Input.*` als **semantisch** (keine OS-Maus, kein Vor
   `n = ⌈(x − vx) · 65536 / w⌉` bzw. `⌈(y − vy) · 65536 / h⌉` (virtueller Bildschirm `vx, vy, w, h`; Windows rechnet
   `⌊n · w / 65536⌋` zurück); nach dem Batch per `GetCursorPos` geprüft (Abweichung → Warnung im Log).
 - **Klick:** Bewegen, Down und Up (bei Doppelklick zweimal) in **einem** `SendInput`-Batch (Windows mischt keine anderen Eingaben
-  dazwischen). Unmittelbar davor: Vordergrund-, `receivesEvents`- und `stable`-Prüfung; danach: Vordergrund noch beim Zielprozess.
-  Danach wird der Cursor zurückgesetzt (`restoreCursor`, Default an).
+  dazwischen). Unmittelbar davor: `stable`-, Sichtbarkeits- und `receivesEvents`-Prüfung (Hit-Test: das Wurzelfenster unter dem
+  Punkt gehört dem Zielprozess, und der Hit-Test des Treibers trifft das Ziel oder einen Nachfahren). Für Zeigeraktionen ersetzt
+  dieser Hit-Test die Vordergrundprüfung: Ein Klick darf ein **unverdecktes Hintergrundfenster** treffen und holt es dabei nach vorn
+  (Probe P3); liegt der Zielprozess danach nicht im Vordergrund, kommt die Warnung `ForegroundChanged`. Nur Tastatur-Batches
+  (`type` per Hardware, `sendKeys`) verlangen den Zielprozess im Vordergrund (D1, vor jedem Batch erneut geprüft). Danach wird der
+  Cursor zurückgesetzt (`restoreCursor`, Default an).
 - **Nutzereingabe:** Während einer Hardware-Aktion beobachtet ein Low-Level-Hook physische (nicht injizierte) Eingaben. Kommt eine,
   werden ausstehende Batches verworfen, alle gedrückten Tasten losgelassen und `ActionFailed userInput` gemeldet. Der Zeitstempel der
   letzten physischen Eingabe kommt aus diesem Hook – `GetLastInputInfo` zählt auch injizierte Eingaben (Probe P3).
@@ -387,10 +392,13 @@ Bei CDP gilt der Weg über `Input.*` als **semantisch** (keine OS-Maus, kein Vor
   leer ist (sonst Hardware bzw. `unsupported`). Die MSAA-Aufrufe liegen im Aktions-Ausführer, nicht im Lesepfad des UIA-Treibers.
 - Zustände: `IsEnabled`, `IsOffscreen`, `BoundingRectangle`, `IsKeyboardFocusable`, `HasKeyboardFocus`, `IsPassword`, unterstützte
   Patterns, `Value.IsReadOnly`, `ExpandCollapse.State` in **einem** CacheRequest (S19 für `dryRun`).
-- Fehler: `E_ACCESSDENIED` → `AccessDenied`, `ElementNotEnabled` → `NotActionable notEnabled` (wenn noch Zeit: weiter warten),
-  `ElementNotAvailable` → `ElementStale` bzw. bei Selektoren: neu auflösen (vor dem Dispatch).
+- Fehler: `E_ACCESSDENIED` → `AccessDenied`. Meldet UIA erst im Ausführer `ElementNotEnabled` bzw. `ElementNotAvailable`, kommt
+  sofort `NotActionable notEnabled` bzw. `ElementStale` – der Ausführer wartet **nicht** erneut und löst nicht neu auf: Der Waiter
+  hat unmittelbar davor „aktiviert“/„vorhanden“ festgestellt, und ein Retry nach begonnener Ausführung widerspräche Invariante 17.
+  Vor dem Dispatch gilt unverändert §4 (nicht aktiviert → weiter warten, veraltetes Selektor-Ziel → in der nächsten Runde neu
+  auflösen).
 
-### 6.2 CDP (S21)
+### 6.2 CDP (S21a)
 - **Zweistufige Allowlist** (Invariante 13): Die Lese-Allowlist aus SPEC-PHASE3 §6 bleibt unverändert. Zusätzlich gibt es eine
   **Aktions-Stufe**, die eine Verbindung nur mit einer Freigabe (`CdpActionGrant`) nutzen darf; die Freigabe kann nur der
   `ActionService` nach dem Guard ausstellen, und ein Daemon ohne `--allow-actions` erzeugt den Aktions-Ausführer gar nicht:
@@ -407,14 +415,14 @@ Bei CDP gilt der Weg über `Input.*` als **semantisch** (keine OS-Maus, kein Vor
 - Koordinaten: CSS-Pixel des Hauptframe-Viewports (Rückrechnung aus den physischen Rechtecken bzw. `DOM.getContentQuads`), Events an
   die Session der Seite (Chromium leitet in OOPIFs weiter). Die Seite muss sichtbar sein (`visible`).
 
-### 6.3 MSAA/IA2 (S21)
+### 6.3 MSAA/IA2 (S21b)
 - `accDoDefaultAction`, `accSelect`, `put_accValue` auf der STA-Lane des Prozesses, nur über `MsaaActions` mit Freigabe; die
   Lesepfade bleiben unverändert (Vertragstest aus S16 bleibt für sie bestehen). Wie bei UIA: nach 1 s `dispatched: true`; die Lane
   bleibt bis zur Rückkehr belegt (ihre Elemente werden ggf. über den Strukturpfad neu aufgelöst).
 - `E_NOTIMPL`/`DISP_E_MEMBERNOTFOUND` → `auto` nimmt Hardware (vor dem Dispatch erkannt über `get_accDefaultAction` bzw. Zustände),
   sonst `NotActionable unsupported`.
 
-### 6.4 Java Access Bridge (S21)
+### 6.4 Java Access Bridge (S21b)
 - `doAccessibleActions` (Default-Aktion), `setTextContents`, `requestFocus`, `addAccessibleSelectionFromContext`,
   `clearAccessibleSelectionFromContext` über `IJabApi` auf dem Aufruf-Thread mit 1-s-Wächter. Ein Aufruf, der länger braucht (z. B.
   weil die Aktion einen modalen Dialog öffnet), ergibt `dispatched: true` mit `TargetBusy`; die Bridge gilt bis zur Rückkehr als
@@ -524,10 +532,10 @@ uix daemon --allow-actions --allow-process EXE… [--policy DATEI] [--no-hardwar
   und die Lane bleibt lesbar.
 - **AK-H1 Hardware (S20, `UIX_TEST_INPUT=1`):** Klick, Doppel- und Rechtsklick mit Modifiern, Unicode-`type` (`äöü ß € 😀`) und Chords,
   geprüft über das Action-Log der TestApp; danach ist keine Taste gedrückt und der Cursor zurückgesetzt; physische Eingabe bricht ab.
-- **AK-C4 CDP (S21):** click/type/select/focus/sendKeys auf der Web-TestApp inklusive Shadow-DOM und OOPIF; ein read-only-Daemon
+- **AK-C4 CDP (S21a):** click/type/select/focus/sendKeys auf der Web-TestApp inklusive Shadow-DOM und OOPIF; ein read-only-Daemon
   schickt gegen den Fake-Browser kein Aktions-Kommando; der Funktionskatalog ist wortgleich.
-- **AK-MS2 MSAA (S21):** Default-Aktion, Auswahl und Wert auf der MSAA-TestApp; Hardware-Fallback bei `E_NOTIMPL`.
-- **AK-J3 Java (S21):** Default-Aktion, Text, Auswahl und Fokus auf der Swing-TestApp; Aktion mit modalem Dialog → `dispatched: true`,
+- **AK-MS2 MSAA (S21b):** Default-Aktion, Auswahl und Wert auf der MSAA-TestApp; Hardware-Fallback bei `E_NOTIMPL`.
+- **AK-J3 Java (S21b):** Default-Aktion, Text, Auswahl und Fokus auf der Swing-TestApp; Aktion mit modalem Dialog → `dispatched: true`,
   Bridge danach wieder nutzbar.
 - **AK-P3 Python (S22):** pytest-E2E mit Aktionen und typisierten Exceptions; kein Text in Exceptions.
 - **AK-MC1 MCP (S22):** Opt-in, Schnittmenge per `processScope`, read-only-Daemon → `isError` mit Hinweis.
@@ -551,7 +559,7 @@ uix daemon --allow-actions --allow-process EXE… [--policy DATEI] [--no-hardwar
 - Daemons mit Aktionen laufen in Tests nur auf einer privaten Pipe mit `--exit-with <testhost-pid>`.
 
 ## 15. Definition of Done Phase 4
-Alle Slices S19–S23 umgesetzt, AK-G1 … AK-T3 automatisiert abgesichert, soweit möglich (Hardware-Tests mit `UIX_TEST_INPUT=1` einmal
+Alle Slices S19–S23 (mit S21a/S21b) umgesetzt, AK-G1 … AK-T3 automatisiert abgesichert, soweit möglich (Hardware-Tests mit `UIX_TEST_INPUT=1` einmal
 pro Slice nach Ankündigung); Unit-, Contract-, Desktop- und CLI-Tests grün; rein visuelle bzw. umgebungsabhängige Prüfungen (UIPI mit
 einer erhöhten App, Multi-Monitor/DPI für Hardware-Klicks) in `docs/manual-tests.md`; SPEC-PHASE4, ARCHITECTURE und CLAUDE.md entsprechen
 dem Code.
