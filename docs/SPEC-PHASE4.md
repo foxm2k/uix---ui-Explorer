@@ -13,7 +13,8 @@ aus den drei anderen.
 | F21 | **CLI, Python, MCP:** `uix click/type/send-keys/invoke/select/focus`, ergonomische Python-Methoden und Exceptions, MCP-Action-Tools nur mit Opt-in | S22 |
 | F22 | **Inspector-Sandbox und Abschluss:** „Test Action“ mit Dry-Run-Vorschau, Cross-Tech-Akzeptanz, Review, Doku-Abgleich | S23 |
 
-**Out of scope Phase 4:** Makro-Recorder, Drag-and-Drop, globale Hotkey-Trigger, Browser-Navigation (`Page.navigate`), UIA-Events/
+**Out of scope Phase 4:** Makro-Recorder (ab Phase 5 nur als Aufnahme + Code-Export, ohne Ablaufformat und Replay im Daemon:
+`docs/SPEC-PHASE5.md` §6), Drag-and-Drop, globale Hotkey-Trigger, Browser-Navigation (`Page.navigate`), UIA-Events/
 Auto-Refresh, Starten von Prozessen durch Uix, benannte Java-/MSAA-Aktionen außer der Default-Aktion, eine Option `force` (Prüfungen
 überspringen), Locator-Objekte im Python-Client, eine Ablaufzeit der Freischaltung (`--actions-ttl`), Aktionen ohne Ziel (z. B.
 `sendKeys` an „das, was gerade fokussiert ist“).

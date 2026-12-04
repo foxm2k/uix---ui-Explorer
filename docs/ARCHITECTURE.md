@@ -1,6 +1,7 @@
 # Architektur – Uix
-Status: v1.8 · 2026-12-04 · Phase 2, 3 und 4 (S19–S23) automatisiert umgesetzt, offen ist der gesammelte manuelle Endtest · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`,
-`docs/SPEC-PHASE3.md` und `docs/SPEC-PHASE4.md` (das *Was*) um das *Wie*
+Status: v1.9 · 2026-12-04 · Phase 2, 3 und 4 (S19–S23) automatisiert umgesetzt, offen ist der gesammelte manuelle Endtest; Phase 5
+(S24–S27) geplant · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`, `docs/SPEC-PHASE3.md`, `docs/SPEC-PHASE4.md` und `docs/SPEC-PHASE5.md`
+(das *Was*) um das *Wie*
 
 ## 1. Überblick
 
@@ -17,6 +18,8 @@ Status: v1.8 · 2026-12-04 · Phase 2, 3 und 4 (S19–S23) automatisiert umgeset
                   │  Driver-Router (ab S14): Claims, Stitching     │
                   │   uia → FlaUI UIA3/UIA2 (Host)                 │ ← UIA-Worker-Pool (pro Prozess)
                   │   cdp · msaa · java (Fremdtreiber, ab S15–S17) │ ← eigene Thread-Modelle (§6.4)
+                  │   ocr (Opt-in, ab S25)                         │ ← OCR-Worker (§6.4)
+                  │  Tree-Events (ab S24) · Recorder (ab S27)      │ ← Event-Pipeline §6.6, Recorder §6.7
                   │  Platform: Overlay · LL-Hooks · DPI            │ ← Win32-UI-Thread
                   └────────────────────────────────────────────────┘
 ```
@@ -93,6 +96,14 @@ TestApp `Uix.TestApp.Msaa` (rohes Win32-Fenster mit eigenem `IAccessible`/IA2 pe
 `tests/Shared/Core` (veränderlicher Zustand, manuelle Uhr); ab S20 ein aufzeichnender `IHardwarePlatform`-Fake in
 `HardwareExecutorTests` (Batches, gedrückte Tasten, Cursor, Vordergrund, Textfeld).
 
+**Ab S24 (Phase 5, `docs/SPEC-PHASE5.md`, §16):** `Uix.Daemon/Events` (Watch-Sets, Debouncer, Diff, Storm-Schutz; plattformneutral)
+mit UIA-Event-Quelle im UIA-Treiber (`UiaEventSource`, Registrierung auf der Lane). **Ab S25:** `Uix.Driver.Ocr` (net10.0-windows,
+nur `Core` + `Platform.Windows`, schmale WinRT-ABI-Interop als `[GeneratedComInterface]` in `Interop/`, `IOcrEngine` mit
+`FakeOcrEngine` für Tests), im Daemon `Windows/OcrInspectionDriver`; Canvas-Fläche in der WinForms-TestApp. **Ab S26:**
+`Uix.Daemon/Snapshot` (Verdichtung, Textformat) und Set-of-Mark-Rendering mit eigener Bitmap-Ziffernschrift in
+`Uix.Platform.Windows/Imaging`. **Ab S27:** `Uix.Daemon/Recorder` (Sitzung, Bündelung, Zielauflösung), Recorder-Hooks in
+`Uix.Platform.Windows/Input`, zustandsloser Code-Export in `Uix.Core/Codegen`.
+
 **Abhängigkeitsrichtung:** `Core` ← `Driver.Uia` ← `Daemon`; `Driver.Uia` → `Platform.Windows` (Prozessnamen, Geometrie) und
 `Daemon` → `Platform.Windows` (Overlay, Hooks); `Protocol` wird von `Daemon` und `Client` genutzt.
 `Cli` hostet `Daemon` (Subcommand `daemon`) und nutzt `Client` für alle anderen Befehle. `Inspector` und `Mcp` hängen nur an
@@ -122,6 +133,10 @@ TestApp `Uix.TestApp.Msaa` (rohes Win32-Fenster mit eigenem `IAccessible`/IA2 pe
 | Moduswahl (ab S19) | `auto` entscheidet **vor** dem Dispatch (semantisch, sonst Hardware); höchstens eine Ausführung, kein Retry | Ein zweiter Versuch könnte doppelt auslösen (z. B. zweimal „Senden“) |
 | Hardware-Input (ab S20) | `SendInput` auf eigenem Thread, daemonweit serialisiert, ein Batch pro Klick, Abbruch bei physischer Eingabe | Eine Maus, eine Tastatur; Nutzer behält die Kontrolle |
 | CDP-Aktionen (ab S21) | Zweite Allowlist-Stufe nur mit Freigabe des Guards; `Runtime.callFunctionOn` nur mit festem Funktionskatalog | Read-only-Garantie bleibt prüfbar, keine freie JS-Ausführung |
+| Tree-Events (ab S24) | Events nur als Auslöser, Diff entscheidet; Watch-Set pro Verbindung, Debounce pro Fenster, Storm-Modus mit Polling; Fremdtreiber und UIA2 per Polling | Keine Leer-Events, begrenzte Last, ein Mechanismus für alle Treiber |
+| OCR (ab S25) | `Windows.Media.Ocr` über eigene schmale WinRT-ABI-Interop (`[GeneratedComInterface]`, `RoGetActivationFactory`, `HSTRING` per CsWin32) statt Windows-SDK-TFM | Kein TFM-Wechsel in 11 Projekten, keine +25 MB Projektion, keine Windows-SDK-Lizenz; dokumentierte Ausnahme wie IA2 |
+| KI-Vision (ab S26) | Snapshot-IDs = `e:N` der Registry, nur für interaktive Knoten; Set-of-Mark-Beschriftung = Zahl aus `e:N`, eigene Ziffernschrift nach dem Verkleinern | Ein Nummernraum (keine Verwechslung „Marke 12“ vs. `e:12`), direkt in `action.*` nutzbar, keine Abhängigkeit |
+| Recorder (ab S27) | Aufnahme + Code-Export ohne Ablaufformat; Text aus dem Feldwert beim Fokuswechsel statt aus Tastenanschlägen; Ausschluss über `PickerBusy` | Kein Keylogger, korrekt bei IME/Einfügen, Passwörter nie im Puffer |
 | Java Access Bridge (ab S17) | `WindowsAccessBridge-64.dll` zur Laufzeit per `NativeLibrary` + Funktionszeiger (dokumentierte Ausnahme von „nur CsWin32“), eigener Message-Loop-Thread hinter `IJabApi` | Nicht in den Win32-Metadaten; DLL wird nicht ausgeliefert; Auslagerung in einen Helper-Prozess bleibt ohne Umbau möglich |
 
 ## 4. Selector-Engine (`Uix.Core`)
@@ -389,6 +404,9 @@ mit derselben Hash-Kopfzeile; `--check` und `PythonClientContractTests` decken a
 | MSAA/IA2 (S16) | eigener `WorkerPool<MsaaContext>` mit STA-Lanes pro Prozess und Message-Pump (`MsgWaitForMultipleObjectsEx`), getrennt von den UIA-Lanes; Desktop-Lane nur bei Bedarf; `WM_NULL`-Probe (250 ms) vor jedem Aufruf | Watchdog (5 s, Suchen 15 s, Hit-Test 2 s); Objekte einer aufgegebenen Lane sind veraltet und werden über den Strukturpfad neu aufgelöst; `keepAlive`: kein Idle-Cleanup/Verdrängen, solange die Lane gebundene Referenzen hält | `MsaaHandle` (Prozess, Strukturpfad, Identität) mit optional gebundener `IAccessible`-Referenz im `MsaaContext` der Lane; Freigabe wird eingereiht und auf der eigenen Lane ausgeführt |
 | Java (S17) | Pump-Thread (`Win32UiThread` „Uix.JabPump“) nur für `Windows_run` und Nachrichten; **ein** Aufruf-Thread („Uix.JabCalls“) mit Job-Queue für alle anderen Aufrufe und alle Freigaben (die DLL serialisiert ohnehin global, §14.3) | Watchdog: ein nativer Aufruf > 1 s macht die Bridge „busy“ – wartende und neue Java-Aufrufe schlagen sofort mit `Timeout` fehl, bis er zurückkehrt; Aufruf-Limits 5 s (Suchen 15 s, Hit-Test 1 s) | `JavaHandle` → kanonisches `JavaObject` (`JOBJECT64` + `vmID`) der `JavaObjectTable`; Registry pinnt per `Retain`/`Release`, freigegeben wird nur auf dem Aufruf-Thread zwischen zwei Jobs (§14.6) |
 
+| UIA-Events (S24) | Registrieren/Abmelden auf der Lane des Zielprozesses; Callbacks kommen auf UIA-eigenen Threads und schreiben nur in einen Channel; Auswertung (Diff) wieder auf der Lane | Watchdog der Lane; Lanes mit Handlern sind `keepAlive`; Storm-Modus meldet die Handler eines Fensters ab | – |
+| OCR (S25) | ein OCR-Worker (höchstens ein Lauf gleichzeitig), Aufnahme per `ScreenCapture` auf einem PerMonitorV2-Thread; kein Aufruf in die Ziel-App (nur `WindowFromPoint` für die Sichtbarkeit) | Frist 5 s pro Lauf | `OcrHandle` (Host-Identität, Rechteck, Text) – reine Daten |
+
 Kein Treiber ruft auf dem Win32-UI-Thread (Overlay, Hooks) oder in einem RPC-Handler direkt in eine Ziel-App.
 
 **Aktionen (ab Phase 4, §6.5):** UIA führt semantische Aktionen auf einem eigenen MTA-Action-Worker pro Aktion aus (nicht auf der
@@ -415,6 +433,31 @@ Aufruf-Thread, CDP async; Hardware-Input auf dem Thread `Uix.Input`, daemonweit 
   `WindowsActionExecutors`, die `ActionService` nur bei `Policy.Enabled` aufruft: Ein Daemon ohne `--allow-actions` hat weder
   UIA-/MSAA-/Java-/CDP-Ausführer noch `InputInjector`/`UserInputWatch` noch eine CDP-Aktionsfreigabe (AK-G1, Vertragstest über
   `ActionHarness.FactoryCalls`).
+
+### 6.6 Event-Pipeline (ab S24, SPEC-PHASE5 §3)
+```
+ tree.watch ──► TreeWatchService (Uix.Daemon/Events): Watch-Set pro Verbindung, Pins in der Registry
+                  ├─ IEventSource pro Treiber: UIA (UiaEventSource: StructureChanged/PropertyChanged, Registrierung auf der Lane)
+                  │                            sonst PollingSource (1 Hz, nur beobachtete Knoten)
+                  ├─ Callback ──► Channel (Fenster, RuntimeId, Art, Zeit) ──► Debouncer pro Top-Level-Fenster (150 ms / max. 500 ms)
+                  │                                                         └─ Token-Bucket → Storm-Modus (Handler ab, Polling, resync)
+                  ├─ Diff: Kinder + Summary der betroffenen Knoten (≤ 50 pro Runde) gegen den letzten Stand
+                  └─ tree.changed { changes, resync? } nur an die beobachtende Verbindung; während eines Picks pausiert
+```
+Details und Probe-Ergebnisse: §16.
+
+### 6.7 Recorder-Pipeline (ab S27, SPEC-PHASE5 §6)
+```
+ recorder.start ──► RecorderService (exklusiv zu Picker und ausgeführten Aktionen → PickerBusy)
+                  ├─ RecorderInputHooks (Uix.Platform.Windows/Input, Win32-UI-Thread): lassen alles durch, ignorieren injizierte
+                  │                                                     Eingaben, schreiben nur in Channels (Invariante 4)
+                  ├─ Hover-Verfolgung (Latest-wins) + Hit-Test beim Mouse-Down über den Router; Vorfahrenkette sofort sichern
+                  ├─ Fokus-Events (S24-Infrastruktur) → Einstufung sensibel / nicht sensibel, schon beim Klick angestoßen
+                  ├─ Bündelung: click/doubleClick/rightClick, type (Feldwert beim Fokuswechsel), sendKeys (benannte Tasten)
+                  ├─ Generator-Queue (3 s pro Schritt) → recorder.step / recorder.stepUpdated an den startenden Client
+                  └─ ● REC-Overlay (WS_DISABLED, WDA_EXCLUDEFROMCAPTURE); Verbindungsende → sofort Hooks aus
+ code.export ──► Uix.Core/Codegen (zustandslos): Python · C# · PowerShell-CLI
+```
 
 ## 7. Picker-Ablauf
 
@@ -458,6 +501,12 @@ Aufruf-Thread, CDP async; Hardware-Input auf dem Thread `Uix.Input`, daemonweit 
 | Confused Deputy / UIPI (Phase 4) | Client-IL ≥ Daemon-IL, keine AppContainer-Clients, Ziel-IL ≤ min(Client, Daemon) |
 | Agent tippt in Terminal/Shell (Phase 4) | `guarded`-Stufe, Win-Taste und Shell-Chords gesperrt, MCP nur mit eigenem Opt-in und Schnittmenge |
 | Liegengebliebener Daemon mit Aktionen nach Testabsturz (Phase 4) | Tests nur auf privater Pipe mit `--exit-with <testhost-pid>` |
+| UIA-Event-Stürme (Chromium, große Listen) (Phase 5) | Events nur als Auslöser, Debounce pro Fenster, Token-Bucket → Storm-Modus mit Polling, Budget pro Auswertung, Pause während Picks; Probe P-E1 |
+| Event-Handler hängen an der Automation-Instanz der Lane (Phase 5) | Lanes mit Handlern sind `keepAlive`; Abmelden auf der Lane mit Watchdog; Zähler für Tests (AK-E3) |
+| WinRT-ABI-Interop: falscher Vtable-Slot oder IID (Phase 5) | Probe P-O1 gegen die offizielle Projektion, Contract-Test der parametrisierten IIDs, Leck-Test über viele Läufe |
+| OCR liest verdeckte/fremde Inhalte (Phase 5) | Sichtbarkeit pro Wort per `WindowFromPoint` gegen das Top-Level-Fenster des Hosts; Daemon-Overlays sind vom Bild ausgeschlossen |
+| Recorder als Keylogger, Passwörter (Phase 5) | Text aus dem Feldwert; Zeichen nur nach Einstufung „nicht sensibel“; nur an den startenden Client, nie in Logs/Dateien; `● REC`-Overlay; Verbindungsende beendet die Hooks |
+| Recorder: Ziel bei schneller Eingabe veraltet (Phase 5) | Hover-Verfolgung + Hit-Test beim Mouse-Down, Vorfahrenkette sofort sichern, Selektor danach asynchron (`unverified`) |
 
 ## 9. Umsetzung in vertikalen Slices
 Jeder Slice ist lauffähig und automatisiert getestet (Unit, Contract, Desktop, CLI). Rein visuelle Prüfungen werden in `docs/manual-tests.md`
@@ -490,6 +539,10 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S21b MSAA- und Java-Aktionen** | MSAA `accDoDefaultAction`/`accSelect`/`put_accValue` auf der STA-Lane, JAB-Aktionen hinter `IJabApi`; Action-Logs in MSAA- und Swing-TestApp | FakeJab/Desktop; AK-MS2, AK-J3 |
 | ✅ | **S22 CLI, Python, MCP** | `uix click/type/send-keys/invoke/select/focus`, Python-Ergonomie und Exceptions, `uix.pytest`-Fixture, `uix mcp --allow-actions` mit `processScope` | CLI-, Python-, MCP-Tests; AK-P3, AK-MC1 |
 | ✅ | **S23 Inspector-Sandbox & Abschluss** | „Test action“-Leiste mit getrennten Knöpfen „Dry run“/„Execute“, Read-only-Status, Abbruch, Pick-Sperre, Maskierung; Phase-4-NFR-Tests, Review, Doku | Vitest, Inspector-Desktop; AK-I1, AK-T3 |
+| ⬜ | **S24 Tree-Events & Live-Refresh (Phase 5)** | `tree.watch/unwatch`, `tree.changed`, `UiaEventSource` (Lane, `keepAlive`), Polling-Quelle, Debouncer/Diff/Storm-Schutz, Pins, Cleanup; Capability `treeWatch`; Schema-Export TS + Python, `UixClient.TreeChanged`; Inspector „Live refresh“ | Daemon-Tests mit Fake-Quelle und manueller Uhr, Desktop gegen dynamische TestApp-Bereiche, Vitest, Inspector-Desktop; AK-E1…E4 |
+| ⬜ | **S25 OCR-Treiber** | `Uix.Driver.Ocr` mit WinRT-ABI-Interop, `IOcrEngine`/`FakeOcrEngine`, Attach an UIA-Elemente mit Rechteck, `region/line/word`, Cache, Kacheln, Sichtbarkeit, Generator-Profil, Hardware-Aktionen, `guarded` RDP/VM-Clients; Canvas-Fläche in der TestApp | Fake-Tests, IID-Contract-Test, Desktop gegen die Canvas-Fläche, `Category=Input`-Klick; AK-O1…O5 |
+| ⬜ | **S26 LLM-Snapshot & Set-of-Mark** | `page.snapshot`, `page.annotatedScreenshot`, interaktive Rollen pro Treiber, Verdichtung, Textformat, Ziffernschrift, CLI `uix snapshot`/`screenshot --annotate`, Python, MCP-Tools 13/14 mit Phase-5-Baseline | Core-/Daemon-Tests, Pixeltests, MCP-Snapshot- und Präfix-Test, Desktop multi-tech; AK-V1…V4 |
+| ⬜ | **S27 Recorder & Code-Export** | `recorder.*`, `code.export`, Recorder-Hooks, Bündelung, Zielauflösung, Datenschutz, `● REC`, `Uix.Core/Codegen` (Python/C#/PowerShell), ergonomische Überladungen in `Uix.Client`, Recorder-Ansicht im Inspector; Probe P-R1 vorab | Fake-Hooks, Codegen-Snapshots + Ausführung, Inspector, `Category=Input` mit markierter Eingabe; AK-R1…R5, AK-T4 |
 
 ### Plan Phase 2 (Stand 2026-11-29)
 - **Was:** `docs/SPEC-PHASE2.md` (verbindlich). Reihenfolge S10 → S11 → S12a → S12b → S13; das Python-Paket kommt zuletzt, damit die
@@ -513,6 +566,15 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   Autostart und Standard-Daemon bleiben read-only, die Policy steht nur beim Start fest. Höchstens eine Ausführung pro Aufruf, nie bei
   Mehrdeutigkeit. Kein getippter Text in Logs/Fehlern. Hardware-Input-Tests nur mit `UIX_TEST_INPUT=1` und Ankündigung; Daemons mit
   Aktionen in Tests nur auf privater Pipe mit `--exit-with`. Keine neuen NuGet-Abhängigkeiten.
+
+### Plan Phase 5 (Stand 2026-12-04)
+- **Was:** `docs/SPEC-PHASE5.md` (verbindlich). Reihenfolge S24 → S25 → S26 → S27; vor S24/S25 die Wegwerf-Probes P-E1 (UIA-Events) und
+  P-O1 (WinRT-ABI ohne TFM), vor S27 P-R1 (Fokus-Latenz, Hooks und elevated Fenster, `ToUnicodeEx`); Ergebnisse in §16.1.
+- **Leitplanken:** `protocolVersion` bleibt 1 (Capabilities `treeWatch`, `snapshot`, `recorder`; Treiber `ocr`). Keine neuen
+  NuGet-Abhängigkeiten und kein Windows-SDK-TFM (D1: eigene WinRT-ABI-Interop; kippt P-O1 das, erst Rückfrage beim User). OCR nur
+  explizit (`ocr::`, `tech: "ocr"`). Recorder nur Aufnahme + Code-Export, Text aus dem Feldwert, nie in Logs. MCP: 14 Lese-Tools, die
+  ersten 12 byte-gleich zu Phase 3; kein Recorder/Watch über MCP. Lokal ist nur die OCR-Sprache `de-DE` installiert (Tests mit
+  lateinischer Schrift, ohne Sprache übersprungen).
 
 ### Übergabe (Stand nach S23 · Phase 4 automatisiert fertig · 2026-12-04)
 - **Stand:** S23 (Inspector-Sandbox „Test action“; `docs/SPEC-PHASE4.md` §11 v0.9, AK-I1, AK-T3) ist fertig, damit **Phase 4 (S19–S23)
@@ -2001,3 +2063,7 @@ Hardware-Teile nur gegen eigene Testfenster, mit Idle-Prüfung und Low-Level-Hoo
   (read-only bzw. `--allow-actions --allow-process Uix.TestApp.Wpf.exe --no-hardware`) und die WPF-TestApp mit Action-Log (AK-I1).
   Befund: Nach einer UIA-Aktion ist das Fenster der TestApp aktiv; Chromium übernimmt ein UIA-`SetValue` im Editor bzw. Textfeld erst,
   wenn das Inspector-Fenster wieder den Fokus hat (`window.Focus()` vor dem Edit).
+
+## 16. Phase 5 (Tree-Events, OCR, KI-Vision, Recorder; ab S24)
+### 16.1 Ergebnisse der Probes (vor S24/S25)
+*Folgt nach P-E1 und P-O1.*

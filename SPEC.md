@@ -6,7 +6,9 @@ Uix ist ein moderner UI-Explorer und Selector-Daemon. Er macht UI-Elemente belie
 inspizierbar und über robuste, textuelle Selektoren adressierbar – für Menschen (Inspector-GUI),
 Skripte (JSON-RPC) und KI-Agenten (MCP).
 
-**Dauerhaft out of scope:** Test-Runner, RPA-Orchestrator, Workflow-Designer, Recorder für Abläufe.
+**Dauerhaft out of scope:** Test-Runner, RPA-Orchestrator, Workflow-Designer, Recorder als Ablaufformat (eigenes Ablauf-/Makroformat,
+Persistenz von Aufnahmen, Replay im Daemon). Ab Phase 5 gibt es einen Aktions-Recorder nur als **Aufnahme + Code-Export** (Python,
+C#, CLI; `docs/SPEC-PHASE5.md` §6): Ausgeführt wird der exportierte Code vom Nutzer selbst.
 
 ## 2. Zielgruppen
 - Automatisierungs- und Testentwickler, die stabile Selektoren brauchen
@@ -366,10 +368,15 @@ Uix.TestApp.Wpf, Uix.TestApp.WinForms, Notepad, Rechner (UWP), Datei-Explorer, E
 ## 11. Roadmap (unverbindlich)
 - **Phase 2 (umgesetzt, verbindlich spezifiziert in `docs/SPEC-PHASE2.md`; Übernahme in dieses Dokument nach dem Endtest):** Element-Screenshots (S10), Fuzzy-Match `~=` (S11), räumliche Anker
   und `labeledby` (S12a/S12b), Python-Client-Paket `uix-client` (S13)
-- **Später (aus Phase 2 verschoben):** UIA-Events für Auto-Refresh
+- **Später (aus Phase 2 verschoben, in Phase 5 eingeplant):** UIA-Events für Auto-Refresh
 - **Phase 3:** Weitere Treiber (MSAA/IA2, Java Access Bridge, Chromium/CDP, SAP GUI Scripting), Technologie-Wechsel per `tech::` (§5.3)
-- **Phase 4 (geplant, verbindlich spezifiziert in `docs/SPEC-PHASE4.md`):** Aktions-API (click/type/sendKeys/invoke/select/focus) mit
+- **Phase 4 (umgesetzt, verbindlich spezifiziert in `docs/SPEC-PHASE4.md`):** Aktions-API (click/type/sendKeys/invoke/select/focus) mit
   Auto-Waiting und Default-Deny-Sicherheitsmodell (S19–S23)
+- **Phase 5 (geplant, verbindlich spezifiziert in `docs/SPEC-PHASE5.md`):** UIA-Events und Live-Refresh (S24), lokaler OCR-Treiber `ocr::`
+  (S25), LLM-Snapshot und Set-of-Mark-Screenshot (S26), Aktions-Recorder mit Code-Export (S27)
+- **Phase 6 (später):** Chrome-/Edge-Extension (Manifest V3 + Native Messaging) und SAP GUI Scripting (`sap::`) (S28–S30)
+- **Abschluss (S31, später):** Übernahme von `docs/SPEC-PHASE2..6.md` in dieses Dokument, Open-Source-`README.md`, Befunde aus dem
+  manuellen Gesamt-Endtest
 
 ## 12. Offene Fragen
 - Lizenz bzw. Open-Source-Strategie (beeinflusst nur die Auswahl der Abhängigkeiten; aktuell gilt: nur permissive Lizenzen)
