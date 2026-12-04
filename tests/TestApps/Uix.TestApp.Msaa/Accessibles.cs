@@ -20,8 +20,17 @@ internal partial class Accessible : IAccessibleCom
     /// <summary>CO_E_OBJNOTCONNECTED: what a removed object answers (the client still holds its proxy).</summary>
     protected const int ObjectNotConnected = unchecked((int)0x800401FD);
 
+    public const int StateUnavailable = 0x1;
+    public const int StateSelected = 0x2;
+    public const int StateFocused = 0x4;
+    public const int StateChecked = 0x10;
+    public const int StateReadOnly = 0x40;
     public const int StateFocusable = 0x100000;
     public const int StateSelectable = 0x200000;
+    public const int StateMultiSelectable = 0x1000000;
+    public const int StateProtected = 0x20000000;
+
+    protected const int EAccessDenied = unchecked((int)0x80070005);
 
     protected static readonly StrategyBasedComWrappers Wrappers = new();
 
@@ -33,7 +42,28 @@ internal partial class Accessible : IAccessibleCom
 
     public int Role { get; init; }
 
-    public int State { get; init; }
+    public int State { get; set; }
+
+    /// <summary>Overrides the default action name (otherwise push-buttons answer "Drücken").</summary>
+    public string? DefaultActionName { get; set; }
+
+    /// <summary>No default action at all: <c>get_accDefaultAction</c> answers nothing, <c>accDoDefaultAction</c> <c>E_NOTIMPL</c> (AK-MS2).</summary>
+    public bool NoDefaultAction { get; init; }
+
+    /// <summary>Runs on <c>accDoDefaultAction</c> (S21b, <c>--actions</c>); without it the call is not supported.</summary>
+    public Action<Accessible>? OnDefaultAction { get; init; }
+
+    /// <summary>The value (<c>get_accValue</c>); <c>null</c> = none. A protected field never answers it.</summary>
+    public string? Value { get; set; }
+
+    /// <summary>Runs on a successful <c>put_accValue</c>; without it the call is not supported.</summary>
+    public Action<Accessible>? OnValueChanged { get; init; }
+
+    /// <summary><c>put_accValue</c> answers <c>E_NOTIMPL</c> (a text field that only takes keyboard input).</summary>
+    public bool ValueNotImplemented { get; init; }
+
+    /// <summary>Runs after <c>accSelect</c> changed the selection of a simple child (S21b).</summary>
+    public Action<Accessible>? OnSelectionChanged { get; init; }
 
     public (int X, int Y, int W, int H) Rect { get; init; }
 
@@ -146,7 +176,23 @@ internal partial class Accessible : IAccessibleCom
     public int get_accValue(ComVariant child, out string? value)
     {
         value = null;
-        return Defunct ? ObjectNotConnected : SFalse;
+        if (Defunct)
+        {
+            return ObjectNotConnected;
+        }
+
+        if (Check(child) != 0)
+        {
+            return SFalse;
+        }
+
+        if ((State & StateProtected) != 0)
+        {
+            return EAccessDenied; // never hands out the secret
+        }
+
+        value = Value;
+        return value is null ? SFalse : SOk;
     }
 
     public int get_accDescription(ComVariant child, out string? description)
@@ -214,11 +260,61 @@ internal partial class Accessible : IAccessibleCom
 
     public int get_accDefaultAction(ComVariant child, out string? action)
     {
-        action = Check(child) == 0 && Role == 43 ? "Drücken" : null;
+        action = Check(child) == 0 && !NoDefaultAction ? DefaultActionName ?? (Role == 43 ? "Drücken" : null) : null;
         return action is null ? SFalse : SOk;
     }
 
-    public int accSelect(int flags, ComVariant child) => DispEMemberNotFound;
+    /// <summary>
+    /// <c>SELFLAG_TAKEFOCUS</c> (focusable object or simple child), <c>SELFLAG_TAKESELECTION</c>/<c>SELFLAG_ADDSELECTION</c> (selectable
+    /// simple children). Not supported for objects without these states.
+    /// </summary>
+    public int accSelect(int flags, ComVariant child)
+    {
+        var id = Check(child);
+        if (Defunct || id < 0)
+        {
+            return Defunct ? ObjectNotConnected : EInvalidArg;
+        }
+
+        const int takeFocus = 0x1, takeSelection = 0x2, addSelection = 0x8;
+        if (id == 0)
+        {
+            if ((flags & takeFocus) == 0 || (State & StateFocusable) == 0)
+            {
+                return DispEMemberNotFound;
+            }
+
+            Program.FocusOn(this, 0);
+            return SOk;
+        }
+
+        var item = Simple(id)!;
+        if ((flags & (takeSelection | addSelection)) != 0)
+        {
+            if ((item.State & StateSelectable) == 0)
+            {
+                return DispEMemberNotFound;
+            }
+
+            if ((flags & takeSelection) != 0)
+            {
+                foreach (var other in Children.OfType<SimpleElement>())
+                {
+                    other.State &= ~StateSelected;
+                }
+            }
+
+            item.State |= StateSelected;
+        }
+
+        if ((flags & takeFocus) != 0)
+        {
+            Program.FocusOn(this, id);
+        }
+
+        OnSelectionChanged?.Invoke(this);
+        return SOk;
+    }
 
     public int accLocation(out int left, out int top, out int width, out int height, ComVariant child)
     {
@@ -276,17 +372,75 @@ internal partial class Accessible : IAccessibleCom
         return SOk;
     }
 
-    public int accDoDefaultAction(ComVariant child) => DispEMemberNotFound;
+    public int accDoDefaultAction(ComVariant child)
+    {
+        if (Defunct)
+        {
+            return ObjectNotConnected;
+        }
+
+        if (Check(child) != 0 || NoDefaultAction)
+        {
+            return NoDefaultAction ? ENotImpl : DispEMemberNotFound;
+        }
+
+        if (OnDefaultAction is null)
+        {
+            return DispEMemberNotFound;
+        }
+
+        if ((State & StateUnavailable) != 0)
+        {
+            return unchecked((int)0x80004005); // E_FAIL: disabled
+        }
+
+        OnDefaultAction(this);
+        return SOk;
+    }
 
     public int put_accName(ComVariant child, string? name) => DispEMemberNotFound;
 
-    public int put_accValue(ComVariant child, string? value) => DispEMemberNotFound;
+    public int put_accValue(ComVariant child, string? value)
+    {
+        if (Defunct)
+        {
+            return ObjectNotConnected;
+        }
+
+        if (Check(child) != 0)
+        {
+            return DispEMemberNotFound;
+        }
+
+        if (ValueNotImplemented)
+        {
+            return ENotImpl;
+        }
+
+        if (OnValueChanged is null || Role != 42 || (State & StateReadOnly) != 0)
+        {
+            return (State & StateReadOnly) != 0 ? EAccessDenied : DispEMemberNotFound;
+        }
+
+        Value = value ?? "";
+        OnValueChanged(this);
+        return SOk;
+    }
 
     private static bool Contains((int X, int Y, int W, int H) r, int x, int y) => x >= r.X && x < r.X + r.W && y >= r.Y && y < r.Y + r.H;
 }
 
-/// <summary>A simple element (child id of its parent, no object of its own).</summary>
-internal sealed record SimpleElement(string Name, int Role, int State, (int X, int Y, int W, int H) Rect);
+/// <summary>A simple element (child id of its parent, no object of its own); its state changes with selection and focus (S21b).</summary>
+internal sealed class SimpleElement(string name, int role, int state, (int X, int Y, int W, int H) rect)
+{
+    public string Name { get; } = name;
+
+    public int Role { get; } = role;
+
+    public int State { get; set; } = state;
+
+    public (int X, int Y, int W, int H) Rect { get; } = rect;
+}
 
 /// <summary>An object with IAccessible2 (reached via <c>IServiceProvider::QueryService</c>): role, uniqueID, object attributes.</summary>
 [GeneratedComClass]

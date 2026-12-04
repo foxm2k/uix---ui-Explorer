@@ -80,6 +80,8 @@ internal sealed unsafe class NativeJabApi : IJabApi
 {
     private const int MaxString = 1024;
     private const int ShortString = 256;
+    private const int MaxActionInfo = 256;
+    private const int MaxActionsToDo = 32;
 
     private readonly delegate* unmanaged<void> _run;
     private readonly delegate* unmanaged<nint, int> _isJavaWindow;
@@ -93,6 +95,17 @@ internal sealed unsafe class NativeJabApi : IJabApi
     private readonly delegate* unmanaged<int, long, char*, int, int> _virtualName;
     private readonly delegate* unmanaged<int, AccessBridgeVersionInfo*, int> _versionInfo;
     private readonly delegate* unmanaged<int, long, void> _release;
+
+    // Action support (S21b): bound when present; a bridge without them still reads (actions then fail as "unsupported").
+    private readonly delegate* unmanaged<int, long, AccessibleActions*, int> _actions;
+    private readonly delegate* unmanaged<int, long, int, int> _isChildSelected;
+    private readonly delegate* unmanaged<int, long, AccessibleTextInfo*, int, int, int> _textInfo;
+    private readonly delegate* unmanaged<int, long, int, int, char*, short, int> _textRange;
+    private readonly delegate* unmanaged<int, long, AccessibleActionsToDo*, int*, int> _doActions;
+    private readonly delegate* unmanaged<int, long, char*, int> _setTextContents;
+    private readonly delegate* unmanaged<int, long, int> _requestFocus;
+    private readonly delegate* unmanaged<int, long, int, void> _addSelection;
+    private readonly delegate* unmanaged<int, long, void> _clearSelection;
 
     private NativeJabApi(string path, nint library)
     {
@@ -109,6 +122,15 @@ internal sealed unsafe class NativeJabApi : IJabApi
         _virtualName = (delegate* unmanaged<int, long, char*, int, int>)Export(library, "getVirtualAccessibleName");
         _versionInfo = (delegate* unmanaged<int, AccessBridgeVersionInfo*, int>)Export(library, "getVersionInfo");
         _release = (delegate* unmanaged<int, long, void>)Export(library, "releaseJavaObject");
+        _actions = (delegate* unmanaged<int, long, AccessibleActions*, int>)OptionalExport(library, "getAccessibleActions");
+        _isChildSelected = (delegate* unmanaged<int, long, int, int>)OptionalExport(library, "isAccessibleChildSelectedFromContext");
+        _textInfo = (delegate* unmanaged<int, long, AccessibleTextInfo*, int, int, int>)OptionalExport(library, "getAccessibleTextInfo");
+        _textRange = (delegate* unmanaged<int, long, int, int, char*, short, int>)OptionalExport(library, "getAccessibleTextRange");
+        _doActions = (delegate* unmanaged<int, long, AccessibleActionsToDo*, int*, int>)OptionalExport(library, "doAccessibleActions");
+        _setTextContents = (delegate* unmanaged<int, long, char*, int>)OptionalExport(library, "setTextContents");
+        _requestFocus = (delegate* unmanaged<int, long, int>)OptionalExport(library, "requestFocus");
+        _addSelection = (delegate* unmanaged<int, long, int, void>)OptionalExport(library, "addAccessibleSelectionFromContext");
+        _clearSelection = (delegate* unmanaged<int, long, void>)OptionalExport(library, "clearAccessibleSelectionFromContext");
     }
 
     public string Source { get; }
@@ -197,6 +219,125 @@ internal sealed unsafe class NativeJabApi : IJabApi
 
     public void Release(int vmId, long javaObject) => _release(vmId, javaObject);
 
+    [ThreadStatic]
+    private static byte[]? t_actionsBuffer;
+
+    public IReadOnlyList<string> GetActions(int vmId, long context)
+    {
+        Require((nint)_actions, "getAccessibleActions");
+
+        // 4 + 256 × 256 wchar_t: too large for the stack. One buffer per thread (only the call thread calls this; review S21b: a new
+        // 128-KB array per waiter poll landed on the large object heap every time), cleared before each use.
+        var buffer = t_actionsBuffer ??= new byte[sizeof(AccessibleActions)];
+        Array.Clear(buffer);
+        fixed (byte* raw = buffer)
+        {
+            var actions = (AccessibleActions*)raw;
+            if (_actions(vmId, context, actions) == 0)
+            {
+                return [];
+            }
+
+            var count = Math.Clamp(actions->actionsCount, 0, MaxActionInfo);
+            var names = new List<string>(count);
+            for (var i = 0; i < count; i++)
+            {
+                names.Add(Text((char*)raw + 2 + (i * ShortString), ShortString)); // after the 4-byte count
+            }
+
+            return names;
+        }
+    }
+
+    public bool IsChildSelected(int vmId, long context, int index)
+    {
+        Require((nint)_isChildSelected, "isAccessibleChildSelectedFromContext");
+        return _isChildSelected(vmId, context, index) != 0;
+    }
+
+    /// <summary><c>MAX_BUFFER_SIZE</c> of <c>AccessBridgePackages.h</c>: the text buffer of <c>getAccessibleTextRange</c>.</summary>
+    public const int MaxBufferSize = 10240;
+
+    /// <summary><c>MAX_STRING_SIZE</c> of <c>AccessBridgePackages.h</c>: the text buffer of <c>setTextContents</c> (with the NUL).</summary>
+    public const int MaxStringSize = 1024;
+
+    public string? GetText(int vmId, long context, int maxLength)
+    {
+        Require((nint)_textInfo, "getAccessibleTextInfo");
+        Require((nint)_textRange, "getAccessibleTextRange");
+        AccessibleTextInfo info;
+        if (_textInfo(vmId, context, &info, 0, 0) == 0 || info.charCount < 0 || info.charCount > Math.Min(maxLength, MaxBufferSize - 1))
+        {
+            return null;
+        }
+
+        if (info.charCount == 0)
+        {
+            return "";
+        }
+
+        var buffer = new char[info.charCount + 1];
+        fixed (char* chars = buffer)
+        {
+            // The end index is inclusive.
+            return _textRange(vmId, context, 0, info.charCount - 1, chars, (short)buffer.Length) != 0 ? Text(chars, buffer.Length) : null;
+        }
+    }
+
+    public bool DoAction(int vmId, long context, string action)
+    {
+        Require((nint)_doActions, "doAccessibleActions");
+        ArgumentNullException.ThrowIfNull(action);
+        AccessibleActionsToDo todo;
+        todo.actionsCount = 1;
+        var name = new Span<char>(todo.actions, ShortString);
+        name.Clear();
+        action.AsSpan(0, Math.Min(action.Length, ShortString - 1)).CopyTo(name);
+        var failure = 0;
+        return _doActions(vmId, context, &todo, &failure) != 0;
+    }
+
+    public bool SetTextContents(int vmId, long context, string text)
+    {
+        Require((nint)_setTextContents, "setTextContents");
+        ArgumentNullException.ThrowIfNull(text);
+
+        // The bridge copies into a fixed package buffer; a longer text would be cut (callers check before the dispatch).
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(text.Length, MaxStringSize, nameof(text));
+        fixed (char* chars = text)
+        {
+            return _setTextContents(vmId, context, chars) != 0;
+        }
+    }
+
+    public bool RequestFocus(int vmId, long context)
+    {
+        Require((nint)_requestFocus, "requestFocus");
+        return _requestFocus(vmId, context) != 0;
+    }
+
+    public void AddSelection(int vmId, long context, int index)
+    {
+        Require((nint)_addSelection, "addAccessibleSelectionFromContext");
+        _addSelection(vmId, context, index);
+    }
+
+    public void ClearSelection(int vmId, long context)
+    {
+        Require((nint)_clearSelection, "clearAccessibleSelectionFromContext");
+        _clearSelection(vmId, context);
+    }
+
+    private static nint OptionalExport(nint library, string name) => NativeLibrary.TryGetExport(library, name, out var address) ? address : 0;
+
+    private static void Require(nint export, string name)
+    {
+        if (export == 0)
+        {
+            throw new NotSupportedException($"{NativeJabProvider.DllName} has no export '{name}' (outdated Java Access Bridge?)");
+        }
+    }
+
     private static nint Export(nint library, string name) =>
         NativeLibrary.TryGetExport(library, name, out var address)
             ? address
@@ -231,6 +372,31 @@ internal sealed unsafe class NativeJabApi : IJabApi
         public int accessibleSelection;
         public int accessibleText;
         public int accessibleInterfaces;
+    }
+
+    /// <summary><c>AccessibleActions</c>: a count and 256 names of 256 <c>wchar_t</c> (131076 bytes).</summary>
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct AccessibleActions
+    {
+        public int actionsCount;
+        public fixed char actionInfo[MaxActionInfo * ShortString];
+    }
+
+    /// <summary><c>AccessibleActionsToDo</c>: a count and 32 names of 256 <c>wchar_t</c>.</summary>
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct AccessibleActionsToDo
+    {
+        public int actionsCount;
+        public fixed char actions[MaxActionsToDo * ShortString];
+    }
+
+    /// <summary><c>AccessibleTextInfo</c>.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct AccessibleTextInfo
+    {
+        public int charCount;
+        public int caretIndex;
+        public int indexAtPoint;
     }
 
     /// <summary><c>AccessBridgeVersionInfo</c>.</summary>

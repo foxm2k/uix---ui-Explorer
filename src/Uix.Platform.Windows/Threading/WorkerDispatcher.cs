@@ -186,7 +186,27 @@ public sealed class WorkerDispatcher<TContext> : IDisposable
         }
     }
 
-    private void Abandon(Worker worker)
+    /// <summary>
+    /// Hands the lane to a fresh worker if the current one runs on <paramref name="thread"/>: an action whose dispatching call did not
+    /// return in time (modal dialog, S21b) keeps its thread, the lane goes on (queued work moves over). Counts as an abandoned
+    /// worker until the call returns; the old worker then ends and disposes its context on its own thread.
+    /// </summary>
+    public void AbandonWorkerOn(Thread thread)
+    {
+        ArgumentNullException.ThrowIfNull(thread);
+        Worker current;
+        lock (_gate)
+        {
+            current = _current;
+        }
+
+        if (current.Thread == thread)
+        {
+            Abandon(current, "an action's call did not return");
+        }
+    }
+
+    private void Abandon(Worker worker, string reason = "call exceeded its timeout")
     {
         lock (_gate)
         {
@@ -208,7 +228,7 @@ public sealed class WorkerDispatcher<TContext> : IDisposable
             worker.Complete();
         }
 
-        Trace.TraceWarning($"{_threadName}: worker '{worker.Thread.Name}' abandoned (call exceeded its timeout).");
+        Trace.TraceWarning($"{_threadName}: worker '{worker.Thread.Name}' abandoned ({reason}).");
         WorkerAbandoned?.Invoke(worker.Thread.Name ?? _threadName);
     }
 

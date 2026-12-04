@@ -175,6 +175,60 @@ public sealed class WorkerPool<TContext> : IDisposable
         }
     }
 
+    /// <summary>
+    /// Runs an action on the lane's worker (S21b: MSAA actions on the STA that owns the element's references), in the phases of
+    /// <see cref="ActionWorkers"/>: until <see cref="DispatchGate.Begin"/> the work only prepares (a timeout or cancellation then
+    /// dispatches nothing); a dispatching call that does not return within <paramref name="returnDeadline"/> yields
+    /// <c>Dispatched = true</c>, and the lane gets a fresh worker so that other calls to the process go on (the old worker stays in
+    /// the call, counts as stuck and ends after it returned).
+    /// </summary>
+    /// <exception cref="TimeoutException">Not ready in time (nothing dispatched) or the lane has too many stuck workers.</exception>
+    /// <exception cref="OperationCanceledException">Cancelled before the dispatch (nothing dispatched).</exception>
+    public async Task<ActionWorkerOutcome<T>> InvokeActionAsync<T>(
+        WorkerLane lane, Func<TContext, DispatchGate, T> work, TimeSpan prepareTimeout, TimeSpan returnDeadline, TimeSpan verifyDeadline,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        cancellationToken.ThrowIfCancellationRequested();
+        var target = Acquire(lane, existingOnly: false)!;
+        try
+        {
+            var gate = new DispatchGate();
+            Thread? thread = null;
+
+            // The watchdog budget covers all three phases; the phases below decide earlier, so it only cleans up.
+            var done = target.Dispatcher.InvokeAsync(
+                ctx =>
+                {
+                    Volatile.Write(ref thread, Thread.CurrentThread);
+                    try
+                    {
+                        return work(ctx, gate);
+                    }
+                    finally
+                    {
+                        gate.End();
+                    }
+                },
+                prepareTimeout + returnDeadline + verifyDeadline,
+                CancellationToken.None);
+            return await ActionPhases.AwaitAsync(
+                gate, done, prepareTimeout, returnDeadline, verifyDeadline,
+                onLateReturn: () =>
+                {
+                    if (Volatile.Read(ref thread) is { } stuck)
+                    {
+                        target.Dispatcher.AbandonWorkerOn(stuck);
+                    }
+                },
+                cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            Release(target);
+        }
+    }
+
     /// <summary>Whether optional work on this lane would be skipped right now (see <c>failFastIfBusy</c>).</summary>
     public bool IsUnresponsive(WorkerLane lane)
     {

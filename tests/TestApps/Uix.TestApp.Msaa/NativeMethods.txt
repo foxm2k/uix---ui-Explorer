@@ -23,3 +23,5 @@ WM_DESTROY
 WM_APP
 WINDOW_EX_STYLE
 WINDOW_STYLE
+MsgWaitForMultipleObjectsEx
+PeekMessage

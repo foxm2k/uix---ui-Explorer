@@ -210,8 +210,42 @@ public sealed partial class MsaaReadOnlyContractTests
         Assert.True(offenders.Count == 0, "Calls that change an MSAA/IA2 target:" + Environment.NewLine + string.Join(Environment.NewLine, offenders));
     }
 
-    /// <summary>The only product files allowed to change an MSAA target: action executors (S20: the WinForms default action, D2).</summary>
-    private static readonly string[] ActionExecutorFiles = ["Uix.Driver.Msaa/Actions/MsaaWindowDefaultAction.cs"];
+    /// <summary>
+    /// The only product files allowed to change an MSAA target: action executors (S20: the WinForms default action, D2; S21b: the
+    /// mutating <c>IAccessible</c> calls of <c>MsaaActionExecutor</c>).
+    /// </summary>
+    private static readonly string[] ActionExecutorFiles =
+    [
+        "Uix.Driver.Msaa/Actions/MsaaWindowDefaultAction.cs",
+        "Uix.Driver.Msaa/Actions/MsaaActionCalls.cs",
+    ];
+
+    /// <summary>
+    /// AK-G1 for MSAA (S21b): the mutating calls are reached only through the executor's lane work, never from the read paths or the
+    /// actionable driver (which also serves read-only daemons and dry runs).
+    /// </summary>
+    [Fact]
+    public void Mutating_msaa_calls_are_reachable_only_from_the_action_executor()
+    {
+        var src = Path.Combine(RepoPaths.Root, "src");
+        var users = new Dictionary<string, string[]>
+        {
+            ["MsaaActionCalls."] = ["Uix.Driver.Msaa/Actions/MsaaActionWork.cs"],
+            ["MsaaActionWork."] = ["Uix.Driver.Msaa/Actions/MsaaActionExecutor.cs"],
+            ["new MsaaActionExecutor("] = ["Uix.Daemon/Windows/WindowsActionExecutors.cs"],
+            ["MsaaWindowDefaultAction."] = ["Uix.Daemon/Windows/WindowsActionExecutors.cs"],
+        };
+        foreach (var file in Directory.EnumerateFiles(src, "*.cs", SearchOption.AllDirectories)
+                     .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)))
+        {
+            var relative = Path.GetRelativePath(src, file).Replace(Path.DirectorySeparatorChar, '/');
+            var text = File.ReadAllText(file);
+            foreach (var (token, allowed) in users)
+            {
+                Assert.False(text.Contains(token, StringComparison.Ordinal) && !allowed.Contains(relative), $"{relative} uses {token}");
+            }
+        }
+    }
 
     [Fact]
     public void The_scan_finds_mutating_calls()

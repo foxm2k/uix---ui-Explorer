@@ -223,6 +223,72 @@ public sealed class WorkerPoolTests
         await Wait.UntilAsync(() => pool.AbandonedWorkers == 0, TimeSpan.FromSeconds(5));
     }
 
+    /// <summary>
+    /// S21b (MSAA actions on their STA lane): a dispatched call that does not return in time is <c>dispatched</c>; its worker is
+    /// abandoned and a fresh worker serves the lane, so the same process stays reachable while a modal dialog blocks the old one.
+    /// </summary>
+    [Fact]
+    public async Task A_late_action_return_is_dispatched_and_the_lane_goes_on_with_a_fresh_worker()
+    {
+        using var release = new ManualResetEventSlim();
+        using var pool = Pool();
+        var lane = WorkerLane.ForProcess(100);
+        Assert.Equal("pool.p100#1", await pool.InvokeAsync(lane, _ => Thread.CurrentThread.Name));
+
+        var sw = Stopwatch.StartNew();
+        var late = await pool.InvokeActionAsync(
+            lane, (_, gate) =>
+            {
+                gate.Begin();
+                release.Wait(TimeSpan.FromSeconds(30));
+                return 1;
+            },
+            TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken);
+        Assert.Equal((true, false), (late.Dispatched, late.Completed));
+        Assert.InRange(sw.Elapsed, TimeSpan.FromMilliseconds(150), TimeSpan.FromSeconds(2));
+        Assert.Equal(1, pool.AbandonedWorkers);
+        Assert.Equal("pool.p100#2", await pool.InvokeAsync(lane, _ => Thread.CurrentThread.Name, TimeSpan.FromSeconds(1)));
+
+        // In time: completed with the result, no worker abandoned.
+        var quick = await pool.InvokeActionAsync(
+            lane, (_, gate) =>
+            {
+                gate.Dispatch(() => { });
+                return 2;
+            },
+            TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken);
+        Assert.Equal((false, true, 2), (quick.Dispatched, quick.Completed, quick.Result));
+        Assert.Equal(1, pool.AbandonedWorkers);
+
+        release.Set();
+        await Wait.UntilAsync(() => pool.AbandonedWorkers == 0, TimeSpan.FromSeconds(5));
+    }
+
+    /// <summary>
+    /// Review S21b (3): once the dispatch returned, a timeout in the verification (e.g. the Java bridge abandoned the job) means
+    /// "executed, unverified" – never a Timeout, which would invite a second execution (invariant 17).
+    /// </summary>
+    [Fact]
+    public async Task A_timeout_after_the_dispatch_returned_is_executed_and_unverified()
+    {
+        using var pool = Pool();
+        var dispatched = 0;
+        var outcome = await pool.InvokeActionAsync<int>(
+            WorkerLane.ForProcess(100), (_, gate) =>
+            {
+                gate.Dispatch(() => Interlocked.Increment(ref dispatched));
+                throw new TimeoutException("verification ran out of time");
+            },
+            TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken);
+        Assert.Equal((false, false), (outcome.Dispatched, outcome.Completed));
+        Assert.Equal(1, dispatched);
+
+        // Before the dispatch, a timeout stays an error (nothing happened).
+        await Assert.ThrowsAsync<TimeoutException>(() => pool.InvokeActionAsync<int>(
+            WorkerLane.ForProcess(100), (_, _) => throw new TimeoutException("not ready"),
+            TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken));
+    }
+
     [Fact]
     public async Task Disposed_pool_rejects_work()
     {

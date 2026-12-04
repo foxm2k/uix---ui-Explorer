@@ -18,6 +18,7 @@ internal sealed class ActionDaemon : IDisposable
 {
     public const string WpfProcess = "Uix.TestApp.Wpf.exe";
     public const string WinFormsProcess = "Uix.TestApp.WinForms.exe";
+    public const string MsaaProcess = "Uix.TestApp.Msaa.exe";
 
     private readonly Process _process;
     private readonly StringBuilder _log = new();
@@ -47,11 +48,23 @@ internal sealed class ActionDaemon : IDisposable
 
     /// <summary>A daemon that can never send hardware input (<c>--no-hardware</c>): semantic actions and dry runs only.</summary>
     public static Task<ActionDaemon> StartAsync(string directory, params string[] options) =>
-        StartCoreAsync(directory, [WpfProcess, WinFormsProcess], ["--no-hardware", .. options]);
+        StartCoreAsync(directory, [WpfProcess, WinFormsProcess, MsaaProcess], ["--no-hardware", .. options]);
 
     /// <summary>A daemon that may use <c>SendInput</c>: only for hardware dry runs and the <c>UIX_TEST_INPUT=1</c> tests.</summary>
     public static Task<ActionDaemon> StartWithHardwareAsync(string directory, params string[] options) =>
-        StartCoreAsync(directory, [WpfProcess, WinFormsProcess], options);
+        StartCoreAsync(directory, [WpfProcess, WinFormsProcess, MsaaProcess], options);
+
+    /// <summary>A read-only daemon (no <c>--allow-actions</c>) on a private pipe: AK-G1, dry runs only.</summary>
+    public static Task<ActionDaemon> StartReadOnlyAsync(string directory) => StartCoreAsync(directory, null, []);
+
+    /// <summary>
+    /// A daemon for Java actions on the Swing TestApp (S21b): <c>java.exe</c> is on the allowlist, so the policy file must confine it to
+    /// <c>techs: ["java"]</c> and <c>modes: ["semantic"]</c>; no hardware input. Selectors must be anchored at the TestApp's window with
+    /// its unique title (another Java application of the user runs in <c>java.exe</c> too). Never use it without such a policy.
+    /// </summary>
+    /// <param name="hardware">Allows hardware input in the daemon (only for dry runs of the D2 mode choice; nothing is sent).</param>
+    public static Task<ActionDaemon> StartForSwingAsync(string directory, string policyFile, bool hardware = false, params string[] options) =>
+        StartCoreAsync(directory, ["java.exe"], [.. hardware ? Array.Empty<string>() : ["--no-hardware"], "--policy", policyFile, .. options]);
 
     /// <summary>
     /// A daemon for CDP actions on the private test Edge (S21a): <c>msedge.exe</c> is on the allowlist, so the policy file must confine
@@ -61,7 +74,8 @@ internal sealed class ActionDaemon : IDisposable
     public static Task<ActionDaemon> StartForTestBrowserAsync(string directory, string policyFile, params string[] options) =>
         StartCoreAsync(directory, ["msedge.exe"], ["--no-hardware", "--policy", policyFile, .. options]);
 
-    private static async Task<ActionDaemon> StartCoreAsync(string directory, string[] processes, string[] options)
+    /// <param name="processes">The allowlist; <c>null</c> = a read-only daemon (no <c>--allow-actions</c>, no audit log).</param>
+    private static async Task<ActionDaemon> StartCoreAsync(string directory, string[]? processes, string[] options)
     {
         var pipe = $"uix.test.{Guid.NewGuid():N}";
         var audit = Path.Combine(directory, $"actions-{Guid.NewGuid():N}.log");
@@ -72,11 +86,9 @@ internal sealed class ActionDaemon : IDisposable
             UseShellExecute = false,
             CreateNoWindow = true,
         };
-        foreach (var arg in new[]
-                 {
-                     "daemon", "--pipe", pipe, "--exit-with", Environment.ProcessId.ToString(CultureInfo.InvariantCulture),
-                     "--allow-actions", "--audit-log", audit,
-                 }.Concat(processes.SelectMany(p => new[] { "--allow-process", p })).Concat(options))
+        string[] actions = processes is null ? [] : ["--allow-actions", "--audit-log", audit, .. processes.SelectMany(p => new[] { "--allow-process", p })];
+        foreach (var arg in new[] { "daemon", "--pipe", pipe, "--exit-with", Environment.ProcessId.ToString(CultureInfo.InvariantCulture) }
+                     .Concat(actions).Concat(options))
         {
             start.ArgumentList.Add(arg);
         }

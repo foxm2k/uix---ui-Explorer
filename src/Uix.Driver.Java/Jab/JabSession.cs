@@ -80,6 +80,39 @@ internal sealed class JabSession : IDisposable
 
     public JabVersionInfo? Version(int vm) => Checked(_bridge.Native(Target, () => _api.GetVersionInfo(vm, out var info) ? info : null));
 
+    // ---- Action support (S21b) ----
+
+    public IReadOnlyList<string> Actions(int vm, long context) => Checked(_bridge.Native(Target, () => _api.GetActions(vm, context)));
+
+    public bool IsChildSelected(int vm, long context, int index) => Checked(_bridge.Native(Target, () => _api.IsChildSelected(vm, context, index)));
+
+    /// <summary>The element's text, <c>null</c> if unreadable. Never for password text (the caller checks the role).</summary>
+    public string? Text(int vm, long context, int maxLength) => Checked(_bridge.Native(Target, () => _api.GetText(vm, context, maxLength)));
+
+    /// <summary>The mutating calls below are made only by the action executor's work (<c>JavaActionWork</c>, contract test).</summary>
+    public bool DoAction(int vm, long context, string action) => Checked(_bridge.Native(Target, () => _api.DoAction(vm, context, action)));
+
+    public bool SetTextContents(int vm, long context, string text) => Checked(_bridge.Native(Target, () => _api.SetTextContents(vm, context, text)));
+
+    public bool RequestFocus(int vm, long context) => Checked(_bridge.Native(Target, () => _api.RequestFocus(vm, context)));
+
+    public void AddSelection(int vm, long context, int index) => Checked(_bridge.Native(Target, () =>
+    {
+        _api.AddSelection(vm, context, index);
+        return 0;
+    }));
+
+    /// <summary>
+    /// Clears the selection and selects <paramref name="index"/> in one native step (review S21b): an abandoned job between the two
+    /// calls would otherwise leave the user's selection empty.
+    /// </summary>
+    public void ReplaceSelection(int vm, long context, int index) => Checked(_bridge.Native(Target, () =>
+    {
+        _api.ClearSelection(vm, context);
+        _api.AddSelection(vm, context, index);
+        return 0;
+    }));
+
     /// <summary>Releases a transient reference now (e.g. a visited subtree), instead of at the end of the session.</summary>
     public void Release(int vm, long reference)
     {

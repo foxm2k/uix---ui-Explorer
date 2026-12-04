@@ -39,6 +39,35 @@ internal sealed class FakeComponent
     /// <summary>Every call hands out a new Java object for it (Swing's list/table cells): <c>isSameObject</c> only for the same reference.</summary>
     public bool FreshObjects { get; set; }
 
+    // ---- S21b: action support ----
+
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>More English states (<c>editable</c>, <c>selectable</c>, <c>checked</c>, …).</summary>
+    public List<string> ExtraStates { get; } = [];
+
+    /// <summary>The (localized) action names; default: one ("Klicken") for push buttons and check boxes.</summary>
+    public List<string>? Actions { get; set; }
+
+    /// <summary>Runs when the first action is done (on the bridge's call thread, like the JVM's handler).</summary>
+    public Action<FakeComponent>? OnAction { get; set; }
+
+    /// <summary>While reset, the action blocks (a modal dialog opened by the handler).</summary>
+    public ManualResetEventSlim? ActionGate { get; set; }
+
+    /// <summary>The text (<c>AccessibleText</c>); <c>null</c> = no text interface.</summary>
+    public string? Text { get; set; }
+
+    /// <summary>Has <c>AccessibleSelection</c> (lists, combo boxes); the selected child indices.</summary>
+    public bool Selection { get; set; }
+
+    public SortedSet<int> Selected { get; } = [];
+
+    /// <summary>Combo-box semantics: "add" replaces, "clear" empties.</summary>
+    public bool SingleSelection { get; set; }
+
+    public IReadOnlyList<string> EffectiveActions => Actions ?? (RoleEnUs is "push button" or "check box" ? ["Klicken"] : []);
+
     public FakeComponent? Parent { get; private set; }
 
     public List<FakeComponent> Children { get; } = [];
@@ -97,6 +126,7 @@ internal sealed class FakeJab : IJabApi
     private long _calls;
     private long _isSameCalls;
     private long _runAt;
+    private readonly ConcurrentQueue<string> _actionCalls = new();
 
     public string Source => "fake";
 
@@ -107,6 +137,15 @@ internal sealed class FakeJab : IJabApi
     public IReadOnlyCollection<int> CallThreads => _callThreads.Keys.ToArray();
 
     public IReadOnlyCollection<string> Violations => _violations.ToArray();
+
+    /// <summary>Every mutating call (S21b), without typed text (only lengths): AK-G1 checks it stays empty in a read-only daemon.</summary>
+    public IReadOnlyList<string> ActionCalls => _actionCalls.ToArray();
+
+    /// <summary>The component that has the focus (<c>requestFocus</c>).</summary>
+    public FakeComponent? Focused { get; private set; }
+
+    /// <summary>Every text given to <c>setTextContents</c> (only for checks that it was passed through; never logged).</summary>
+    public List<string> TypedTexts { get; } = [];
 
     /// <summary>References issued and not released.</summary>
     public int LiveReferences => _live.Count;
@@ -205,10 +244,34 @@ internal sealed class FakeJab : IJabApi
             return false;
         }
 
-        var states = c.Showing ? "enabled,focusable,visible,showing" : "enabled,focusable";
+        var list = new List<string>();
+        if (c.Enabled)
+        {
+            list.Add("enabled");
+        }
+
+        list.Add("focusable");
+        if (c.Showing)
+        {
+            list.AddRange(["visible", "showing"]);
+        }
+
+        list.AddRange(c.ExtraStates);
+        if (ReferenceEquals(Focused, c))
+        {
+            list.Add("focused");
+        }
+
+        if (c.Parent is { Selection: true } parent && parent.Selected.Contains(parent.Children.IndexOf(c)))
+        {
+            list.Add("selected");
+        }
+
+        var states = string.Join(",", list);
         info = new JabContextInfo(
             c.Name, c.Description, c.RoleEnUs + " (de)", c.RoleEnUs, states + " (de)", states, c.Parent?.Children.IndexOf(c) ?? -1,
-            c.Children.Count, c.X, c.Y, c.Width, c.Height, Component: true, Action: c.RoleEnUs == "push button", Selection: false, Text: false);
+            c.Children.Count, c.X, c.Y, c.Width, c.Height, Component: true, Action: c.EffectiveActions.Count > 0, Selection: c.Selection,
+            Text: c.Text is not null);
         return true;
     }
 
@@ -261,6 +324,99 @@ internal sealed class FakeJab : IJabApi
         else
         {
             _violations.Enqueue(_released.ContainsKey(javaObject) ? $"double release of 0x{javaObject:X}" : $"release of unknown 0x{javaObject:X}");
+        }
+    }
+
+    public IReadOnlyList<string> GetActions(int vmId, long context)
+    {
+        Enter();
+        return Use(vmId, context) is { } c ? c.EffectiveActions : [];
+    }
+
+    public bool IsChildSelected(int vmId, long context, int index)
+    {
+        Enter();
+        return Use(vmId, context) is { Selection: true } c && c.Selected.Contains(index);
+    }
+
+    public string? GetText(int vmId, long context, int maxLength)
+    {
+        Enter();
+        if (Use(vmId, context) is { } c && c.RoleEnUs == "password text")
+        {
+            _violations.Enqueue($"password text of {c} was read");
+        }
+
+        return Use(vmId, context) is { Text: { } text } && text.Length <= maxLength ? text : null;
+    }
+
+    public bool DoAction(int vmId, long context, string action)
+    {
+        Enter();
+        if (Use(vmId, context) is not { } c || !c.EffectiveActions.Contains(action))
+        {
+            return false;
+        }
+
+        _actionCalls.Enqueue($"doAction {c} {action}");
+        c.ActionGate?.Wait();
+        c.OnAction?.Invoke(c);
+        return true;
+    }
+
+    public bool SetTextContents(int vmId, long context, string text)
+    {
+        Enter();
+        if (Use(vmId, context) is not { Text: not null } c || !c.ExtraStates.Contains("editable"))
+        {
+            return false;
+        }
+
+        _actionCalls.Enqueue($"setText {c} length {text.Length}");
+        lock (TypedTexts)
+        {
+            TypedTexts.Add(text);
+        }
+
+        c.Text = text;
+        return true;
+    }
+
+    public bool RequestFocus(int vmId, long context)
+    {
+        Enter();
+        if (Use(vmId, context) is not { } c)
+        {
+            return false;
+        }
+
+        _actionCalls.Enqueue($"requestFocus {c}");
+        Focused = c;
+        return true;
+    }
+
+    public void AddSelection(int vmId, long context, int index)
+    {
+        Enter();
+        if (Use(vmId, context) is { Selection: true } c)
+        {
+            _actionCalls.Enqueue($"addSelection {c} {index}");
+            if (c.SingleSelection)
+            {
+                c.Selected.Clear();
+            }
+
+            c.Selected.Add(index);
+        }
+    }
+
+    public void ClearSelection(int vmId, long context)
+    {
+        Enter();
+        if (Use(vmId, context) is { Selection: true } c)
+        {
+            _actionCalls.Enqueue($"clearSelection {c}");
+            c.Selected.Clear();
         }
     }
 

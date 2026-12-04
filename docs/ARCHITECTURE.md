@@ -1,5 +1,5 @@
 # Architektur – Uix
-Status: v1.5 · 2026-12-04 · Phase 2 und 3 umgesetzt, Phase 4 läuft (S19, S20 und S21a umgesetzt, S21b–S23 geplant) · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`,
+Status: v1.6 · 2026-12-04 · Phase 2 und 3 umgesetzt, Phase 4 läuft (S19, S20, S21a und S21b umgesetzt, S22–S23 geplant) · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`,
 `docs/SPEC-PHASE3.md` und `docs/SPEC-PHASE4.md` (das *Was*) um das *Wie*
 
 ## 1. Überblick
@@ -88,7 +88,8 @@ TestApp `Uix.TestApp.Msaa` (rohes Win32-Fenster mit eigenem `IAccessible`/IA2 pe
 `ProtectedProcesses`, `ActionAudit`, ab S20 `HardwareExecutor`), ab S20 `Uix.Platform.Windows/Input` (`InputInjector` über
 `SendInput`, `InputBatches`, `KeyboardMap`, `ForegroundControl`, `UserInputWatch`), `Uix.Platform.Windows/Threading/ActionWorkers`,
 `Uix.Daemon/Windows` (`WindowsActionExecutors`, `WindowsHardwarePlatform`, `WindowsActionFlash`) und Aktions-Ausführer pro Treiber
-(`UiaActionExecutor`, `Uix.Driver.Msaa/Actions` für D2, ab S21 CDP-, MSAA- und Java-Aktionen). Testtreiber `FakeActionDriver` in
+(`UiaActionExecutor`, `Uix.Driver.Msaa/Actions` für D2 und ab S21b MSAA-Aktionen, `Uix.Driver.Cdp/Actions` ab S21a,
+`Uix.Driver.Java/Actions` ab S21b). Testtreiber `FakeActionDriver` in
 `tests/Shared/Core` (veränderlicher Zustand, manuelle Uhr); ab S20 ein aufzeichnender `IHardwarePlatform`-Fake in
 `HardwareExecutorTests` (Batches, gedrückte Tasten, Cursor, Vordergrund, Textfeld).
 
@@ -481,7 +482,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S19 Sicherheit, Auto-Wait, Protokoll (Phase 4)** | `ActionPolicy` (config/CLI), `ActionGuard` (Default-Deny, Client-/Ziel-IL, `blocked`/`guarded`, Allowlist ∩ `processScope`, sensible Eingabe, Chords), `ActionAudit` mit Redaction, `ActionWaiter` + `KeyChordParser` in Core (test-first), `action.*`-DTOs, Capability `actions`, `hello.actionPolicy`, Fehlercodes -32009…-32012, Schema-Export TS + Python, `ActionService` mit `FakeActionDriver`, UIA-Zustandslesen für `dryRun`, `uix daemon --allow-actions/--allow-process/--policy/--replace/--exit-with/--pipe` | Core-, Daemon-, Contract-Tests, Desktop-`dryRun` gegen WPF; AK-G1…G3, AK-W1 (Fake) |
 | ✅ | **S20 UIA-Aktionen & Win32-Input** | UIA-Patterns auf Action-Workern, `InputInjector`/`KeyboardMap`/`ForegroundControl`/`UserInputWatch`, Moduswahl, UIPI, Cursor-Restore, Flash; TestApps mit Action-Log, verzögerten/bewegten/verdeckten Elementen, PasswordBox, ComboBox, Modaldialog | Desktop (semantisch), `Category=Input` mit `UIX_TEST_INPUT=1`; AK-U1, AK-H1, AK-W1 |
 | ✅ | **S21a CDP-Aktionen** | CDP-Aktionsstufe mit `CdpActionGrant` und Funktionskatalog `CdpActionFunctions`, Zustände (`visible`/`enabled`/`editable`/`sensitive`, `receivesEvents` per `DOM.getNodeForLocation`), `Input.*`, `insertText`, `selectOption`, `DOM.focus`; Action-Log in der Web-TestApp | Fake-Browser (inkl. Read-only-Beweis), Edge-Desktop mit privater Pipe; AK-C4 |
-| ⬜ | **S21b MSAA- und Java-Aktionen** | MSAA `accDoDefaultAction`/`accSelect`/`put_accValue` auf der STA-Lane, JAB-Aktionen hinter `IJabApi`; Action-Logs in MSAA- und Swing-TestApp | FakeJab/Desktop; AK-MS2, AK-J3 |
+| ✅ | **S21b MSAA- und Java-Aktionen** | MSAA `accDoDefaultAction`/`accSelect`/`put_accValue` auf der STA-Lane, JAB-Aktionen hinter `IJabApi`; Action-Logs in MSAA- und Swing-TestApp | FakeJab/Desktop; AK-MS2, AK-J3 |
 | ⬜ | **S22 CLI, Python, MCP** | `uix click/type/send-keys/invoke/select/focus`, Python-Ergonomie und Exceptions, `uix.pytest`-Fixture, `uix mcp --allow-actions` mit `processScope` | CLI-, Python-, MCP-Tests; AK-P3, AK-MC1 |
 | ⬜ | **S23 Inspector-Sandbox & Abschluss** | „Test Action“-Leiste mit Dry-Run, Read-only-Status, Cross-Tech-Akzeptanz, Review, Doku | Vitest, Inspector-Desktop; AK-I1, AK-T3 |
 
@@ -507,6 +508,23 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   Autostart und Standard-Daemon bleiben read-only, die Policy steht nur beim Start fest. Höchstens eine Ausführung pro Aufruf, nie bei
   Mehrdeutigkeit. Kein getippter Text in Logs/Fehlern. Hardware-Input-Tests nur mit `UIX_TEST_INPUT=1` und Ankündigung; Daemons mit
   Aktionen in Tests nur auf privater Pipe mit `--exit-with`. Keine neuen NuGet-Abhängigkeiten.
+
+### Übergabe (Stand nach S21b · 2026-12-04)
+- **Stand:** S21b (MSAA- und Java-Aktionen; `docs/SPEC-PHASE4.md` §6.3/§6.4 v0.7, AK-MS2, AK-J3) ist fertig, damit S21 komplett. Details
+  und Befunde in §15.5 (oleacc kehrt bei `accDoDefaultAction` selbst nach ~1 s/~3 s zurück; `JList`-Zellen = `label`; Bridge-Pufferlimits).
+- **Tests:** Clean-Build ohne Warnungen; `SchemaExport --check` aktuell (keine Protokolländerung); Web lint/test (266)/build grün;
+  Unit/Contract 1351 grün (vor den Review-Fixes, danach die betroffenen Projekte Core/Daemon/Platform/MSAA/Java erneut grün); Desktop
+  projektweise nacheinander (ein Gesamtlauf wurde wegen Speichermangel abgebrochen): 279 Tests, alle grün bis auf die 4 übersprungenen
+  `Category=Input`-Tests; nach den Review-Fixes MSAA (39), Java (21) und `Uix.Cli.Tests` (86) erneut grün. Review-Agent: 6 Funde + 2 Nits,
+  behoben bzw. dokumentiert (§15.5 „Review“).
+- **Entscheidungen S21b:** (a) MSAA: späte Rückkehr → `dispatched`, Lane-Worker wird aufgegeben, frischer STA-Worker übernimmt;
+  `WM_NULL`-Probe vor jeder Aktion. (b) Java: D2 strikt (`auto` → Hardware, verdeckt → `occluded`, `semantic`/`invoke` →
+  `doAccessibleActions` mit 1-s-Wächter). (c) `java.exe` steht in Tests nur mit Policy (`java`, `semantic`, für Dry-Runs `hardware`)
+  und titelverankerten Selektoren auf der Allowlist (Ausnahme in `CLAUDE.md`). (d) Keine neuen `Category=Input`-Tests.
+- **Übergabe an S22 (CLI, Python, MCP):** `uix click/type/send-keys/invoke/select/focus` (Exit-Codes, `--dry-run`, `--pipe`), Python-
+  Ergonomie und typisierte Exceptions (offen aus S20: `repr` der generierten `TypeParams` enthält den Text), `uix.pytest`-Fixture,
+  `uix mcp --allow-actions --allow-process …` mit `processScope` (Invariante 21); AK-P3, AK-MC1. Offen aus dem Review: Recheck
+  „Feld inzwischen sensibel“ auch im UIA-Ausführer.
 
 ### Übergabe (Stand nach S21a · 2026-12-04)
 - **Stand:** S21a (CDP-Aktionen; `docs/SPEC-PHASE4.md` §6.2, AK-C4) ist fertig. Details in §15.4; SPEC-PHASE4 v0.6 (§6.2 Ablauf,
@@ -1791,3 +1809,78 @@ Hardware-Teile nur gegen eigene Testfenster, mit Idle-Prüfung und Low-Level-Hoo
   `FakeCdpBrowser` mit Aktions-Emulation: Fokus, `selectAll`, `insertText`, Maus-Routing in OOPIFs, `selectOption`, `HangOn`),
   `CdpActionDaemonTests` (In-Process-Daemon über `RoutedElementService` + `CdpInspectionDriver`: Read-only-Beweis, Origins, sensible
   Felder, Techs/Modi), `CliCdpActionDesktopTests` (privates Edge, `ActionDaemon.StartForTestBrowserAsync` mit Policy-Datei).
+
+### 15.5 Umsetzung S21b (MSAA- und Java-Aktionen)
+- **MSAA – Zustand** (`MsaaActionableDriver`, nur Getter, auch im Read-only-Daemon): `MsaaDriver.ReadActionFactsAsync` liest auf der
+  Lane Rolle, Zustand, Rechteck, `get_accDefaultAction`, ob der Wert lesbar ist (nie bei `PROTECTED`) und das Top-Level-Fenster.
+  `enabled` = nicht `UNAVAILABLE`, `visible` = Rechteck und weder `INVISIBLE` noch `OFFSCREEN`, `editable` = Rolle Text ohne
+  `READONLY`, `sensitive` = `STATE_SYSTEM_PROTECTED`. Methoden: `msaa.doDefaultAction` (click/invoke, nur mit Default-Aktion),
+  `msaa.putValue` (type; Anhängen nur mit lesbarem, ungeschütztem Wert), `msaa.select` (select: Container-Rollen Liste/Combo/Outline/
+  Reiterliste/Tabelle per `itemText`/`itemNth`, Einträge mit `SELECTABLE`; focus mit `FOCUSABLE`). `SemanticMayBlock = false`
+  (`accDoDefaultAction` kehrt laut Probe P2 zurück; ein später Rückkehrer ist ohnehin `dispatched`). Ohne Default-Aktion → `auto`
+  klickt per Hardware, `semantic` → `noSemanticEquivalent`.
+- **MSAA – Ausführung** (`MsaaActionExecutor` → `MsaaDriver.ActAsync` → `WorkerPool.InvokeActionAsync` → `MsaaActionWork`): Vorab eine
+  `WM_NULL`-Probe des Fensters (hängt → `Timeout`, weg → `ElementStale`). Auf der STA-Lane des Prozesses (Invariante 3) wird das Ziel
+  ohne Bindung neu aufgelöst, dann genau ein mutierender Aufruf aus `MsaaActionCalls` (`accDoDefaultAction`, `accSelect`,
+  `put_accValue` über die rohen Vtbl-Slots) zwischen `DispatchGate.Begin/End`. Auswahl im Container: Kinder samt einfachen Kindern
+  (ChildIds), eine Ebene tiefer in eine Kind-Liste (Combo-Dropdown); Flags `TAKESELECTION|TAKEFOCUS` bzw. `ADDSELECTION`.
+  Verifikation: Zustand `SELECTED`/`FOCUSED` bzw. Wert neu lesen (nie bei geschützten Feldern). `E_NOTIMPL`/`DISP_E_MEMBERNOTFOUND` des
+  Aufrufs → `NotActionable unsupported` (nichts geschehen, kein Retry).
+- **Späte Rückkehr (1-s-Frist):** `ActionPhases.AwaitAsync` (aus `ActionWorkers` herausgelöst, gemeinsam für UIA-Action-Worker,
+  MSAA-Lanes und Java) wertet die drei Phasen aus (Vorbereitung ≤ 5 s, Rückkehr ≤ 1 s, Verifikation ≤ 2 s). Kehrt ein MSAA-Aufruf zu
+  spät zurück, gibt `WorkerDispatcher.AbandonWorkerOn(thread)` den Lane-Worker auf; ein frischer STA-Worker bedient die Lane weiter
+  (Elemente über den Strukturpfad), der alte entsorgt seinen Kontext nach der Rückkehr auf dem eigenen Thread (Invariante 15). Mehr
+  als `MaxAbandonedWorkers` hängende Worker → `Timeout`. SPEC-PHASE4 §6.3 („Lane bleibt belegt“) ist entsprechend angepasst.
+- **Java – Zustand** (`JavaActionableDriver`): `ReadActionFactsAsync` auf dem Aufruf-Thread (Rolle, englische Zustände, Rechteck, erster
+  nicht leerer Aktionsname, Text-/Selection-Interface). `visible` = `showing` + Rechteck, `enabled`, `editable` = Text-Interface +
+  `editable`, `sensitive` = `password-text`. D2: `java.doAction` ist `SemanticMayBlock` → `auto` mit erlaubter Hardware klickt per
+  `SendInput`, Verdeckung ergibt `occluded` (Hit-Test über `JavaDriver.FromPointAsync`, Treffer = Ziel oder Nachfahre); ohne
+  Hardware, mit `semantic` und bei `invoke` die Default-Aktion. `java.setText`, `java.select`, `java.requestFocus`.
+- **Java – Ausführung** (`JavaActionExecutor` → `JavaDriver.ActAsync` → `JabBridge.InvokeAsync` → `JavaActionWork`): alles auf dem
+  einen Aufruf-Thread über neue `IJabApi`-Methoden (`GetActions`, `IsChildSelected`, `GetText`, `DoAction`, `SetTextContents`,
+  `RequestFocus`, `AddSelection`, `ClearSelection`; `NativeJabApi` lädt sie optional – fehlt ein Export, ist die Aktion `unsupported`).
+  Default-Aktion = erster lokalisierter Name (`Klicken`); Text per `setTextContents` (Anhängen liest den Text, nie bei Passwortfeldern),
+  Verifikation durch kurzes Pollen (Swing wendet Änderungen auf dem EDT an); Auswahl: Listen werden vorher geleert, `JComboBox` ersetzt
+  mit „add“ (Probe P5: kurz `-1`), Einträge über ihren Container (Combo-Vorfahre bevorzugt). Alle Referenzen der Aktion sind transient
+  und werden mit der Sitzung des Jobs auf dem Aufruf-Thread genau einmal freigegeben, auch nach Abbruch/Zeitüberschreitung
+  (`FakeJab`-Buchführung in jedem Test). Blockiert `doAccessibleActions` (modaler `JOptionPane`), meldet der Ausführer nach 1 s
+  `dispatched` + `TargetBusy`; der Wächter der Bridge (`CallBudget`) markiert sie als „busy“, weitere Java-Aufrufe scheitern sofort mit
+  `Timeout`, Suchen melden das Fenster als übersprungen, bis der Aufruf zurückkehrt.
+- **Befund MSAA (2026-12-04):** oleaccs Marshaling lässt `accDoDefaultAction` mit `S_OK` zurückkehren, bevor der Handler der App
+  fertig ist: nach ~1 s, wenn die App weiter pumpt (eigene modale Schleife, wie WinForms-Dialoge in Probe P2), nach ~3 s, wenn ihr
+  UI-Thread blockiert. Ein modaler Dialog liegt damit genau an der 1-s-Frist (Ergebnis mal `dispatched`, mal nicht, nie blockierend);
+  zuverlässig `dispatched` ist nur der nicht pumpende Fall (TestApp-Button „Blockieren“), dessen Fenster bis zur Rückkehr hängt
+  (nächste Aktion → `Timeout` über die `WM_NULL`-Probe).
+- **Befunde (2026-12-04, JDK 23, Swing):** `JList`-Zellen melden die Rolle des Renderers (`label`) mit Zustand `selectable`, nicht
+  `list-item` (Selektor `java::list[…] > java::label[…]`). Während eines offenen `JOptionPane` arbeiten UIA, CDP und MSAA normal weiter;
+  nach dem Schließen ist die Bridge ohne Neustart wieder nutzbar. `requestFocus` kann das Java-Fenster nach vorn holen (dokumentierte
+  Nebenwirkung; der Desktop-Test erlaubt das nur für das Zielfenster).
+- **Komposition:** `DaemonHost` registriert `MsaaActionableDriver`/`JavaActionableDriver`; `WindowsActionExecutors` erzeugt
+  `MsaaActionExecutor`/`JavaActionExecutor` (auch als `IActionTargetControl` des `HardwareExecutor`, tote Caption-Punkte vom UIA-Ausführer)
+  nur mit `--allow-actions`. Vertragstests: mutierende MSAA-Aufrufe nur in `MsaaActionCalls`, erreichbar nur über `MsaaActionWork` →
+  `MsaaActionExecutor`; mutierende JAB-Aufrufe nur in `JavaActionWork`/`JabSession`, der Ausführer nur im `WindowsActionExecutors`.
+- **TestApps:** `Uix.TestApp.Msaa --actions [--action-log P] [--dialog-autoclose-ms N] [--delay-ms N]` (Fenster „Uix MSAA Actions“:
+  „Ausführen“, „Ohne Aktion“ (`E_NOTIMPL`), „Dialog…“ (eigene modale Schleife), „Blockieren“ (UI-Thread schläft ohne zu pumpen), Kontrollkästchen „Option“, Textfelder „Name“, „Kennwort“
+  (`PROTECTED`, Log nur Länge), „Nur lesen“, „Ohne Wert“, Mehrfachliste „Farben“ mit einfachen Kindern, „Aktivieren“/„Verzögert“);
+  Swing-TestApp `--actions [--action-log P] [--dialog-autoclose-ms N] [--delay-ms N]` (stdin `log`; „Ausführen“, „Dialog…“
+  (`JOptionPane` „Uix Java Dialog“, schließt sich selbst), `JCheckBox` „Option“, `JTextField` „Name“, `JPasswordField` „Kennwort“,
+  `JComboBox` „Modus“, `JList` „Farben“, „Aktivieren“/„Verzögert“, „Verdeckt“ unter dem Label „Abdeckung“).
+- **Review (S21b):** (1) Zustandslesen, Wertlesen und der Hit-Test von `receivesEvents` banden bei IA2-Elementen COM-Referenzen, die
+  niemand freigab (die Handles stehen nicht in der Registry) – jetzt immer ungebunden (`bind: false`, `GetPathAsync(INode)`), Test
+  `Action_state_reads_on_an_ia2_element_bind_no_references`. (2) `setTextContents` kopiert in einen Paketpuffer von 1024 Zeichen,
+  `getAccessibleTextRange` liefert höchstens 10240 (`AccessBridgePackages.h`): längere Texte (auch nach dem Anhängen) haben keinen
+  semantischen Weg bzw. werden vor dem Dispatch mit `unsupported` abgelehnt, Lesen über 10239 Zeichen ergibt `null`. (3) Ein Timeout
+  **nach** der Rückkehr des Dispatches (Verifikation, abgebrochener Bridge-Job) gilt als „ausgeführt, nicht verifiziert“ statt
+  `Timeout` (sonst lädt das zu einer zweiten Ausführung ein); ist die Arbeit vor `Begin` fertig/gescheitert, wird das Gate zuerst
+  geschlossen. (4) Java-Listen ersetzen per `ReplaceSelection` (Leeren + Hinzufügen in einem nativen Schritt), damit ein abgebrochener
+  Job die Auswahl nicht leer zurücklässt. (5) Wie bei CDP: Ist ein Feld beim Ausführen geschützt/Passwort, der Guard hat es aber als
+  normal gesehen (`request.Sensitive` false) → `ElementStale`, nichts getippt (bei UIA aus S20 noch offen, Kandidat für S22/S23).
+  (6) Der 128-KB-Puffer von `getAccessibleActions` wird pro Thread wiederverwendet. Bekannte Grenze: Meldet ein MSAA-Aufruf nach
+  dem Dispatch `E_INVALIDARG`, ergibt das wie bei UIA `ElementStale`.
+- **Tests:** `MsaaActionStateTests`, Vertragstest in `MsaaVocabularyTests`, `WorkerPoolTests.A_late_action_return_…`, `JavaActionTests`
+  (`FakeJab` mit Aktionen, Text, Auswahl, Fokus, `ActionGate` für Hänger, Verstoß bei jedem Lesen eines Passwortfelds),
+  `MsaaActionDesktopTests` (In-Process: hängendes Fenster → `Timeout`, beendete App → `ElementStale`, späte Rückkehr → frischer
+  Worker, alter endet nach der Rückkehr), `CliMsaaActionDesktopTests` (AK-MS2, AK-G1/G3, AK-W1, Modaldialog, „Blockieren“), `CliJavaActionDesktopTests` (AK-J3, D2, AK-G1/G3, AK-W1) auf
+  privaten Pipes mit `--exit-with`; Java-Daemons mit Policy-Datei (`techs: ["java"]`, `modes: ["semantic"]` bzw. für den
+  D2-Dry-Run zusätzlich `hardware`) und am eindeutigen Fenstertitel verankerten Selektoren. Neue `Category=Input`-Tests gibt es in S21b
+  nicht (Hardware für MSAA/Java nur als `dryRun`).

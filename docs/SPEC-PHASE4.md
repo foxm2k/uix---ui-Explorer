@@ -1,5 +1,5 @@
 # SPEC – Uix Phase 4 (Aktionen, Auto-Waiting, Sicherheitsmodell)
-Status: v0.6 · 2026-12-04 · Planung freigegeben, Probes P1–P5 eingearbeitet (D1 Vordergrund, D2 Moduswahl), S19, S20 und S21a umgesetzt (AK-U1 präzisiert, §5.9/§6.1 an S20 angeglichen, §6.2 an S21a), S21 geteilt in S21a (CDP) und S21b (MSAA + Java), S21b–S23 offen · verbindlich für Phase 4, ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`
+Status: v0.7 · 2026-12-04 · Planung freigegeben, Probes P1–P5 eingearbeitet (D1 Vordergrund, D2 Moduswahl), S19, S20, S21a und S21b umgesetzt (AK-U1 präzisiert, §5.9/§6.1 an S20 angeglichen, §6.2 an S21a, §6.3/§6.4 an S21b), S21 geteilt in S21a (CDP) und S21b (MSAA + Java), S22–S23 offen · verbindlich für Phase 4, ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`
 und `docs/SPEC-PHASE3.md`. Bei Widerspruch gilt für Phase-4-Themen dieses Dokument; alles, was hier nicht geändert wird, gilt unverändert
 aus den drei anderen.
 
@@ -447,11 +447,21 @@ Bei CDP gilt der Weg über `Input.*` als **semantisch** (keine OS-Maus, kein Vor
   Tasten) nutzt `SendInput` an der physischen Stelle, dann gilt `receivesEvents` zusätzlich für das Fenster unter dem Punkt.
 
 ### 6.3 MSAA/IA2 (S21b)
-- `accDoDefaultAction`, `accSelect`, `put_accValue` auf der STA-Lane des Prozesses, nur über `MsaaActions` mit Freigabe; die
-  Lesepfade bleiben unverändert (Vertragstest aus S16 bleibt für sie bestehen). Wie bei UIA: nach 1 s `dispatched: true`; die Lane
-  bleibt bis zur Rückkehr belegt (ihre Elemente werden ggf. über den Strukturpfad neu aufgelöst).
+- `accDoDefaultAction` (click/invoke), `accSelect` (select mit `TAKESELECTION|TAKEFOCUS` bzw. `ADDSELECTION`; focus mit `TAKEFOCUS`,
+  Methode jeweils `msaa.select`) und `put_accValue` (type, `msaa.putValue`) auf der STA-Lane des Prozesses, nur über `MsaaActionCalls`,
+  die allein der `MsaaActionExecutor` erreicht (Vertragstest); die Lesepfade bleiben unverändert (Vertragstest aus S16 gilt für sie
+  weiter). Zustand: `visible` (Rechteck, `INVISIBLE`/`OFFSCREEN`), `enabled` (`UNAVAILABLE`), `editable` (Rolle Text ohne `READONLY`),
+  `sensitive` = `STATE_SYSTEM_PROTECTED`; der Wert eines geschützten Felds wird nie gelesen (kein Anhängen, keine Verifikation).
+- Wie bei UIA: kehrt der Aufruf nicht binnen 1 s zurück → `dispatched: true` + `TargetBusy`. Der Worker der Lane wird dann
+  aufgegeben und ein frischer STA-Worker übernimmt die Lane (die Elemente werden über ihren Strukturpfad neu aufgelöst); der alte gibt
+  seine COM-Referenzen nach der Rückkehr auf seinem eigenen Thread frei. So bleibt derselbe Prozess erreichbar, während z. B. ein
+  modaler Dialog den alten Worker blockiert. Zu viele hängende Worker → `Timeout`. Vor jeder Aktion prüft eine `WM_NULL`-Probe das
+  Fenster: hängt es → `Timeout`, ist es weg → `ElementStale`. Befund (S21b): oleacc lässt `accDoDefaultAction` selbst nach ~1 s
+  (App pumpt, z. B. modaler Dialog) bzw. ~3 s (UI-Thread blockiert) mit `S_OK` zurückkehren; ein modaler Dialog ergibt deshalb nicht
+  zuverlässig `dispatched`, blockiert den Aufrufer aber nie.
 - `E_NOTIMPL`/`DISP_E_MEMBERNOTFOUND` → `auto` nimmt Hardware (vor dem Dispatch erkannt über `get_accDefaultAction` bzw. Zustände),
-  sonst `NotActionable unsupported`.
+  sonst `NotActionable unsupported`; meldet erst der Aufruf selbst `E_NOTIMPL`, ist nichts geschehen → `NotActionable unsupported`
+  ohne Wiederholung und ohne Moduswechsel (Invariante 17).
 
 ### 6.4 Java Access Bridge (S21b)
 - `doAccessibleActions` (Default-Aktion), `setTextContents`, `requestFocus`, `addAccessibleSelectionFromContext`,
@@ -462,6 +472,17 @@ Bei CDP gilt der Weg über `Input.*` als **semantisch** (keine OS-Maus, kein Vor
   fester String. `doAccessibleActions` mit modalem Dialog blockiert die ganze DLL → `auto` klickt Java per Hardware (§5.8).
   `requestFocus` holt das Java-Fenster in den Vordergrund (Nebenwirkung, dokumentiert). `addAccessibleSelectionFromContext` meldet bei
   `JComboBox` kurz `-1`, dann den Index.
+- **Umsetzung S21b:** Zustand `visible` = Zustand `showing` und nicht leeres Rechteck, `enabled`, `editable` (Text-Interface +
+  `editable`), `sensitive` = Rolle `password-text` (deren Text wird nie gelesen). D2: Die Default-Aktion gilt als blockierend
+  (`SemanticMayBlock`); `auto` klickt deshalb per Hardware, wenn die Policy Hardware erlaubt, und scheitert bei Verdeckung mit
+  `occluded` (kein stiller Rückfall); ohne Hardware, mit `mode: semantic` oder bei `action.invoke` läuft `doAccessibleActions`.
+  Auswahl: Container per `itemText`/`itemNth` (Listen leeren vorher, `JComboBox` ersetzt mit „add“), Einträge (bei `JList` meldet
+  JDK 23 die Rolle `label` mit Zustand `selectable`) über ihren Container. Jede `JOBJECT64`-Referenz einer Aktion ist transient und
+  wird mit der Sitzung des Jobs auf dem Aufruf-Thread genau einmal freigegeben, auch bei Fehler und Zeitüberschreitung. Texte über
+  1023 Zeichen (Paketpuffer von `setTextContents`) haben keinen semantischen Weg (`auto` tippt per Hardware, `semantic` →
+  `noSemanticEquivalent`); ergibt erst das Anhängen einen zu langen Text → `NotActionable unsupported`, nichts gesendet.
+  Geprüft (2026-12-04, JDK 23): Während ein `JOptionPane` offen ist, scheitern Java-Aufrufe sofort mit `Timeout` bzw. Suchen melden das
+  Fenster als übersprungen; UIA, CDP und MSAA arbeiten weiter; nach dem Schließen antwortet die Bridge wieder.
 
 ## 7. Protokoll-Delta
 ```

@@ -145,16 +145,34 @@ public sealed class ActionWorkers(int maxOutstanding = 4, TimeSpan? returnDeadli
             throw;
         }
 
+        return await ActionPhases.AwaitAsync(gate, done.Task, prepareTimeout, ReturnDeadline, VerifyDeadline, onLateReturn: null, cancellationToken)
+            .ConfigureAwait(false);
+    }
+}
+
+/// <summary>
+/// The three phases of an action whose work runs on another thread (<see cref="ActionWorkers"/>, or an STA lane via
+/// <see cref="WorkerPool{TContext}.InvokeActionAsync{T}"/>): prepare (bounded, cancellable, nothing dispatched), return of the
+/// dispatching call (late → <c>Dispatched</c>), verification (late → reported without it).
+/// </summary>
+public static class ActionPhases
+{
+    /// <param name="onLateReturn">Runs once when the dispatching call misses the return deadline (e.g. hand the lane to a fresh worker).</param>
+    public static async Task<ActionWorkerOutcome<T>> AwaitAsync<T>(
+        DispatchGate gate, Task<T> done, TimeSpan prepareTimeout, TimeSpan returnDeadline, TimeSpan verifyDeadline, Action? onLateReturn,
+        CancellationToken cancellationToken)
+    {
         // 1) Until the dispatch begins (or the work ends before it): bounded, cancellable – giving up here dispatches nothing.
         using (var prepare = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
         {
             prepare.CancelAfter(prepareTimeout);
             try
             {
-                await Task.WhenAny(gate.Begun, done.Task).WaitAsync(prepare.Token).ConfigureAwait(false);
+                await Task.WhenAny(gate.Begun, done).WaitAsync(prepare.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (gate.TryAbandon())
             {
+                ObserveLater(done);
                 cancellationToken.ThrowIfCancellationRequested();
                 throw new TimeoutException("The target did not get ready for the action in time (the application may be hung).");
             }
@@ -164,28 +182,40 @@ public sealed class ActionWorkers(int maxOutstanding = 4, TimeSpan? returnDeadli
             }
         }
 
-        if (done.Task.IsCompleted && !gate.HasBegun)
+        // Failed or finished before a dispatch: close the gate first, so work that failed from outside (an abandoned job) can never
+        // begin a dispatch afterwards (review S21b). If the dispatch began in the same moment, it runs to its end like any other.
+        if (done.IsCompleted && !gate.HasBegun && gate.TryAbandon())
         {
-            return new ActionWorkerOutcome<T>(false, true, await done.Task.ConfigureAwait(false)); // failed or finished before a dispatch
+            return new ActionWorkerOutcome<T>(false, true, await done.ConfigureAwait(false));
         }
 
         // 2) The dispatch began: it is not cancelled any more (invariant 17). Late return = dispatched (TargetBusy).
-        var returned = await Task.WhenAny(gate.Returned, Task.Delay(ReturnDeadline, CancellationToken.None)).ConfigureAwait(false);
+        var returned = await Task.WhenAny(gate.Returned, Task.Delay(returnDeadline, CancellationToken.None)).ConfigureAwait(false);
         if (returned != gate.Returned)
         {
-            ObserveLater(done.Task);
+            onLateReturn?.Invoke();
+            ObserveLater(done);
             return new ActionWorkerOutcome<T>(true, false, default);
         }
 
         // 3) Verification after the dispatch.
-        var finished = await Task.WhenAny(done.Task, Task.Delay(VerifyDeadline, CancellationToken.None)).ConfigureAwait(false);
-        if (finished != done.Task)
+        var finished = await Task.WhenAny(done, Task.Delay(verifyDeadline, CancellationToken.None)).ConfigureAwait(false);
+        if (finished != done)
         {
-            ObserveLater(done.Task);
+            ObserveLater(done);
             return new ActionWorkerOutcome<T>(false, false, default);
         }
 
-        return new ActionWorkerOutcome<T>(false, true, await done.Task.ConfigureAwait(false));
+        try
+        {
+            return new ActionWorkerOutcome<T>(false, true, await done.ConfigureAwait(false));
+        }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+        {
+            // The dispatch returned; only the verification ran out of time (e.g. the Java bridge's watchdog abandoned the job while it
+            // re-read the target). Executed, unverified – never a Timeout, which would invite a second execution (invariant 17).
+            return new ActionWorkerOutcome<T>(false, false, default);
+        }
     }
 
     private static void ObserveLater(Task task) => task.ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);

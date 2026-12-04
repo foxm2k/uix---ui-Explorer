@@ -601,3 +601,41 @@ Automatisch abgesichert:
   normal; nach dem Schließen des Dialogs von Hand ist die Seite wieder bedienbar
 - [ ] S21a-03 **Hohe Skalierung/Zoom:** Edge mit 150 % Zoom bzw. auf einem Monitor mit 150 % – Klick auf einen Button unter dem Falz
   (Seite scrollt, Klick trifft), `uix highlight` des Ziels deckt sich danach mit dem Button
+
+## S21b – MSAA- und Java-Aktionen (Phase 4)
+Automatisch abgesichert:
+- MSAA ohne Desktop (`MsaaActionStateTests`, Vertragstests in `MsaaVocabularyTests`): Zustände (`UNAVAILABLE`, `INVISIBLE`/`OFFSCREEN`,
+  Text ohne `READONLY`, `PROTECTED` = sensibel), Methodenwahl (Default-Aktion, `accSelect` für Auswahl und Fokus, `put_accValue`;
+  Anhängen nie bei geschützten oder unlesbaren Werten), Hardware-Pfad ohne Default-Aktion; mutierende `IAccessible`-Aufrufe nur in
+  `MsaaActionCalls`, erreichbar nur über den Ausführer. `WorkerPoolTests`: späte Rückkehr → `dispatched`, frischer Worker bedient die
+  Lane, der alte wird nach der Rückkehr freigegeben.
+- Java ohne Desktop (`JavaActionTests` gegen `FakeJab`): erster lokalisierter Aktionsname, Text ersetzen/anhängen mit Verifikation,
+  Passwort nie gelesen (jedes Lesen wäre ein Verstoß), Auswahl in Liste (ersetzen/additiv/Eintrag) und Combo, Fokus, blockierende
+  Aktion → `dispatched` + `TargetBusy`, Bridge „busy“ bis zur Rückkehr, danach wieder nutzbar; reines Zustandslesen ohne einen einzigen
+  mutierenden Aufruf (AK-G1); jede Referenz genau einmal freigegeben (auch bei `notFound`, veraltetem Ziel und Zeitüberschreitung);
+  mutierende JAB-Aufrufe nur in `JavaActionWork`/`JabSession`.
+- Gegen die MSAA-TestApp (`CliMsaaActionDesktopTests`, privater Daemon mit `--exit-with`, `--no-hardware`): AK-MS2 (Default-Aktion,
+  Kontrollkästchen, Wert mit Unicode, Anhängen, Auswahl einfacher Kinder per Name/Position/Eintrag, Fokus, `notFound`, `E_NOTIMPL` →
+  `unsupported`), Hardware-Pfad ohne Default-Aktion nur als `dryRun`, ohne Hardware `ActionDenied`, Modaldialog blockiert nie und
+  derselbe Prozess bleibt bedienbar, nicht pumpender Handler → `dispatched` + `TargetBusy`, danach sofort `Timeout` bis zur Rückkehr;
+  In-Process (`MsaaActionDesktopTests`): hängendes Fenster → `Timeout` ohne Senden, beendete App → `ElementStale`, frischer Lane-Worker, Auto-Wait, geschütztes Feld nur mit `--allow-sensitive-input` (App loggt nur die Länge),
+  Read-only-Daemon führt nichts aus; **Cursor und Vordergrund exakt unverändert**.
+- Gegen die Swing-TestApp (`CliJavaActionDesktopTests`, `java.exe` nur mit Policy-Datei `techs: ["java"]` und am eindeutigen Titel
+  verankerten Selektoren): AK-J3 (Default-Aktion, Kontrollkästchen, Text, `JComboBox`, `JList`, Fokus), `JOptionPane` → `dispatched`,
+  Bridge währenddessen „busy“ (Java-Aufrufe scheitern sofort, UIA arbeitet weiter), danach wieder nutzbar; D2 als `dryRun`
+  (`auto` → Hardware, `semantic`/`invoke` → `java.doAction`, verdeckter Button → `occluded`), Auto-Wait, `JPasswordField` nur mit
+  `--allow-sensitive-input`, Read-only-Daemon führt nichts aus.
+
+- [ ] S21b-01 **MSAA-App im Hintergrund:** `Uix.TestApp.Msaa.exe --actions --action-log %TEMP%\msaa.log` starten, ein anderes Fenster
+  davorlegen, `uix daemon --allow-actions --allow-process Uix.TestApp.Msaa.exe --no-hardware --pipe uix-manual --exit-with <PID der
+  Python-Konsole>`, in Python `action_click`/`action_select`/`action_type` auf `window[name="Uix MSAA Actions"] >> msaa::…` → das Log
+  zeigt die Reaktionen, das Fenster bleibt **hinten**, der Mauszeiger bewegt sich nicht; „Dialog…“ öffnet den modalen Dialog, die
+  Antwort kommt nach ~1 s (je nach Timing mit `dispatched: True`), andere Buttons derselben App reagieren weiter
+- [ ] S21b-02 **Java-Fokus und Vordergrund:** Swing-TestApp mit `--actions` (Bridge per `-Djavax.accessibility.assistive_technologies=…`
+  nur für diese JVM), Daemon wie in S21b-01 mit `--allow-process java.exe --policy <techs ["java"], modes ["semantic"]>` und am Titel
+  verankerten Selektoren; `action_focus` auf „Name“ → prüfen, ob/wie das Java-Fenster nach vorn kommt (dokumentierte Nebenwirkung),
+  der Cursor bleibt stehen; „Dialog…“ → `dispatched: True`, solange der Dialog offen ist, liefern Java-Selektoren `Timeout`/übersprungen,
+  `uix tree` und UIA-Selektoren anderer Apps funktionieren normal
+- [ ] S21b-03 **Java per Hardware (optional, nur nach Absprache):** Daemon ohne `--no-hardware` und mit `modes ["semantic","hardware"]`,
+  `action_click` (auto) auf „Ausführen“ → echter Klick (Fenster kommt nach vorn, Cursor kehrt zurück); auf „Verdeckt“ → `occluded`,
+  kein Klick

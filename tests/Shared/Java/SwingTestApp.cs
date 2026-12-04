@@ -92,7 +92,8 @@ internal sealed class SwingTestApp : IDisposable
 
     /// <param name="uiScale">Java's <c>sun.java2d.uiScale</c> (e.g. 1.5), <c>null</c> = the monitor's scale.</param>
     /// <param name="bridge">Whether this JVM enables the Access Bridge (false: AK-J2 diagnosis).</param>
-    public static SwingTestApp Launch(string? title = null, int x = 140, int y = 520, double? uiScale = null, bool bridge = true)
+    /// <param name="extra">More arguments of the app, e.g. <c>--actions --action-log PATH</c> (S21b).</param>
+    public static SwingTestApp Launch(string? title = null, int x = 140, int y = 520, double? uiScale = null, bool bridge = true, IEnumerable<string>? extra = null)
     {
         SkipUnlessAvailable();
         var classes = Compile();
@@ -119,7 +120,7 @@ internal sealed class SwingTestApp : IDisposable
             start.ArgumentList.Add("-Dsun.java2d.uiScale=" + scale.ToString(CultureInfo.InvariantCulture));
         }
 
-        foreach (var argument in new[] { "-cp", classes, "UixSwingTestApp", "--title", title, "--position", $"{x},{y}", "--topmost" })
+        foreach (var argument in new[] { "-cp", classes, "UixSwingTestApp", "--title", title, "--position", $"{x},{y}", "--topmost" }.Concat(extra ?? []))
         {
             start.ArgumentList.Add(argument);
         }
@@ -162,6 +163,16 @@ internal sealed class SwingTestApp : IDisposable
     {
         Send($"freeze {milliseconds.ToString(CultureInfo.InvariantCulture)}");
         Expect("FROZEN", TimeSpan.FromSeconds(10));
+    }
+
+    /// <summary>The action log of an app started with <c>--actions</c> (stdin command <c>log</c>).</summary>
+    public IReadOnlyList<string> ActionLog() =>
+        [.. ReadLog()];
+
+    private IEnumerable<string> ReadLog()
+    {
+        Send("log");
+        return ReadUntil("END", TimeSpan.FromSeconds(10)).Where(l => l.StartsWith("LOG\t", StringComparison.Ordinal)).Select(l => l[4..]);
     }
 
     /// <summary>Waits until a frozen EDT runs again.</summary>
