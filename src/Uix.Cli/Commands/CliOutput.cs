@@ -83,7 +83,7 @@ internal static class CliOutput
         UixErrorCodes.NotFound => "NotFound",
         UixErrorCodes.UnsupportedTech => "UnsupportedTech",
         UixErrorCodes.NotCapturable => "NotCapturable",
-        _ => $"error {code}",
+        _ => ProtocolMethods.ErrorCodes.FirstOrDefault(e => e.Value == code).Key ?? $"error {code}",
     };
 
     public static string Describe(UixRpcException ex) => $"{ErrorName(ex.Code)}: {ex.Message}";

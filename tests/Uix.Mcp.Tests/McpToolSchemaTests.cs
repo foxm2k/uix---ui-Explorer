@@ -31,16 +31,32 @@ public sealed class McpToolSchemaTests
         ["uix_highlight_clear"] = UixMethods.HighlightClear,
     };
 
+    /// <summary>The opt-in action tools (SPEC-PHASE4 §9): their schemas lack <c>processScope</c>, which uix mcp sets itself.</summary>
+    private static readonly Dictionary<string, string> ActionMethodOf = new()
+    {
+        ["uix_click"] = UixMethods.ActionClick,
+        ["uix_type"] = UixMethods.ActionType,
+        ["uix_send_keys"] = UixMethods.ActionSendKeys,
+        ["uix_invoke"] = UixMethods.ActionInvoke,
+        ["uix_select"] = UixMethods.ActionSelect,
+        ["uix_focus"] = UixMethods.ActionFocus,
+    };
+
     private static readonly string[] DocumentationKeys = ["description", "default", "minimum", "maximum"];
 
     private readonly UixToolset _tools = new(
+        new DaemonGateway(new UixClientOptions { AutoStart = false }, new McpLog(TextWriter.Null)), new McpLog(TextWriter.Null),
+        actionProcesses: ["app.exe"]);
+
+    private readonly UixToolset _readOnly = new(
         new DaemonGateway(new UixClientOptions { AutoStart = false }, new McpLog(TextWriter.Null)), new McpLog(TextWriter.Null));
 
     [Fact]
     public void Every_tool_uses_the_params_DTO_of_its_protocol_method()
     {
-        Assert.Equal(MethodOf.Keys.Append("uix_pick").Order(), _tools.ParamsTypes.Keys.Order());
-        foreach (var (tool, method) in MethodOf)
+        Assert.Equal(MethodOf.Keys.Append("uix_pick").Order(), _readOnly.ParamsTypes.Keys.Order());
+        Assert.Equal(MethodOf.Keys.Concat(ActionMethodOf.Keys).Append("uix_pick").Order(), _tools.ParamsTypes.Keys.Order());
+        foreach (var (tool, method) in MethodOf.Concat(ActionMethodOf))
         {
             Assert.Equal(ProtocolMethods.Methods.Single(m => m.Name == method).ParamsType, _tools.ParamsTypes[tool]);
         }
@@ -72,6 +88,11 @@ public sealed class McpToolSchemaTests
             }
 
             var exported = ProtocolSchema.BuildInputSchema(_tools.ParamsTypes[tool.Name]);
+            if (ActionMethodOf.ContainsKey(tool.Name))
+            {
+                Assert.True(exported["properties"]!.AsObject().Remove("processScope"), tool.Name);
+            }
+
             Assert.True(JsonNode.DeepEquals(exported, stripped), $"{tool.Name}: {stripped.ToJsonString()} != {exported.ToJsonString()}");
         }
     }

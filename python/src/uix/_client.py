@@ -15,7 +15,8 @@ from types import TracebackType
 from typing import Any, Protocol, Self
 
 from . import _autostart, _discovery, waiting
-from ._generated.methods import NOTIFICATIONS, PROTOCOL_VERSION, GeneratedMethods
+from ._actions import ActionMethods
+from ._generated.methods import NOTIFICATIONS, PROTOCOL_VERSION
 from ._generated.protocol import HelloResult, NodeSummary
 from ._pipe import PipeTransport, open_pipe
 from .errors import (
@@ -60,7 +61,7 @@ class _Pending:
         self.error: UixError | None = None
 
 
-class Client(GeneratedMethods):
+class Client(ActionMethods):
     """One persistent connection to the Uix daemon.
 
     Create it with ``Client.connect()`` (alias ``uix.connect()``), ideally as a context manager. Every protocol method
@@ -68,6 +69,11 @@ class Client(GeneratedMethods):
     generic ``call``. All methods are thread-safe and take ``timeout`` (seconds, client-side) and ``cancel`` (a
     ``threading.Event``): when either fires, the client sends ``$/cancelRequest`` and raises at once
     (``UixTimeoutError(client_side=True)`` or ``RequestCancelledError``) without waiting for the daemon.
+
+    Actions (SPEC-PHASE4 §10, only against a daemon started with ``uix daemon --allow-actions``; ``dry_run`` works on
+    any): ``click``, ``type_text``, ``send_keys``, ``invoke``, ``select`` and ``focus`` take the target as ``"e:42"`` or
+    a selector (see ``uix._actions.ActionMethods``). Unlike the per-call ``timeout`` of the generated methods, their
+    ``timeout`` is how long the daemon waits for an actionable target; the client-side deadline is that plus 5 s.
     """
 
     def __init__(self, handle: int, pipe_name: str, *, daemon_started: bool = False) -> None:

@@ -15,7 +15,7 @@ public sealed class UixClient : IAsyncDisposable
     {
         _stream = stream;
         DaemonWasStarted = daemonWasStarted;
-        _rpc = UixWire.CreateRpc(stream);
+        _rpc = new ClientRpc(UixWire.CreateHandler(stream));
         _rpc.AddLocalRpcTarget(new NotificationTarget(this), new JsonRpcTargetOptions());
         Completion = _rpc.Completion.ContinueWith(static _ => { }, CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
@@ -135,11 +135,39 @@ public sealed class UixClient : IAsyncDisposable
     public Task HighlightClearAsync(string? highlightId = null, CancellationToken cancellationToken = default) =>
         InvokeAsync<EmptyResult>(UixMethods.HighlightClear, new HighlightClearParams { HighlightId = highlightId }, cancellationToken);
 
+    // ----- actions (SPEC-PHASE4 §5, capability "actions"); errors: ActionsDisabled, ActionDenied, NotActionable, ActionFailed
+    // with UixRpcException.ActionError, plus ElementStale, Timeout, AccessDenied, PickerBusy, InvalidParams, SelectorSyntax.
+
+    public Task<ActionResult> ActionClickAsync(ClickParams request, CancellationToken cancellationToken = default) =>
+        InvokeAsync<ActionResult>(UixMethods.ActionClick, request, cancellationToken);
+
+    /// <remarks>The text never appears in a log, an exception or a result (invariant 19).</remarks>
+    public Task<ActionResult> ActionTypeAsync(TypeParams request, CancellationToken cancellationToken = default) =>
+        InvokeAsync<ActionResult>(UixMethods.ActionType, request, cancellationToken);
+
+    public Task<ActionResult> ActionSendKeysAsync(SendKeysParams request, CancellationToken cancellationToken = default) =>
+        InvokeAsync<ActionResult>(UixMethods.ActionSendKeys, request, cancellationToken);
+
+    public Task<ActionResult> ActionInvokeAsync(InvokeParams request, CancellationToken cancellationToken = default) =>
+        InvokeAsync<ActionResult>(UixMethods.ActionInvoke, request, cancellationToken);
+
+    public Task<ActionResult> ActionSelectAsync(SelectParams request, CancellationToken cancellationToken = default) =>
+        InvokeAsync<ActionResult>(UixMethods.ActionSelect, request, cancellationToken);
+
+    public Task<ActionResult> ActionFocusAsync(FocusParams request, CancellationToken cancellationToken = default) =>
+        InvokeAsync<ActionResult>(UixMethods.ActionFocus, request, cancellationToken);
+
     public async ValueTask DisposeAsync()
     {
         _rpc.Dispose();
         await _stream.DisposeAsync().ConfigureAwait(false);
         await Completion.ConfigureAwait(false);
+    }
+
+    /// <summary>Keeps <c>error.data</c> as a <see cref="System.Text.Json.JsonElement"/> (<see cref="UixRpcException.ErrorData"/>).</summary>
+    private sealed class ClientRpc(IJsonRpcMessageHandler handler) : JsonRpc(handler)
+    {
+        protected override Type? GetErrorDetailsDataType(StreamJsonRpc.Protocol.JsonRpcError error) => typeof(System.Text.Json.JsonElement);
     }
 
     /// <summary>Receives server-to-client notifications.</summary>

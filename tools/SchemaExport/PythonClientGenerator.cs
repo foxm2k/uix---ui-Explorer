@@ -38,6 +38,11 @@ public static class PythonClientGenerator
     {
         ["SelectorSyntax"] = ("SelectorSyntaxError", "SelectorSyntaxDetails"),
         ["Timeout"] = ("UixTimeoutError", "TimeoutDetails"),
+
+        // SPEC-PHASE4 §10: reason, count, waited_ms, … from ActionErrorData.
+        ["ActionDenied"] = ("ActionDeniedError", "ActionErrorDetails"),
+        ["NotActionable"] = ("NotActionableError", "ActionErrorDetails"),
+        ["ActionFailed"] = ("ActionFailedError", "ActionErrorDetails"),
     };
 
     /// <summary>Hand-written helper methods appended to a generated dataclass (SPEC-PHASE2 §9.3).</summary>
@@ -48,6 +53,16 @@ public static class PythonClientGenerator
             "def png_bytes(self) -> bytes:",
             "    \"\"\"The PNG image (``data`` decoded from base64).\"\"\"",
             "    return base64.b64decode(self.data)",
+        ],
+
+        // Invariant 19: the typed text never shows up in a repr (tracebacks, logs, debuggers) – only its length.
+        ["TypeParams"] =
+        [
+            "def __repr__(self) -> str:",
+            "    \"\"\"Like the dataclass repr, but the text redacted to its length (invariant 19).\"\"\"",
+            "    fields = \", \".join(f\"{name}={getattr(self, name)!r}\" for name in self.__dataclass_fields__ if name != \"text\")",
+            "    length = len(self.text) if isinstance(self.text, str) else \"?\"",
+            "    return f\"TypeParams(text=<redacted {length} chars>, {fields})\"",
         ],
     };
 
@@ -371,7 +386,8 @@ public static class PythonClientGenerator
         w.Line();
         w.Line("from typing import Final");
         w.Line();
-        w.Line("from .._errors_base import SelectorSyntaxDetails, TimeoutDetails, UixError");
+        var mixins = SpecialErrors.Values.Select(s => s.Mixin).OfType<string>().Append("UixError").Distinct().Order(StringComparer.Ordinal);
+        w.Line($"from .._errors_base import {string.Join(", ", mixins)}");
         w.Line();
         var codes = methods["errorCodes"]!.AsObject().Select(p => (Name: p.Key, Code: p.Value!.GetValue<int>())).ToList();
         var classes = codes.Select(c => (c.Name, c.Code, Class: SpecialErrors.TryGetValue(c.Name, out var s) ? s.ClassName : c.Name + "Error",

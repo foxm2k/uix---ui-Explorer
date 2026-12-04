@@ -486,6 +486,34 @@ public sealed class ActionRpcTests
     }
 
     [Fact]
+    public async Task The_dotnet_client_exposes_the_action_error_data()
+    {
+        await using var daemon = new ActionHarness(ActionHarness.Allow("fake.exe"));
+        daemon.Elements.ChildCount = 7;
+        await using var client = await daemon.ConnectAsync();
+
+        var ambiguous = await Assert.ThrowsAsync<Uix.Client.UixRpcException>(() =>
+            client.ActionClickAsync(new ClickParams { Selector = "window >> button", TimeoutMs = 3000 }, Ct));
+        Assert.Equal(UixErrorCodes.NotActionable, ambiguous.Code);
+        Assert.Equal("ambiguous", ambiguous.ActionError!.Reason);
+        Assert.Equal(7, ambiguous.ActionError.Count);
+        Assert.Equal(5, ambiguous.ActionError.Matches!.Count);
+
+        var denied = await Assert.ThrowsAsync<Uix.Client.UixRpcException>(() =>
+            client.ActionTypeAsync(new TypeParams { ElementId = "e:101", Text = Secret, ProcessScope = ["other.exe"] }, Ct));
+        Assert.Equal(UixErrorCodes.ActionDenied, denied.Code);
+        Assert.Equal("notAllowlisted", denied.ActionError!.Reason);
+        Assert.DoesNotContain(Secret, denied.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(Secret, denied.ErrorData.ToString()!, StringComparison.Ordinal);
+
+        var syntax = await Assert.ThrowsAsync<Uix.Client.UixRpcException>(() =>
+            client.ActionClickAsync(new ClickParams { Selector = "window >> button[", TimeoutMs = 0 }, Ct));
+        Assert.Equal(UixErrorCodes.SelectorSyntax, syntax.Code);
+        Assert.Null(syntax.ActionError);
+        Assert.Equal(JsonValueKind.Object, syntax.ErrorData!.Value.ValueKind);
+    }
+
+    [Fact]
     public async Task Cancel_request_ends_the_wait_at_once_without_executing()
     {
         await using var daemon = new ActionHarness(ActionHarness.Allow("fake.exe"));

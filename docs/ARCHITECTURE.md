@@ -1,5 +1,5 @@
 # Architektur – Uix
-Status: v1.6 · 2026-12-04 · Phase 2 und 3 umgesetzt, Phase 4 läuft (S19, S20, S21a und S21b umgesetzt, S22–S23 geplant) · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`,
+Status: v1.7 · 2026-12-04 · Phase 2 und 3 umgesetzt, Phase 4 läuft (S19, S20, S21a, S21b und S22 umgesetzt, S23 geplant) · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`,
 `docs/SPEC-PHASE3.md` und `docs/SPEC-PHASE4.md` (das *Was*) um das *Wie*
 
 ## 1. Überblick
@@ -483,7 +483,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S20 UIA-Aktionen & Win32-Input** | UIA-Patterns auf Action-Workern, `InputInjector`/`KeyboardMap`/`ForegroundControl`/`UserInputWatch`, Moduswahl, UIPI, Cursor-Restore, Flash; TestApps mit Action-Log, verzögerten/bewegten/verdeckten Elementen, PasswordBox, ComboBox, Modaldialog | Desktop (semantisch), `Category=Input` mit `UIX_TEST_INPUT=1`; AK-U1, AK-H1, AK-W1 |
 | ✅ | **S21a CDP-Aktionen** | CDP-Aktionsstufe mit `CdpActionGrant` und Funktionskatalog `CdpActionFunctions`, Zustände (`visible`/`enabled`/`editable`/`sensitive`, `receivesEvents` per `DOM.getNodeForLocation`), `Input.*`, `insertText`, `selectOption`, `DOM.focus`; Action-Log in der Web-TestApp | Fake-Browser (inkl. Read-only-Beweis), Edge-Desktop mit privater Pipe; AK-C4 |
 | ✅ | **S21b MSAA- und Java-Aktionen** | MSAA `accDoDefaultAction`/`accSelect`/`put_accValue` auf der STA-Lane, JAB-Aktionen hinter `IJabApi`; Action-Logs in MSAA- und Swing-TestApp | FakeJab/Desktop; AK-MS2, AK-J3 |
-| ⬜ | **S22 CLI, Python, MCP** | `uix click/type/send-keys/invoke/select/focus`, Python-Ergonomie und Exceptions, `uix.pytest`-Fixture, `uix mcp --allow-actions` mit `processScope` | CLI-, Python-, MCP-Tests; AK-P3, AK-MC1 |
+| ✅ | **S22 CLI, Python, MCP** | `uix click/type/send-keys/invoke/select/focus`, Python-Ergonomie und Exceptions, `uix.pytest`-Fixture, `uix mcp --allow-actions` mit `processScope` | CLI-, Python-, MCP-Tests; AK-P3, AK-MC1 |
 | ⬜ | **S23 Inspector-Sandbox & Abschluss** | „Test Action“-Leiste mit Dry-Run, Read-only-Status, Cross-Tech-Akzeptanz, Review, Doku | Vitest, Inspector-Desktop; AK-I1, AK-T3 |
 
 ### Plan Phase 2 (Stand 2026-11-29)
@@ -508,6 +508,23 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   Autostart und Standard-Daemon bleiben read-only, die Policy steht nur beim Start fest. Höchstens eine Ausführung pro Aufruf, nie bei
   Mehrdeutigkeit. Kein getippter Text in Logs/Fehlern. Hardware-Input-Tests nur mit `UIX_TEST_INPUT=1` und Ankündigung; Daemons mit
   Aktionen in Tests nur auf privater Pipe mit `--exit-with`. Keine neuen NuGet-Abhängigkeiten.
+
+### Übergabe (Stand nach S22 · 2026-12-04)
+- **Stand:** S22 (CLI-Aktionsbefehle, Python-Ergonomie und `uix_actions`, MCP-Opt-in; `docs/SPEC-PHASE4.md` §8–§10 v0.8, AK-P3,
+  AK-MC1) ist fertig. Details in §15.6. Keine Protokolländerung (`SchemaExport --check` aktuell; nur der Python-Generator ist erweitert).
+- **Tests:** Clean-Build ohne Warnungen; Web lint/test (266)/build grün; Unit/Contract 1367 grün; Desktop nacheinander 285 Tests:
+  alle grün bis auf die 4 übersprungenen `Category=Input`-Tests, 3 CDP-Tests, die sich wegen eines verdeckenden Fensters übersprangen
+  (einzeln danach 42/42 grün), und einen Ausreißer im S21b-Timing-Test `MsaaActionDesktopTests.A_late_return_…` (oleacc kehrte nach
+  ~3 s zurück; einzeln 3× grün, ohne Bezug zu S22). Nach den Review-Fixes `Uix.Mcp.Tests` (58), Python ohne Desktop, die neuen
+  Desktop-Klassen und `Uix.Cli.Tests` komplett erneut grün.
+- **Entscheidungen S22:** (a) Aktionsbefehle verbinden nie per Autostart (E2), Exit 1 mit Startbefehl. (b) MCP setzt `processScope`
+  selbst und weist ein mitgeschicktes ab; die Aktions-Tools stehen hinter den 12 unveränderten Lese-Tools (Byte-Snapshots). (c) Python-
+  `timeout` in Sekunden (Daemon-Wartezeit), Client-Frist + 5 s. (d) `uix.exe` liest keine Response-Files mehr (`@datei`), und Parserfehler
+  von `type`/`send-keys` nennen keine Tokens.
+- **Übergabe an S23 (Inspector-Sandbox & Abschluss):** „Test Action“-Leiste unter dem Selektor-Editor (Dry Run per Default, ohne
+  Capability `actions` ausgeblendet, Read-only-Status aus `hello.actionPolicy`), Cross-Tech-Akzeptanz, Review, Doku, Übernahme der
+  Phase-2–4-Specs in `SPEC.md` nach dem gesammelten manuellen Endtest. Das Frontend kann `ActionResult`/`ActionErrorData` direkt aus
+  `src/generated/protocol.ts` nehmen; Fehlertexte/Hinweise wie in `Uix.Mcp/ActionText.cs`.
 
 ### Übergabe (Stand nach S21b · 2026-12-04)
 - **Stand:** S21b (MSAA- und Java-Aktionen; `docs/SPEC-PHASE4.md` §6.3/§6.4 v0.7, AK-MS2, AK-J3) ist fertig, damit S21 komplett. Details
@@ -1888,3 +1905,47 @@ Hardware-Teile nur gegen eigene Testfenster, mit Idle-Prüfung und Low-Level-Hoo
   privaten Pipes mit `--exit-with`; Java-Daemons mit Policy-Datei (`techs: ["java"]`, `modes: ["semantic"]` bzw. für den
   D2-Dry-Run zusätzlich `hardware`) und am eindeutigen Fenstertitel verankerten Selektoren. Neue `Category=Input`-Tests gibt es in S21b
   nicht (Hardware für MSAA/Java nur als `dryRun`).
+
+### 15.6 Umsetzung S22 (CLI, Python, MCP)
+- **.NET-Client:** `UixClient` hat `ActionClickAsync` … `ActionFocusAsync`. `UixRpcException` trägt `ErrorData` (rohes `error.data`
+  als `JsonElement`) und `ActionError` (`ActionErrorData`, sobald `reason` vorhanden ist); dafür liest der Client-`JsonRpc`
+  (`ClientRpc.GetErrorDetailsDataType`) Fehlerdaten als `JsonElement` statt als `CommonErrorData`.
+- **CLI** (`Uix.Cli/Commands/ActionCommands.cs`): sechs Befehle mit gemeinsamen Optionen (`--timeout`, `--mode`, `--dry-run`,
+  `--json`, `--pipe`) und den Aliassen aus SPEC-PHASE4 §8. Verbindung immer mit `autoStart: false` (E2): ohne Daemon Exit 1 mit dem
+  Startbefehl, gegen einen Read-only-Daemon Exit 4 (`ActionsDisabled`). `--text-stdin` liest UTF-8 ohne BOM-Zwang und entfernt genau
+  einen abschließenden Zeilenumbruch; lokale Fehler (`CliInputException`) nennen nie den Text. Exit-Codes nach §8, `dryRun` mit
+  `policy` → 4. `CliOutput.ErrorName` kennt die Phase-4-Codes über `ProtocolMethods.ErrorCodes`.
+- **MCP** (`Uix.Mcp`): `McpHostOptions.ActionProcesses` (`null` = Phase 3). `uix mcp --allow-actions --allow-process …` prüft die
+  Einträge selbst (`McpCommand.ActionProcesses`: ohne Prozess, Prozess ohne Flag, leere Einträge oder `* ? ! " < > |` → Exit 2 vor dem
+  Start des Servers); der Autostart bleibt read-only. `UixToolset.Actions.cs` definiert die sechs Tools nach den 12 Phase-3-Tools;
+  ihre Schemas sind die exportierten Params-Schemas ohne `processScope` (`McpToolSchemaTests`), Annotations destruktiv/nicht
+  idempotent/open world, Beschreibungen nennen die Allowlist. `PrepareAction` weist ein vom Agenten gesetztes `processScope` ab, prüft
+  „genau eins von elementId/selector“ und `timeoutMs` (0–60000, Default 5000) und setzt `processScope` = MCP-Allowlist. Ergebnis und
+  Fehler als eine Zeile aus `ActionText` (Ziel, Prozess, Modus, Methode, Wartezeit, `verified`/`dispatched`, Warnungen bzw. Code,
+  Grund, Treffer und Hinweis); die `instructions` ersetzen im Opt-in den Satz „It is read-only …“ und hängen einen Aktionsabschnitt an
+  (< 4096 Zeichen, auch mit langer Allowlist). Ohne Flag beweisen die Byte-Snapshots `Snapshots/tools-list.phase3.json` und
+  `instructions.phase3.json` (vor S22 aus dem echten `uix.exe mcp` aufgenommen) die Gleichheit zu Phase 3.
+- **Python:** `_actions.ActionMethods` (zwischen `GeneratedMethods` und `Client`) mit `click`, `type_text`, `send_keys`, `invoke`,
+  `select`, `focus`; `parse_target` (`^e:\d+$`, sonst Selektor, oder `NodeSummary`). `timeout` sind Sekunden, die der Daemon wartet;
+  die Client-Frist ist `timeout` + 5 s (`type_text` zusätzlich 5 ms pro Zeichen). Der Generator gibt `ActionDenied`/`NotActionable`/
+  `ActionFailed` das Mixin `ActionErrorDetails` (`reason`, `count`, `waited_ms`, `process`, `unmet`, `partial`, `matches`) und
+  `TypeParams` ein eigenes `__repr__` (Text nur als Länge). `uix.pytest` hat das Fixture `uix_actions` (startet `uix daemon` mit
+  `--pipe uix.pytest.<guid> --exit-with <pytest-PID> --allow-actions --allow-process …`, ohne `--uix-allow-hardware` mit
+  `--no-hardware`, Audit in einem Temp-Ordner; überspringt sich ohne `--uix-allow-process`).
+- **Tests:** `McpSnapshotTests` (Byte-Gleichheit), `McpActionTests` (In-Process gegen `ActionHarness` und echtes `uix.exe mcp` über
+  stdio: AK-MC1 a–d, Secret in Ergebnis, Struktur, Verbose-Log, Audit und `daemon.log` nie enthalten), `McpToolSchemaTests`,
+  `ActionRpcTests.The_dotnet_client_exposes_the_action_error_data`, `python/tests/test_actions.py` (über
+  `PythonClientTests.Action_methods_against_the_action_pipeline`), AK-P3 `python/tests/pytest_actions` über
+  `PythonActionDesktopTests` (WPF + MSAA, prüft auch, dass der Fixture-Daemon endet), `CliActionCommandDesktopTests` (Exit-Codes,
+  `--dry-run`, `--json`, `--text-stdin`, Aliasse, kein Autostart, Read-only-Daemon) und `McpActionDesktopTests` (echter Daemon,
+  Schnittmenge WPF erlaubt / MSAA abgewiesen). `ActionHarness` ist jetzt ohne `DaemonRpcTests` kompilierbar und wird in
+  `Uix.Mcp.Tests` und `Uix.Python.Tests` mitbenutzt.
+- **Review (S22):** (1) System.CommandLine ersetzte `@text` durch den Inhalt einer gleichnamigen Datei bzw. meldete „Response file not
+  found '<text>'“ – `Program.cs` parst ohne `ResponseFileTokenReplacer`, und Parserfehler von `type`/`send-keys` werden ohne Tokens
+  ausgegeben (Hinweis auf Anführungszeichen, `--` und `--text-stdin`); Regressionstest in `CliActionCommandDesktopTests`. (2) Das
+  Fixture löst `--uix-actions-policy`/`--uix-exe` vor dem Start auf (der Daemon läuft im Ordner von `uix.exe`) und löscht seinen
+  Temp-Ordner. (3) Python-`invoke`/`focus` nehmen `mode`. (4) Die `instructions` kürzen eine lange Allowlist („… and N more“), damit
+  sie unter 4096 Zeichen bleiben. (5) Prozess-Prüfungen in den Desktop-Tests erkennen Daemons über Kommandozeile/Elternprozess
+  (`tests/Shared/ProcessTable.cs`) statt über `uix status`/alle `uix.exe`. (6) Ziel-Erkennung nur mit ASCII-Ziffern und ohne
+  abschließenden Zeilenumbruch (`^e:[0-9]+\z`, `re.fullmatch`). (7) `TypeParams.__repr__` wirft nie. (8) CLI: Zeitüberschreitung beim
+  Verbinden → `ConnectionFailed`, Exit 1.

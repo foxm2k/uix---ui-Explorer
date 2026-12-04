@@ -138,8 +138,12 @@ internal sealed class ActionHarness : IAsyncDisposable
     {
         await using var raw = new NamedPipeClientStream(".", Pipe, PipeDirection.InOut, PipeOptions.Asynchronous);
         await raw.ConnectAsync(TestContext.Current.CancellationToken);
-        await DaemonRpcTests.SendLineAsync(raw, $$"""{"jsonrpc":"2.0","id":1,"method":"{{method}}","params":{{paramsJson}}}""");
-        return await DaemonRpcTests.ReadLineAsync(raw);
+        await raw.WriteAsync(Encoding.UTF8.GetBytes($$"""{"jsonrpc":"2.0","id":1,"method":"{{method}}","params":{{paramsJson}}}""" + "\n"), TestContext.Current.CancellationToken);
+        await raw.FlushAsync(TestContext.Current.CancellationToken);
+        using var reader = new StreamReader(raw, Encoding.UTF8, leaveOpen: true);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        return await reader.ReadLineAsync(timeout.Token) ?? throw new IOException("no response");
     }
 
     public async ValueTask DisposeAsync()

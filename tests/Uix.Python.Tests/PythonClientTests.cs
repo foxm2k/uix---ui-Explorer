@@ -1,3 +1,5 @@
+using Uix.Daemon.Actions;
+using Uix.Daemon.Tests.Fakes;
 using Uix.Tests.Shared;
 using Uix.Tests.Shared.Python;
 
@@ -27,6 +29,32 @@ public sealed class PythonClientTests
         // calls all ended the hung tree.ancestors on the daemon side.
         await Wait.UntilAsync(() => daemon.CancelledHangs >= 4, TimeSpan.FromSeconds(5),
             $"hung calls should be cancelled on the daemon (got {daemon.CancelledHangs})\n{daemon.LogText}");
+    }
+
+    /// <summary>
+    /// S22 (SPEC-PHASE4 §10): <c>click</c>/<c>type_text</c>/… with typed action errors against the real daemon RPC host with
+    /// the action pipeline and a fake driver; a second host is read-only. The secret never reaches the audit or the log.
+    /// </summary>
+    [Fact]
+    public async Task Action_methods_against_the_action_pipeline()
+    {
+        PythonRunner.Require();
+        const string secret = "S3cr3t-Py-Pa55";
+        await using var daemon = new ActionHarness(ActionHarness.Allow("fake.exe", "other.exe"));
+        daemon.Driver.Configure(daemon.Node("e:103"), s => s.Editable = true);
+        daemon.Driver.Configure(daemon.Node("e:104"), s => { s.Editable = true; s.Sensitive = true; });
+        await using var readOnly = new ActionHarness(ActionPolicy.Disabled);
+        PythonRunner.Unittest(["tests.test_actions"], new Dictionary<string, string?>
+        {
+            ["UIX_TEST_ACTION_PIPE"] = daemon.Pipe,
+            ["UIX_TEST_READONLY_PIPE"] = readOnly.Pipe,
+            ["UIX_TEST_SECRET"] = secret,
+        });
+
+        var typed = daemon.Driver.Executed.Where(e => e.Request.Text is not null).ToArray();
+        Assert.Equal(secret, Assert.Single(typed).Request.Text);
+        Assert.Empty(readOnly.Driver.Executed);
+        Assert.DoesNotContain(secret, daemon.AuditText + daemon.DaemonLog + readOnly.AuditText + readOnly.DaemonLog, StringComparison.Ordinal);
     }
 
     [Fact]

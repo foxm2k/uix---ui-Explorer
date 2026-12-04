@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Final
 
-from .._errors_base import SelectorSyntaxDetails, TimeoutDetails, UixError
+from .._errors_base import ActionErrorDetails, SelectorSyntaxDetails, TimeoutDetails, UixError
 
 __all__ = [
     "AccessDeniedError",
@@ -97,21 +97,21 @@ class ActionsDisabledError(UixError):
     code = -32009
 
 
-class ActionDeniedError(UixError):
+class ActionDeniedError(ActionErrorDetails, UixError):
     """Daemon error ``ActionDenied`` (-32010)."""
 
     code_name = "ActionDenied"
     code = -32010
 
 
-class NotActionableError(UixError):
+class NotActionableError(ActionErrorDetails, UixError):
     """Daemon error ``NotActionable`` (-32011)."""
 
     code_name = "NotActionable"
     code = -32011
 
 
-class ActionFailedError(UixError):
+class ActionFailedError(ActionErrorDetails, UixError):
     """Daemon error ``ActionFailed`` (-32012)."""
 
     code_name = "ActionFailed"

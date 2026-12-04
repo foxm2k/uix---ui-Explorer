@@ -15,8 +15,22 @@ root.Subcommands.Add(SelectorCommands.Validate());
 root.Subcommands.Add(SelectorCommands.Highlight());
 root.Subcommands.Add(SelectorCommands.Generate());
 root.Subcommands.Add(ScreenshotCommand.Create());
+foreach (var action in ActionCommands.All())
+{
+    root.Subcommands.Add(action);
+}
+
 root.Subcommands.Add(StatusCommand.Create());
 root.Subcommands.Add(StopCommand.Create());
 root.Subcommands.Add(McpCommand.Create());
 
-return await root.Parse(args).InvokeAsync();
+// No response files: "uix type <selector> @text" must type "@text", never read (or name) a file of that name (invariant 19).
+var parse = root.Parse(args, new ParserConfiguration { ResponseFileTokenReplacer = null });
+if (parse.Errors.Count > 0 && ActionCommands.HidesParseErrors(parse.CommandResult.Command))
+{
+    // The parser's messages quote the offending tokens, which may be parts of the text.
+    Console.Error.WriteLine(ActionCommands.RedactedParseError(parse.CommandResult.Command));
+    return 1;
+}
+
+return await parse.InvokeAsync();

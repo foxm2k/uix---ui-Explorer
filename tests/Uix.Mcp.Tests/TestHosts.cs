@@ -56,7 +56,7 @@ internal sealed class InProcessMcp : IAsyncDisposable
     private readonly AnonymousPipeClientStream _serverOutput;
     private readonly StringWriter _log = new();
 
-    private InProcessMcp(string pipeName, TimeSpan? callBudget)
+    private InProcessMcp(string pipeName, TimeSpan? callBudget, IReadOnlyList<string>? actions)
     {
         var toServer = new AnonymousPipeServerStream(PipeDirection.Out);
         _serverInput = new AnonymousPipeClientStream(PipeDirection.In, toServer.ClientSafePipeHandle);
@@ -69,6 +69,7 @@ internal sealed class InProcessMcp : IAsyncDisposable
             Log = TextWriter.Synchronized(_log),
             Verbose = true,
             CallBudget = callBudget,
+            ActionProcesses = actions,
         };
         Run = Task.Run(async () =>
         {
@@ -94,9 +95,10 @@ internal sealed class InProcessMcp : IAsyncDisposable
     /// <summary>The <c>result</c> of <c>initialize</c>.</summary>
     public System.Text.Json.JsonElement InitializeResult { get; private set; }
 
-    public static async Task<InProcessMcp> StartAsync(string pipeName, CancellationToken ct, TimeSpan? callBudget = null)
+    /// <param name="actions"><c>--allow-actions --allow-process ...</c>; <c>null</c> = read-only.</param>
+    public static async Task<InProcessMcp> StartAsync(string pipeName, CancellationToken ct, TimeSpan? callBudget = null, IReadOnlyList<string>? actions = null)
     {
-        var mcp = new InProcessMcp(pipeName, callBudget);
+        var mcp = new InProcessMcp(pipeName, callBudget, actions);
         mcp.InitializeResult = await mcp.Client.InitializeAsync(ct);
         return mcp;
     }

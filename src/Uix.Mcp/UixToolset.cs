@@ -75,7 +75,7 @@ internal sealed class ToolInputException(string message) : Exception(message);
 /// defaults and ranges of the MCP layer. Arguments are deserialized into that DTO with <see cref="UixJson"/> rules
 /// (unknown arguments rejected) and sent to the daemon unchanged, apart from the smaller MCP defaults.
 /// </summary>
-internal sealed class UixToolset
+internal sealed partial class UixToolset
 {
     private static readonly JsonSerializerOptions StrictJson = CreateStrictJson();
 
@@ -84,14 +84,25 @@ internal sealed class UixToolset
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _pickGate = new(1, 1);
     private readonly TimeSpan? _budgetOverride;
+    private readonly IReadOnlyList<string>? _actionProcesses;
 
     /// <param name="budgetOverride">Tests: one fixed client-side budget for every call instead of <see cref="McpLimits"/>.</param>
-    public UixToolset(DaemonGateway gateway, McpLog log, TimeSpan? budgetOverride = null)
+    /// <param name="actionProcesses">
+    /// <c>uix mcp --allow-actions --allow-process …</c>: the six action tools act only within this list (sent as <c>processScope</c>
+    /// with every call, SPEC-PHASE4 §9, invariant 21). <c>null</c> = read-only: exactly the Phase 3 tools.
+    /// </param>
+    public UixToolset(DaemonGateway gateway, McpLog log, TimeSpan? budgetOverride = null, IReadOnlyList<string>? actionProcesses = null)
     {
         _gateway = gateway;
         _budgetOverride = budgetOverride;
         _log = log;
+        _actionProcesses = actionProcesses is { Count: > 0 } ? [.. actionProcesses] : null;
         DefineTools();
+        if (_actionProcesses is not null)
+        {
+            DefineActionTools(_actionProcesses);
+        }
+
         Tools = _entries.Values.Select(e => e.Tool).ToArray();
     }
 
@@ -627,7 +638,8 @@ internal sealed class UixToolset
         ToolAnnotations annotations,
         Func<TParams, TimeSpan> budget,
         Func<UixClient, TParams, CancellationToken, Task<ToolResult>> handler,
-        Func<TParams, TParams>? prepare = null)
+        Func<TParams, TParams>? prepare = null,
+        IReadOnlyList<string>? excluded = null)
         where TParams : class
     {
         var tool = new Tool
@@ -635,19 +647,34 @@ internal sealed class UixToolset
             Name = name,
             Title = title,
             Description = description,
-            InputSchema = BuildInputSchema(typeof(TParams), arguments),
+            InputSchema = BuildInputSchema(typeof(TParams), arguments, excluded),
             Annotations = annotations,
         };
         _entries.Add(name, new Entry(tool, typeof(TParams), (args, ct) => ExecuteAsync(name, args, budget, handler, prepare, ct)));
     }
 
-    /// <summary>The exported protocol schema of <paramref name="parameterType"/> with the MCP documentation laid over it.</summary>
-    internal static JsonElement BuildInputSchema(Type parameterType, IReadOnlyList<ToolArgument> arguments)
+    /// <summary>
+    /// The exported protocol schema of <paramref name="parameterType"/> with the MCP documentation laid over it, without the
+    /// <paramref name="excluded"/> properties (set by <c>uix mcp</c> itself, e.g. <c>processScope</c> of the action tools).
+    /// </summary>
+    internal static JsonElement BuildInputSchema(Type parameterType, IReadOnlyList<ToolArgument> arguments, IReadOnlyList<string>? excluded = null)
     {
         var schema = ProtocolSchema.BuildInputSchema(parameterType);
         schema["additionalProperties"] = false;
         var properties = schema["properties"] as JsonObject ?? [];
         schema["properties"] = properties;
+        foreach (var name in excluded ?? [])
+        {
+            if (!properties.Remove(name))
+            {
+                throw new InvalidOperationException($"{parameterType.Name} has no property '{name}' to exclude.");
+            }
+
+            if (schema["required"] is JsonArray required && required.FirstOrDefault(r => r?.GetValue<string>() == name) is { } entry)
+            {
+                required.Remove(entry);
+            }
+        }
         foreach (var argument in arguments)
         {
             if (properties[argument.Name] is not JsonObject property)
@@ -765,8 +792,14 @@ internal sealed class UixToolset
         return json.Deserialize<TParams>(StrictJson) ?? throw new ToolInputException("arguments must be an object");
     }
 
-    private static string Describe(UixRpcException ex)
+    private string Describe(UixRpcException ex)
     {
+        if (ex.Code is UixErrorCodes.ActionsDisabled or UixErrorCodes.ActionDenied or UixErrorCodes.NotActionable or UixErrorCodes.ActionFailed
+            || ex.ActionError is not null)
+        {
+            return ActionText.Error(ex, _actionProcesses ?? []);
+        }
+
         var hint = ex.Code switch
         {
             UixErrorCodes.ElementStale => " The element no longer exists or its id expired: look it up again (uix_selector_validate, uix_tree_children).",

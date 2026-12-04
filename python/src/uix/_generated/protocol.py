@@ -1975,3 +1975,9 @@ class TypeParams:
         if self.sensitive is not None:
             out["sensitive"] = self.sensitive
         return out
+
+    def __repr__(self) -> str:
+        """Like the dataclass repr, but the text redacted to its length (invariant 19)."""
+        fields = ", ".join(f"{name}={getattr(self, name)!r}" for name in self.__dataclass_fields__ if name != "text")
+        length = len(self.text) if isinstance(self.text, str) else "?"
+        return f"TypeParams(text=<redacted {length} chars>, {fields})"

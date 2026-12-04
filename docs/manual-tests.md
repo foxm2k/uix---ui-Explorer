@@ -641,3 +641,32 @@ Automatisch abgesichert:
 - [ ] S21b-03 **Java per Hardware (optional, nur nach Absprache):** Daemon ohne `--no-hardware` und mit `modes ["semantic","hardware"]`,
   `action_click` (auto) auf „Ausführen“ → echter Klick (Fenster kommt nach vorn, Cursor kehrt zurück); auf „Verdeckt“ → `occluded`,
   kein Klick
+
+## S22 – CLI-Aktionsbefehle, Python und MCP (Phase 4)
+Automatisch abgesichert:
+- CLI (`CliActionCommandDesktopTests`, privater Daemon mit `--exit-with`, `--no-hardware`, WPF-TestApp): `click`/`invoke`/`type`/
+  `select`/`focus` mit Ausgabezeile, `--dry-run` (nichts geschieht, `policy ok`), `--text-stdin` und `--append` (Text in keiner
+  Ausgabe, im Audit oder im Daemon-Log), Aliasse `--item`/`--nth`/`--add`/`--secret`, `e:N` als Ziel, Exit 2 bei Mehrdeutigkeit (mit
+  Treffern; `--json` mit `error.data`), Exit 4 bei geschütztem Feld, `send-keys` ohne Hardware und Read-only-Daemon (mit Startbefehl),
+  Exit 1 bei lokalen Argumentfehlern; ohne Daemon startet kein Aktionsbefehl einen (`DaemonNotRunning`, `uix status` danach leer).
+- MCP: ohne Flag `tools/list` und `instructions` byte-gleich zu Phase 3 (Snapshots); mit `--allow-actions --allow-process` 18 Tools
+  (Annotations, Schemas ohne `processScope`, `instructions` < 4096 Zeichen); `--allow-actions` ohne Prozess bzw. Prozess ohne Flag →
+  Exit 2; Read-only-Daemon → `isError` mit Startbefehl; Schnittmenge (MCP erlaubt nur A, Daemon A und B → B `ActionDenied`); Secret nie
+  in Ergebnis, Verbose-Log, Audit oder `daemon.log` (in-process, echtes `uix.exe mcp` über stdio und `McpActionDesktopTests` mit echtem
+  Daemon und WPF-/MSAA-TestApp).
+- Python: `test_actions.py` gegen den Aktions-Daemon mit Fake-Treiber (Ziel-Erkennung, typisierte Exceptions mit `reason`/`count`/
+  `matches`, `process_scope`, Abbruch per `cancel`, Read-only → `ActionsDisabledError`, Secret in keinem Traceback/`repr`), AK-P3 per
+  pytest-Fixture `uix_actions` gegen WPF und MSAA (der Fixture-Daemon endet mit dem Lauf).
+
+- [ ] S22-01 **`--text-stdin` in echten Shells:** in PowerShell `Get-Content geheim.txt | uix type "<selector>" --text-stdin --pipe
+  uix-manual` und in cmd `uix type … --text-stdin < geheim.txt` gegen die WPF-TestApp (Daemon wie in S21b-01 mit
+  `--allow-process Uix.TestApp.Wpf.exe`) → Umlaute/Emoji kommen korrekt an (PowerShell-`$OutputEncoding` beachten), der Text steht
+  weder im Konsolenverlauf der Ausgabe noch in `actions.log`; interaktiv ohne Umleitung erscheint der Hinweis „end with Ctrl+Z and Enter“
+- [ ] S22-02 **MCP-Opt-in mit echtem Claude Code:** `.mcp.json` lokal um `"args": ["mcp", "--allow-actions", "--allow-process",
+  "Uix.TestApp.Wpf.exe"]` ergänzen (nicht committen), Daemon selbst mit `uix daemon --allow-actions --allow-process Uix.TestApp.Wpf.exe
+  --no-hardware --replace` starten, `/mcp` neu verbinden → die sechs Aktions-Tools erscheinen mit Bestätigungsdialog (destruktiv); den
+  Agenten „klicke in der WPF-TestApp auf Invoke me“ ausführen lassen → genau ein Klick; eine Aktion auf eine andere App wird mit
+  `ActionDenied` abgelehnt; ohne die Flags (Standard-`.mcp.json`) gibt es exakt die 12 Lese-Tools
+- [ ] S22-03 **pytest-Fixture von Hand:** in einem eigenen Projekt `pytest_plugins = ["uix.pytest"]`, ein Test mit `uix_actions`,
+  `pytest --uix-allow-process Uix.TestApp.Wpf.exe` → der Test klickt, nach dem Lauf läuft kein `uix daemon` mehr (Task-Manager); ohne
+  `--uix-allow-process` wird der Test übersprungen

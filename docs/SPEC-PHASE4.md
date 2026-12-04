@@ -1,5 +1,5 @@
 # SPEC – Uix Phase 4 (Aktionen, Auto-Waiting, Sicherheitsmodell)
-Status: v0.7 · 2026-12-04 · Planung freigegeben, Probes P1–P5 eingearbeitet (D1 Vordergrund, D2 Moduswahl), S19, S20, S21a und S21b umgesetzt (AK-U1 präzisiert, §5.9/§6.1 an S20 angeglichen, §6.2 an S21a, §6.3/§6.4 an S21b), S21 geteilt in S21a (CDP) und S21b (MSAA + Java), S22–S23 offen · verbindlich für Phase 4, ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`
+Status: v0.8 · 2026-12-04 · Planung freigegeben, Probes P1–P5 eingearbeitet (D1 Vordergrund, D2 Moduswahl), S19, S20, S21a, S21b und S22 umgesetzt (AK-U1 präzisiert, §5.9/§6.1 an S20 angeglichen, §6.2 an S21a, §6.3/§6.4 an S21b, §8–§10 an S22), S21 geteilt in S21a (CDP) und S21b (MSAA + Java), S23 offen · verbindlich für Phase 4, ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`
 und `docs/SPEC-PHASE3.md`. Bei Widerspruch gilt für Phase-4-Themen dieses Dokument; alles, was hier nicht geändert wird, gilt unverändert
 aus den drei anderen.
 
@@ -522,16 +522,21 @@ HelloResult     + actionPolicy?: ActionPolicyInfo
 ## 8. CLI (S22)
 ```
 uix click     <e:N | selector> [--button left|right|middle] [--double] [--modifiers ctrl,shift] [--offset x,y]
-uix type      <e:N | selector> (<text> | --text-stdin) [--append] [--secret]
+uix type      <e:N | selector> (<text> | --text-stdin) [--append | --replace] [--secret]
 uix send-keys <e:N | selector> "<keys>"
 uix invoke    <e:N | selector>
 uix select    <e:N | selector> [--item TEXT | --nth N] [--add]
 uix focus     <e:N | selector>
-   gemeinsam: [--timeout MS] [--mode auto|semantic|hardware] [--dry-run] [--json]
+   gemeinsam: [--timeout MS] [--mode auto|semantic|hardware] [--dry-run] [--json] [--pipe NAME]
+   Aliasse:   --sensitive = --secret, --item-text = --item, --item-nth = --nth, --additive = --add
 uix daemon --allow-actions --allow-process EXE… [--policy DATEI] [--no-hardware] [--allow-sensitive-input]
            [--audit-log PFAD] [--no-action-flash] [--replace] [--exit-with PID] [--pipe NAME]
 ```
-- Aktionsbefehle starten **keinen** Daemon; ohne laufenden Daemon kommt die Meldung mit dem Startbefehl.
+- Aktionsbefehle starten **keinen** Daemon; ohne laufenden Daemon kommt die Meldung mit dem Startbefehl (Exit 1, `DaemonNotRunning`).
+- Das Ziel ist `e:N`, wenn es auf `^e:\d+$` passt, sonst ein Selektor. `--text-stdin` liest den Text als UTF-8 von stdin (ein
+  abschließender Zeilenumbruch wird entfernt), damit er nicht in Prozessliste oder Shell-Historie steht. `uix` liest keine Response-Files (`@datei` ist normaler Text); Text, der mit `-` beginnt, steht hinter `--`. Parserfehler von `type`/`send-keys` nennen keine Tokens. `--json` schreibt das
+  `ActionResult` bzw. `{"error":{name,message,code,data}}` auf stdout; ohne `--json` stehen Fehler als eine Zeile
+  `uix: NotActionable (ambiguous; 2 matches; unmet: unique) …` (plus die Treffer) auf stderr.
 - Exit-Codes: 0 = ausgeführt (bzw. `dryRun` ohne Policy-Verstoß), 1 = Fehler, 2 = `NotActionable` (wie `validate` „kein eindeutiger
   Treffer“), 4 = `ActionsDisabled`/`ActionDenied`/`AccessDenied` bzw. `dryRun` mit Policy-Verstoß.
 - Ausgabe: eine Zeile `clicked e:42 button "OK" (uia.invoke, waited 120 ms)`; nie der getippte Text.
@@ -549,15 +554,21 @@ uix daemon --allow-actions --allow-process EXE… [--policy DATEI] [--no-hardwar
   `uix daemon --allow-actions … --replace` zu bitten.
 - Die `instructions` bekommen nur im Opt-in-Modus einen Aktionsabschnitt (gesamt < 4096 Zeichen). Ergebnisse: eine Zeile mit Ziel,
   Modus, Methode, Wartezeit und Warnungen; nie der getippte Text.
+- Ein vom Agenten mitgeschicktes `processScope` wird mit `isError` abgewiesen (nie stillschweigend ersetzt); `timeoutMs` ist 0–60000,
+  Default 5000. Die sechs Tools stehen in `tools/list` nach den 12 Phase-3-Tools, die byte-gleich bleiben.
 
 ## 10. Python (S22)
 - Generierte Methoden `action_click`, `action_type`, … (schon ab S19) plus ergonomische Methoden `click(target, …)`,
   `type_text(target, text, …)`, `send_keys`, `invoke`, `select`, `focus`; `target` ist `e:N` oder ein Selektor (erkannt am Muster
-  `^e:\d+$`). Die Client-Frist wird aus `timeout_ms` + 5 s berechnet.
-- Exceptions (generiert pro Code): `ActionsDisabledError`, `ActionDeniedError` (`reason`), `NotActionableError` (`reason`, `count`,
-  `waited_ms`), `ActionFailedError` (`reason`, `partial`). Text erscheint nie in Exception-Meldungen.
+  `^e:\d+$`) oder ein `NodeSummary`. Gemeinsame Argumente `timeout` (Sekunden, die der Daemon wartet; 0–60), `mode`, `dry_run`,
+  `process_scope`, `cancel`. Die Client-Frist ist `timeout` + 5 s (ohne `timeout` 60 s + 5 s, weil der Policy-Default bis 60 s
+  reichen kann).
+- Exceptions (generiert pro Code): `ActionsDisabledError`, `ActionDeniedError`, `NotActionableError`, `ActionFailedError`; die drei
+  letzten mit `reason`, `count`, `waited_ms`, `process`, `unmet`, `partial` und `matches` (`NodeSummary`) aus `error.data`. Text
+  erscheint nie in Exception-Meldungen; das `repr` von `TypeParams` zeigt nur die Länge des Texts.
 - `uix.pytest`: Fixture `uix_actions` (Daemon mit Aktionen auf privater Pipe, `--exit-with` = Testprozess, Allowlist aus
-  `--uix-allow-process`).
+  `--uix-allow-process`, ohne Hardware-Input außer mit `--uix-allow-hardware`; dazu `--uix-actions-policy DATEI`, `--uix-exe PFAD`).
+  Ohne `--uix-allow-process` überspringt sich das Fixture.
 
 ## 11. Inspector (S23)
 - Kompakte Leiste „Test Action“ unter dem Selektor-Editor: Aktion, Parameter, Modus, Checkbox „Dry run“ (Default an), „Run“.

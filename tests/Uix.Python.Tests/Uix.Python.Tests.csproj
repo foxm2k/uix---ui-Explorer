@@ -10,12 +10,17 @@
   <ItemGroup>
     <!-- The Python tests talk to a real daemon RPC host with a fake platform. -->
     <ProjectReference Include="..\..\src\Uix.Daemon\Uix.Daemon.csproj" />
+    <!-- ActionHarness (shared with Uix.Daemon.Tests) has a .NET client helper. -->
+    <ProjectReference Include="..\..\src\Uix.Client\Uix.Client.csproj" />
     <!-- Build order for the multi-tech desktop test (S18): the real uix.exe and the MSAA TestApp. -->
     <ProjectReference Include="..\..\src\Uix.Cli\Uix.Cli.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\TestApps\Uix.TestApp.Msaa\Uix.TestApp.Msaa.csproj" ReferenceOutputAssembly="false" />
+    <!-- AK-P3 (S22): the pytest action suite drives the WPF and the MSAA TestApp through a private action daemon. -->
+    <ProjectReference Include="..\TestApps\Uix.TestApp.Wpf\Uix.TestApp.Wpf.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Shared\**\*.cs" Link="Shared\%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Include="..\Uix.Daemon.Tests\Fakes\Fakes.cs" Link="Fakes\Fakes.cs" />
+    <Compile Include="..\Uix.Daemon.Tests\Fakes\ActionFakes.cs" Link="Fakes\ActionFakes.cs" />
   </ItemGroup>
 </Project>

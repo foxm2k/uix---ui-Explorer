@@ -2,7 +2,9 @@
 
 ``UixError`` is the base of everything. One class per daemon error code is generated from ``methods.json``
 (``InvalidParamsError``, ``SelectorSyntaxError``, ``ElementStaleError``, ``UixTimeoutError``, ``AccessDeniedError``,
-``PickerBusyError``, ``NotFoundError``, ``UnsupportedTechError``, ``NotCapturableError``); the rest are client-side.
+``PickerBusyError``, ``NotFoundError``, ``UnsupportedTechError``, ``NotCapturableError`` and, for actions (SPEC-PHASE4
+§10), ``ActionsDisabledError``, ``ActionDeniedError``, ``NotActionableError``, ``ActionFailedError`` with ``reason``,
+``count``, ``waited_ms``, ``partial``, …); the rest are client-side. No exception ever contains typed text.
 ``UixTimeoutError`` deliberately does not shadow Python's built-in ``TimeoutError``.
 """
 
@@ -14,8 +16,12 @@ from ._errors_base import UixError
 from ._generated.errors import (
     ERROR_CLASSES,
     AccessDeniedError,
+    ActionDeniedError,
+    ActionFailedError,
+    ActionsDisabledError,
     ElementStaleError,
     InvalidParamsError,
+    NotActionableError,
     NotCapturableError,
     NotFoundError,
     PickerBusyError,
@@ -29,10 +35,14 @@ if TYPE_CHECKING:
 
 __all__ = [
     "AccessDeniedError",
+    "ActionDeniedError",
+    "ActionFailedError",
+    "ActionsDisabledError",
     "ConnectionLostError",
     "DaemonNotFoundError",
     "ElementStaleError",
     "InvalidParamsError",
+    "NotActionableError",
     "NotCapturableError",
     "NotFoundError",
     "PickerBusyError",
