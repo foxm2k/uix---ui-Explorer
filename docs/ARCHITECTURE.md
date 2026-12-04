@@ -513,9 +513,11 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 - **Stand:** S21b (MSAA- und Java-Aktionen; `docs/SPEC-PHASE4.md` §6.3/§6.4 v0.7, AK-MS2, AK-J3) ist fertig, damit S21 komplett. Details
   und Befunde in §15.5 (oleacc kehrt bei `accDoDefaultAction` selbst nach ~1 s/~3 s zurück; `JList`-Zellen = `label`; Bridge-Pufferlimits).
 - **Tests:** Clean-Build ohne Warnungen; `SchemaExport --check` aktuell (keine Protokolländerung); Web lint/test (266)/build grün;
-  Unit/Contract 1351 grün (vor den Review-Fixes, danach die betroffenen Projekte Core/Daemon/Platform/MSAA/Java erneut grün); Desktop
+  Unit/Contract 1353 grün nach den Review-Fixes (im parallelen Gesamtlauf wackelte wieder nur der Zeitbudget-Test
+  `PngEncoderTests.Full_hd_encodes_within_the_budget`, einzeln 3× grün, ohne Bezug zu S21b); Desktop
   projektweise nacheinander (ein Gesamtlauf wurde wegen Speichermangel abgebrochen): 279 Tests, alle grün bis auf die 4 übersprungenen
-  `Category=Input`-Tests; nach den Review-Fixes MSAA (39), Java (21) und `Uix.Cli.Tests` (86) erneut grün. Review-Agent: 6 Funde + 2 Nits,
+  `Category=Input`-Tests; nach den Review-Fixes MSAA (39), Java (21), UIA (40, neu `UiaActionExecutorDesktopTests`) und
+  `Uix.Cli.Tests` (86) erneut grün. Review-Agent: 6 Funde + 2 Nits,
   behoben bzw. dokumentiert (§15.5 „Review“).
 - **Entscheidungen S21b:** (a) MSAA: späte Rückkehr → `dispatched`, Lane-Worker wird aufgegeben, frischer STA-Worker übernimmt;
   `WM_NULL`-Probe vor jeder Aktion. (b) Java: D2 strikt (`auto` → Hardware, verdeckt → `occluded`, `semantic`/`invoke` →
@@ -523,8 +525,8 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   und titelverankerten Selektoren auf der Allowlist (Ausnahme in `CLAUDE.md`). (d) Keine neuen `Category=Input`-Tests.
 - **Übergabe an S22 (CLI, Python, MCP):** `uix click/type/send-keys/invoke/select/focus` (Exit-Codes, `--dry-run`, `--pipe`), Python-
   Ergonomie und typisierte Exceptions (offen aus S20: `repr` der generierten `TypeParams` enthält den Text), `uix.pytest`-Fixture,
-  `uix mcp --allow-actions --allow-process …` mit `processScope` (Invariante 21); AK-P3, AK-MC1. Offen aus dem Review: Recheck
-  „Feld inzwischen sensibel“ auch im UIA-Ausführer.
+  `uix mcp --allow-actions --allow-process …` mit `processScope` (Invariante 21); AK-P3, AK-MC1. Bekannte Grenze: MSAA-`E_INVALIDARG`
+  nach dem Dispatch ergibt wie bei UIA `ElementStale`.
 
 ### Übergabe (Stand nach S21a · 2026-12-04)
 - **Stand:** S21a (CDP-Aktionen; `docs/SPEC-PHASE4.md` §6.2, AK-C4) ist fertig. Details in §15.4; SPEC-PHASE4 v0.6 (§6.2 Ablauf,
@@ -1874,7 +1876,9 @@ Hardware-Teile nur gegen eigene Testfenster, mit Idle-Prüfung und Low-Level-Hoo
   `Timeout` (sonst lädt das zu einer zweiten Ausführung ein); ist die Arbeit vor `Begin` fertig/gescheitert, wird das Gate zuerst
   geschlossen. (4) Java-Listen ersetzen per `ReplaceSelection` (Leeren + Hinzufügen in einem nativen Schritt), damit ein abgebrochener
   Job die Auswahl nicht leer zurücklässt. (5) Wie bei CDP: Ist ein Feld beim Ausführen geschützt/Passwort, der Guard hat es aber als
-  normal gesehen (`request.Sensitive` false) → `ElementStale`, nichts getippt (bei UIA aus S20 noch offen, Kandidat für S22/S23).
+  normal gesehen (`request.Sensitive` false) → `ElementStale`, nichts getippt – nachgezogen auch im UIA-Ausführer (dazu nie Anhängen an
+  ein Passwortfeld, auch wenn ein Aufrufer den Planer umgeht); dabei behoben: `UiaActionExecutor` reichte `ElementStale`/`AccessDenied`
+  aus dem Arbeitsschritt bisher als `ActionFailed driverError` weiter (S20), Test `UiaActionExecutorDesktopTests`.
   (6) Der 128-KB-Puffer von `getAccessibleActions` wird pro Thread wiederverwendet. Bekannte Grenze: Meldet ein MSAA-Aufruf nach
   dem Dispatch `E_INVALIDARG`, ergibt das wie bei UIA `ElementStale`.
 - **Tests:** `MsaaActionStateTests`, Vertragstest in `MsaaVocabularyTests`, `WorkerPoolTests.A_late_action_return_…`, `JavaActionTests`

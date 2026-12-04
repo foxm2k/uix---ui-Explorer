@@ -171,6 +171,18 @@ public sealed class UiaActionExecutor : IActionExecutor, IActionTargetControl
             {
                 var value = element.Patterns.Value.Pattern;
                 var secret = element.Properties.IsPassword.TryGetValue(out var password) && password;
+                if (secret && !request.Sensitive)
+                {
+                    // The guard saw a normal field (invariants 16/19, as for CDP/MSAA/Java): never type into a field that turned secret since.
+                    throw new ElementStaleException("The field turned into a password field after the checks; nothing was typed.");
+                }
+
+                if (secret && !request.Replace)
+                {
+                    // The planner never chooses this (appending needs the value); a password is never read (invariant 19).
+                    throw new ActionNotActionableException("unsupported", "Appending to a password field needs hardware input.", TimeSpan.Zero, 1);
+                }
+
                 var text = request.Replace ? request.Text! : (value.Value.ValueOrDefault ?? "") + request.Text;
                 gate.Dispatch(() => value.SetValue(text));
                 return secret ? Verification.None : Recheck(() => Equals(value.Value.ValueOrDefault, text));
@@ -409,7 +421,7 @@ public sealed class UiaActionExecutor : IActionExecutor, IActionTargetControl
 
     private static Exception? Translate(Exception ex, bool dispatched)
     {
-        if (ex is ActionNotActionableException or ActionFailedException or OperationCanceledException)
+        if (ex is ActionNotActionableException or ActionFailedException or OperationCanceledException or ElementStaleException or ElementAccessDeniedException)
         {
             return null;
         }

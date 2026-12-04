@@ -625,6 +625,8 @@ Automatisch abgesichert:
   Bridge währenddessen „busy“ (Java-Aufrufe scheitern sofort, UIA arbeitet weiter), danach wieder nutzbar; D2 als `dryRun`
   (`auto` → Hardware, `semantic`/`invoke` → `java.doAction`, verdeckter Button → `occluded`), Auto-Wait, `JPasswordField` nur mit
   `--allow-sensitive-input`, Read-only-Daemon führt nichts aus.
+- UIA-Ausführer (`UiaActionExecutorDesktopTests`): ein Passwortfeld, das der Guard als normal gesehen hat, wird nie betippt
+  (`ElementStale`), Anhängen an ein Passwortfeld liest nie den Wert.
 
 - [ ] S21b-01 **MSAA-App im Hintergrund:** `Uix.TestApp.Msaa.exe --actions --action-log %TEMP%\msaa.log` starten, ein anderes Fenster
   davorlegen, `uix daemon --allow-actions --allow-process Uix.TestApp.Msaa.exe --no-hardware --pipe uix-manual --exit-with <PID der

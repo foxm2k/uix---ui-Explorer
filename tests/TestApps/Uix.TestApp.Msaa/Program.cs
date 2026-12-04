@@ -195,8 +195,9 @@ internal static unsafe class Program
 
     /// <summary>
     /// The action targets (S21b, AK-MS2): buttons with a default action (<c>Ausführen</c>; <c>Dialog…</c> runs a modal loop until the
-    /// dialog closes itself; <c>Blockieren</c> sleeps on the UI thread for <c>--dialog-autoclose-ms</c> without pumping; <c>Aktivieren</c> enables <c>Verzögert</c> after <c>--delay-ms</c>), a button without one (<c>Ohne Aktion</c>,
-    /// <c>E_NOTIMPL</c>: <c>auto</c> clicks by hardware), a check box, text fields (<c>Name</c>, the protected <c>Kennwort</c>, the read-only
+    /// dialog closes itself; <c>Blockieren</c> sleeps on the UI thread for <c>--dialog-autoclose-ms</c> without pumping;
+    /// <c>Aktivieren</c> enables <c>Verzögert</c> after <c>--delay-ms</c>), a button without one (<c>Ohne Aktion</c>, <c>E_NOTIMPL</c>:
+    /// <c>auto</c> clicks by hardware), a check box, text fields (<c>Name</c>, the protected <c>Kennwort</c>, the read-only
     /// <c>Nur lesen</c>, <c>Ohne Wert</c> whose <c>put_accValue</c> is not implemented) and the multi-selection list <c>Farben</c> with
     /// simple items (child ids 1–3).
     /// </summary>
