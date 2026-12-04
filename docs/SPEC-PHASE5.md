@@ -1,5 +1,5 @@
 # SPEC – Uix Phase 5 (Tree-Events, OCR-Treiber, KI-Vision, Recorder mit Code-Export)
-Status: v0.1 · 2026-12-04 · Planung freigegeben (D0–D20), vor S24 die Probes P-E1/P-O1 (`docs/ARCHITECTURE.md` §16.1) · verbindlich für
+Status: v0.2 · 2026-12-04 · Planung freigegeben (D0–D20), Probes P-E1/P-O1 ausgewertet (`docs/ARCHITECTURE.md` §16.1; §3.2, §3.3 und §4.4 präzisiert) · verbindlich für
 Phase 5, ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`, `docs/SPEC-PHASE3.md` und `docs/SPEC-PHASE4.md`. Bei Widerspruch gilt für
 Phase-5-Themen dieses Dokument; alles, was hier nicht geändert wird, gilt unverändert aus den vier anderen.
 
@@ -46,7 +46,8 @@ Polling); Konfidenzwerte von OCR (die API liefert keine); Veröffentlichung von 
 ### 3.2 Quellen der Änderungen
 | Treiber | Quelle | Bemerkung |
 |---|---|---|
-| UIA (UIA3) | UIA-Events: `StructureChanged` auf jedem beobachteten Knoten (`TreeScope.Element \| Children`, D3; P-E1 bestätigt den Scope) sowie `PropertyChanged` für `Name`, `BoundingRectangle`, `IsOffscreen`, `IsEnabled` | Die Events sind nur Auslöser; was sich geändert hat, ermittelt ein Diff (§3.3) |
+| UIA (UIA3) | UIA-Events: `StructureChanged` auf jedem beobachteten Knoten (`TreeScope.Element \| Children`, D3, von P-E1 bestätigt: `Subtree` liefert Duplikate) sowie `PropertyChanged` für `Name`, `BoundingRectangle`, `IsOffscreen`, `IsEnabled` | Die Events sind nur Auslöser; was sich geändert hat, ermittelt ein Diff (§3.3) |
+| UIA, Knoten mit Framework `Win32` oder `WinForm` | Polling-Diff (1 Hz) | P-E1: Win32-Controls über UIAs MSAA-Proxy lösen weder Struktur- noch `Name`-Events aus |
 | UIA2 (`--automation uia2`) | Polling-Diff (1 Hz) | keine Events |
 | CDP, MSAA, Java | Polling-Diff (1 Hz) der beobachteten Knoten | native Events sind out of scope |
 
@@ -61,7 +62,7 @@ Polling); Konfidenzwerte von OCR (die API liefert keine); Veröffentlichung von 
   Zusammenfassung und vergleicht sie mit dem letzten Stand (Identität der Kinder, Reihenfolge, Summary-Felder). Nur echte Änderungen
   ergeben eine Notification; ein Event ohne Änderung bleibt still.
 - **Budget pro Auswertung:** höchstens 50 Knoten; der Rest folgt in der nächsten Runde.
-- **Storm-Schutz (D4):** Token-Bucket pro Fenster. Über ~300 Events/s (genauer Wert aus P-E1) geht das Fenster in den **Storm-Modus**:
+- **Storm-Schutz (D4):** Token-Bucket pro Fenster. Über 300 Events in einem gleitenden 1-s-Fenster (P-E1: ein künstlicher Sturm in WPF erzeugte ~370/s) geht das Fenster in den **Storm-Modus**:
   Die Handler dieses Fensters werden abgemeldet, die beobachteten Knoten dort 2 s lang nur per Polling (1 Hz) verglichen, danach
   werden die Handler neu registriert. Beim Eintritt erhält der Client einmal `resync: true` für die Knoten des Fensters.
 - **Picker hat Vorrang:** Während ein Picker läuft, pausiert die Auswertung daemonweit (Events werden nur gezählt); nach dem Pick folgt
@@ -135,8 +136,8 @@ TreeChangeKind     = "children" | "updated" | "removed"
 - Aufnahme über `ScreenCapture` (physische Pixel; Daemon-Overlays sind per `WDA_EXCLUDEFROMCAPTURE` nie im Bild). Bildkoordinaten +
   Ursprung der Aufnahme = physische Bildschirmpixel (Invariante 7); keine DPI-Umrechnung.
 - Größer als `MaxImageDimension` (10000 px): in überlappenden Kacheln erkennen und Wörter an den Kanten deduplizieren.
-- Optional `drivers.ocr.upscale` (1 oder 2, Default aus P-O1): Vergrößerung vor der Erkennung für kleine UI-Schrift; Rechtecke werden
-  zurückgerechnet.
+- `drivers.ocr.upscale` (`auto`, 1 oder 2; Default `auto` = 2× für Hosts bis 1 Megapixel, sonst 1×): bilineare Vergrößerung vor der
+  Erkennung für kleine UI-Schrift (P-O1: 9 pt bei 100 % 27/30 → 29/30 Wörter); Rechtecke werden zurückgerechnet.
 - **Sichtbarkeit:** Ein Wort, dessen Mittelpunkt laut `WindowFromPoint` nicht zum Top-Level-Fenster des Hosts gehört (verdeckt), wird
   verworfen. Ein Host ohne sichtbaren Bereich hat keine Kinder (Warnung `MissingBounds` bei Ankern wie gehabt).
 - **Cache (D6):** pro Host-Rechteck das letzte Ergebnis mit Pixel-Hash. Neu aufgenommen wird immer (billig); bei gleichem Hash und
@@ -159,7 +160,7 @@ TreeChangeKind     = "children" | "updated" | "removed"
   wirken auf einem anderen Rechner.
 
 ### 4.7 Konfiguration, Status, CLI
-- `config.json`: `{"drivers":{"ocr":{"enabled":true,"language":null,"upscale":1,"cacheMs":500}}}`.
+- `config.json`: `{"drivers":{"ocr":{"enabled":true,"language":null,"upscale":"auto","cacheMs":500}}}`.
 - `uix status` zeigt `ocr` mit Sprache bzw. Grund; `uix at x y --tech ocr`; `uix validate "… >> ocr::word[…]"`.
 
 ## 5. LLM-Snapshot und Set-of-Mark (S26)
@@ -348,7 +349,7 @@ C#-Events in `UixClient` werden von Hand ergänzt.
 ## 9. Nicht-funktionale Anforderungen
 - Ohne Nutzung der neuen Funktionen keine Mehrlast: Daemon-Start ≤ 1 s, RAM < 150 MB im Leerlauf, Overlay-Update p95 ≤ 50 ms.
 - Tree-Events: Latenz Änderung → Notification ≤ 500 ms; CPU des Daemons bei Event-Sturm begrenzt (Wert aus P-E1).
-- OCR: Erkennung eines Full-HD-Bereichs ≤ 1 s, kleiner Bereiche ≤ 100 ms (Richtwerte aus P-O1).
+- OCR: Erkennung eines Full-HD-Bereichs ≤ 1 s, kleiner Bereiche ≤ 100 ms (P-O1: dichtes Full HD ~340 ms, kleine Bereiche 25–50 ms).
 - Snapshot ≤ 1 s für 300 Knoten (UIA, TestApp); annotierter Screenshot ≤ 400 ms (Full HD).
 - Recorder: keine spürbare Eingabeverzögerung (Hook-Callback wie beim Picker nur Channel-Schreiben).
 
@@ -367,6 +368,6 @@ CLI-Tests grün; rein visuelle Prüfungen in `docs/manual-tests.md`; SPEC-PHASE5
 `SPEC.md` entsprechen dem Code.
 
 ## 12. Offene Fragen
-- Genauer Storm-Schwellwert und Scope der Registrierung (P-E1).
-- Interop-Details und `upscale`-Default für OCR (P-O1).
+- ~~Genauer Storm-Schwellwert und Scope der Registrierung~~ – P-E1: > 300 Events/s pro Fenster, `Element | Children` (§3.2/§3.3).
+- ~~Interop-Details und `upscale`-Default für OCR~~ – P-O1: Option B trägt, `upscale: auto` (§4.1/§4.4).
 - Latenz Klick → Fokus-Event → Einstufung, Hooks bei elevated Fenstern, `ToUnicodeEx` und Tottasten (P-R1, vor S27).

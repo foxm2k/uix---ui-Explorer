@@ -2065,5 +2065,52 @@ Hardware-Teile nur gegen eigene Testfenster, mit Idle-Prüfung und Low-Level-Hoo
   wenn das Inspector-Fenster wieder den Fokus hat (`window.Focus()` vor dem Edit).
 
 ## 16. Phase 5 (Tree-Events, OCR, KI-Vision, Recorder; ab S24)
-### 16.1 Ergebnisse der Probes (vor S24/S25)
-*Folgt nach P-E1 und P-O1.*
+### 16.1 Ergebnisse der Probes (vor S24/S25, 2026-12-04; Wegwerf-Code im Scratchpad, danach gelöscht)
+**P-E1 – UIA-Events mit FlaUI 5** (eigene WPF- und WinForms-Zielfenster in einem zweiten Prozess, Client mit einer Lane-artigen
+MTA-Thread-Queue und eigener `UIA3Automation`):
+- **API:** FlaUI 5 hat alles Nötige: `AutomationElement.RegisterStructureChangedEvent/RegisterPropertyChangedEvent(TreeScope, …)`,
+  Abmelden über `FrameworkAutomationElement.Unregister…Handler(handler)`, `AutomationBase.CoalesceEvents` und
+  `ConnectionRecoveryBehavior` (beide Default `Disabled`; `CoalesceEvents` brachte im Sturm keinen messbaren Unterschied → bleibt aus).
+- **Callbacks** kommen auf UIA-eigenen MTA-Threads (nicht auf dem Lane-Thread) → nur in einen Channel schreiben (D2 bestätigt).
+- **WPF, `Element | Children` auf einer ListBox:** `ChildAdded`/`ChildRemoved` 2–17 ms nach der Änderung, Umbenennen eines Eintrags als
+  `PropertyChanged(Name)`; Änderungen außerhalb des Scopes kommen nicht. Ein hinzugefügter Eintrag erzeugt zusätzlich ~7
+  `Name`-Events (Realisierung der Peers) → Property-Events sind laut, der Diff filtert sie. Hinzufügen und Entfernen im selben
+  Dispatcher-Durchlauf erzeugt **gar kein** Event (Virtualisierung, kein Peer).
+- **`Subtree` am Fenster** liefert jedes `ChildAdded` doppelt und mehr Rauschen → `Element | Children` pro beobachtetem Knoten (D3
+  bestätigt). Registrieren kostet 0,3–0,4 ms pro Knoten, Abmelden ~0,05 ms.
+- **Sturm:** 10 Änderungen pro Dispatcher-Tick (Einfügen + Entfernen, ~2 s) ergaben ~370 Events/s (`ChildrenInvalidated` + `Name`)
+  bzw. ~420/s mit `Subtree` → Schwelle für den Storm-Modus: **> 300 Events in einem gleitenden 1-s-Fenster pro Top-Level-Fenster**.
+- **Hängende Ziel-App (UI-Thread 6 s blockiert):** Abmelden kehrte nach 1 ms zurück, **Registrieren blockierte 5,7 s** (bis die App
+  wieder antwortete) → Registrieren nur auf der Lane mit Watchdog (D2 bestätigt).
+- **Automation-Instanz freigegeben** (Lane geschlossen), während ein Handler registriert war: danach kommen **keine** Events mehr,
+  ohne Fehler → Lanes mit Handlern sind `keepAlive` (bestätigt).
+- **Befund mit Folge (Nachschärfung von D4, keine Grundsatzänderung):** Win32-Controls über UIAs MSAA-Proxy (WinForms-`ListBox`,
+  Hinzufügen/Entfernen/Umbenennen) lösen **weder Struktur- noch `Name`-Events** aus (nur `BoundingRectangle` eines Labels). Beobachtete
+  UIA-Knoten mit Framework `Win32` oder `WinForm` werden deshalb wie Fremdtreiber per Polling-Diff (1 Hz) verglichen; für andere
+  Frameworks (WPF, XAML/DirectUI, Chromium, …) gelten die Events (SPEC-PHASE5 §3.2).
+
+**P-O1 – `Windows.Media.Ocr` über eigene WinRT-ABI-Interop ohne Windows-SDK-TFM** (`net10.0-windows`, CsWin32 mit
+`allowMarshaling: false` für `RoInitialize`, `RoGetActivationFactory`, `WindowsCreateString`/`WindowsGetStringRawBuffer`/
+`WindowsDeleteString`; Interfaces als `[GeneratedComInterface]` mit IInspectable-Basis, Ausgaben als `out nint`, Wrapper über
+`StrategyBasedComWrappers` mit `UniqueInstance` und `FinalRelease`):
+- **Option B funktioniert:** unpackaged, auf einem MTA-Thread (`RoInitialize(MULTITHREADED)`). Auf fünf Testbildern (20 pt, 9 pt bei
+  96/144 dpi, grau auf hell, hell auf dunkel; 177 Zeilen/Wörter mit Rechtecken) ist die Ausgabe **byte-gleich** zur offiziellen
+  Projektion (`net10.0-windows10.0.19041.0`).
+- **IIDs und Vtable-Reihenfolge** stehen in `C:\Windows\System32\WinMetadata\*.winmd` (auf jeder Windows-Installation) und lassen sich mit
+  `System.Reflection.Metadata` lesen → Quelle des Contract-Tests (IIDs, Slots, Default-Interfaces). Parametrisierte IIDs
+  (`IVectorView<OcrLine/OcrWord/Language>`, `IAsyncOperation<OcrResult>`) = UUID v5 (SHA-1) über die Signatur
+  `pinterface({iid};rc(Klasse;{default-iid}))` mit dem WinRT-Namensraum `11f47ad5-7b73-42c0-abae-878b1e16adee`; geprüft am bekannten
+  `IVectorView<String>` (`2f13c006-a03a-5f69-b090-75a43e33423e`) und durch erfolgreiche QIs.
+- **Kein eigener CCW nötig:** Pixel gehen über `Windows.Storage.Streams.Buffer` (`IBufferFactory.Create`) + `IBufferByteAccess` in
+  `ISoftwareBitmapStatics.CreateCopyFromBuffer(…, Bgra8, …, BitmapAlphaMode.Ignore)`; `IAsyncOperation` wird über `IAsyncInfo.Status`
+  gepollt (Spin, dann `Sleep(1)`), danach `GetResults` und `Close`; die `SoftwareBitmap` wird per `IClosable.Close` freigegeben.
+- **Sprachen:** nur `de-DE`; `IsLanguageSupported(en-US)` = false, `TryCreateFromLanguage(en-US)` = null. Die de-DE-Engine liest
+  englische UI-Wörter korrekt.
+- **Genauigkeit** (30 UI-Wörter, Segoe UI 9 pt): 100 % Skalierung 27/30 (1×) bzw. 29/30 (2× bilinear hochskaliert); 150 % 29 → 30/30;
+  grau auf hell 27 → 29; hell auf dunkel 28 → 27. Fehlerbilder: Wort-Trennungen (`Su mme`, `Lösc hen`) und Verwechslungen (`Fettig`)
+  → `~=` auf `line` ist robuster als `=` auf `word`.
+- **Laufzeit:** kleine Bereiche 25–50 ms (2× kostet +0–25 ms); synthetisches Full HD mit 980 Wörtern ~340 ms, 4K mit 4410 Wörtern
+  ~1,6 s; echter Hauptbildschirm 2560×1440: Aufnahme 49 ms, Erkennung ~190 ms. `MaxImageDimension` = 10000.
+- **Lecks:** 1000 Erkennungen (15,4 ms je Lauf): Handles konstant (338 → 338), privater Speicher 92 → 96 MB (GC-Rauschen) → keine Lecks.
+- **Folgen für S25:** `drivers.ocr.upscale` Default `auto` = 2× für Hosts bis 1 Megapixel, sonst 1×; Generator-Profil bevorzugt
+  `line` mit `~=` bzw. bei `word` `~=`; Fristen 5 s pro Lauf reichen (4K ~1,6 s).
