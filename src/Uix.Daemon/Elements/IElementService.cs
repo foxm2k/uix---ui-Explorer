@@ -54,6 +54,44 @@ public interface IElementService
 
     /// <summary>Fresh snapshot of a registered element as a node of its driver (for the generator).</summary>
     Task<INode> ResolveNodeAsync(string elementId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Prepares watching a registered element (<c>tree.watch</c>, SPEC-PHASE5 §3.2): group and, with <paramref name="events"/>, the
+    /// driver's event subscription. Default: no events, grouped by process.
+    /// </summary>
+    /// <exception cref="ElementStaleException">Unknown id or vanished element.</exception>
+    async Task<WatchTarget> PrepareWatchAsync(string elementId, Action onEvent, bool events, CancellationToken cancellationToken)
+    {
+        var node = await DescribeAsync(elementId, cancellationToken).ConfigureAwait(false);
+        return new WatchTarget($"{node.Tech}:pid:{node.Pid}", null);
+    }
+
+    /// <summary>
+    /// Fresh summary and children fingerprints of a watched element for the diff (SPEC-PHASE5 §3.3). Default: <see cref="DescribeAsync"/>
+    /// plus <see cref="GetChildrenAsync"/> (registers the children).
+    /// </summary>
+    /// <exception cref="ElementStaleException">Unknown id or vanished element.</exception>
+    async Task<WatchState> CaptureWatchStateAsync(string elementId, TreeView view, CancellationToken cancellationToken)
+    {
+        var node = await DescribeAsync(elementId, cancellationToken).ConfigureAwait(false);
+        var children = await GetChildrenAsync(elementId, view, 0, Protocol.ProtocolLimits.MaxChildrenLimit, cancellationToken).ConfigureAwait(false);
+        return new WatchState(node, children.Nodes.Select(c => WatchFingerprint.Of(c.ElementId, c)).ToArray());
+    }
+
+    /// <summary>Keeps a registered element from LRU eviction while it is watched; <c>false</c> if the id is unknown.</summary>
+    bool Pin(string elementId) => true;
+
+    /// <summary>Releases one <see cref="Pin"/>.</summary>
+    void Unpin(string elementId)
+    {
+    }
+}
+
+/// <summary>Fingerprint of a child row for the watch diff: identity plus what a tree row shows (no rectangle: scrolling is no change).</summary>
+public static class WatchFingerprint
+{
+    public static string Of(string identity, NodeSummary node) =>
+        string.Join('\u001f', identity, node.Role, node.Name, node.AutomationId, node.ClassName, node.HasChildren?.ToString() ?? "");
 }
 
 /// <param name="IdentityKey">Stable per element; used to detect "hovered element changed".</param>

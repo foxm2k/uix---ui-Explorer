@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.IO.Pipes;
 using Uix.Daemon.Actions;
 using Uix.Daemon.Elements;
+using Uix.Daemon.Events;
 using Uix.Daemon.Highlight;
 using Uix.Daemon.Picker;
 using Uix.Daemon.Rpc;
@@ -11,11 +12,13 @@ using Uix.Daemon.Selectors;
 namespace Uix.Daemon;
 
 /// <param name="PipeName">Pipe name without the <c>\\.\pipe\</c> prefix.</param>
+/// <param name="Watch">Timing and limits of <c>tree.watch</c>; <c>null</c> = the defaults of SPEC-PHASE5 §3.</param>
 /// <remarks>The drivers of <c>system.hello</c> come from the element service (S14: <c>drivers</c> + <c>driverStatus</c>).</remarks>
 public sealed record DaemonServerOptions(
     string PipeName,
     string ServerVersion,
-    IReadOnlyList<string> Capabilities);
+    IReadOnlyList<string> Capabilities,
+    TreeWatchOptions? Watch = null);
 
 /// <summary>
 /// Accepts named-pipe connections (current user only) and serves JSON-RPC (NDJSON) on each.
@@ -49,11 +52,15 @@ public sealed class DaemonServer : IAsyncDisposable
         var composition = actions ?? ActionComposition.ReadOnly;
         ActionPlatform = composition.Platform;
         Actions = new ActionService(composition, elements, Log, pickerActive: () => Picker.IsActive);
+        Watches = new TreeWatchService(elements, Log, pickerActive: () => Picker.IsActive, options.Watch);
         if (Actions.Policy.Enabled)
         {
             Log.Warn($"actions ENABLED {Actions.Policy.DescribeScope()}; audit {Actions.Audit.Path}");
         }
     }
+
+    /// <summary><c>tree.watch</c> (SPEC-PHASE5 §3).</summary>
+    public TreeWatchService Watches { get; }
 
     /// <summary><c>action.*</c> (SPEC-PHASE4).</summary>
     public ActionService Actions { get; }
@@ -189,6 +196,8 @@ public sealed class DaemonServer : IAsyncDisposable
         Log.Info("shutdown: stopping picker");
         await Picker.DisposeAsync().ConfigureAwait(false);
         await Highlights.DisposeAsync().ConfigureAwait(false);
+        Log.Info("shutdown: removing tree watches");
+        await Watches.DisposeAsync().ConfigureAwait(false);
 
         // Wait for the accept loop (it stops promptly once cancelled) so no session can be added after the sweep.
         if (Volatile.Read(ref _running) != 0)
@@ -214,6 +223,7 @@ public sealed class DaemonServer : IAsyncDisposable
         try
         {
             await Picker.OnClientDisconnectedAsync(session).ConfigureAwait(false);
+            await Watches.OnClientDisconnectedAsync(session).ConfigureAwait(false);
         }
         catch (Exception ex)
         {

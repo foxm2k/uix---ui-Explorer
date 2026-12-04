@@ -216,6 +216,33 @@ public class RoutedElementService : IElementService
         return await ForgetIfStale(elementId, () => driver.GetPropertiesAsync(element.Handle, cancellationToken)).ConfigureAwait(false);
     }
 
+    public async Task<WatchTarget> PrepareWatchAsync(string elementId, Action onEvent, bool events, CancellationToken cancellationToken)
+    {
+        var (driver, element) = Resolve(elementId);
+        return await ForgetIfStale(elementId, () => driver.WatchAsync(element.Handle, onEvent, events, cancellationToken)).ConfigureAwait(false);
+    }
+
+    /// <summary>Summary (registered) and children fingerprints without registering the children (SPEC-PHASE5 §3.3).</summary>
+    public async Task<WatchState> CaptureWatchStateAsync(string elementId, TreeView view, CancellationToken cancellationToken)
+    {
+        var (driver, element) = Resolve(elementId);
+        var node = await ForgetIfStale(elementId, () => driver.DescribeAsync(element.Handle, cancellationToken)).ConfigureAwait(false);
+        var summary = await RegisterAsync(driver, node, cancellationToken).ConfigureAwait(false);
+        var children = await ForgetIfStale(elementId, () => driver.GetChildrenAsync(element.Handle, view, cancellationToken)).ConfigureAwait(false);
+        var fingerprints = children.Select(c => WatchFingerprint.Of(driver.Tech + KeySeparator + c.Identity, c.Summary)).ToList();
+        if (ReferenceEquals(driver, _host) && element.NativeWindow != 0)
+        {
+            fingerprints.AddRange((await StitchedRootsAsync(element.NativeWindow, view, cancellationToken).ConfigureAwait(false))
+                .Select(c => WatchFingerprint.Of(c.Driver.Tech + KeySeparator + c.Node.Identity, c.Node.Summary)));
+        }
+
+        return new WatchState(summary, fingerprints);
+    }
+
+    public bool Pin(string elementId) => _registry.Pin(elementId);
+
+    public void Unpin(string elementId) => _registry.Unpin(elementId);
+
     /// <summary>
     /// Claims of every foreign driver for a window (cached, ARCHITECTURE §6.3). With <paramref name="primaryOnly"/> only drivers that can
     /// claim <c>primary</c> are asked (hit tests without a tech, the picker's hot path); the others are reported as <c>none</c> and

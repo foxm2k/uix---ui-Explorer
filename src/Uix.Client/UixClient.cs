@@ -31,6 +31,9 @@ public sealed class UixClient : IAsyncDisposable
     /// <summary>F2 paused the picker (S8).</summary>
     public event Action<PickerPausedNotification>? PickerPaused;
 
+    /// <summary><c>tree.changed</c>: changes of the elements this connection watches (<see cref="TreeWatchAsync"/>, capability <c>treeWatch</c>).</summary>
+    public event Action<TreeChangedNotification>? TreeChanged;
+
     public HelloResult Server { get; private set; } = null!;
 
     /// <summary>True if this client started the daemon.</summary>
@@ -95,6 +98,14 @@ public sealed class UixClient : IAsyncDisposable
 
     public Task<TreeAncestorsResult> TreeAncestorsAsync(string elementId, TreeView? view = null, CancellationToken cancellationToken = default) =>
         InvokeAsync<TreeAncestorsResult>(UixMethods.TreeAncestors, new TreeAncestorsParams { ElementId = elementId, View = view }, cancellationToken);
+
+    /// <summary>Changes this connection's watch set (SPEC-PHASE5 §3); changes arrive as <see cref="TreeChanged"/>.</summary>
+    public Task<TreeWatchResult> TreeWatchAsync(TreeWatchParams request, CancellationToken cancellationToken = default) =>
+        InvokeAsync<TreeWatchResult>(UixMethods.TreeWatch, request, cancellationToken);
+
+    /// <summary>Empties this connection's watch set.</summary>
+    public Task TreeUnwatchAsync(CancellationToken cancellationToken = default) =>
+        InvokeAsync<EmptyResult>(UixMethods.TreeUnwatch, new TreeUnwatchParams(), cancellationToken);
 
     public Task<ElementPropertiesResult> ElementPropertiesAsync(string elementId, CancellationToken cancellationToken = default) =>
         InvokeAsync<ElementPropertiesResult>(UixMethods.ElementProperties, new ElementPropertiesParams { ElementId = elementId }, cancellationToken);
@@ -184,5 +195,8 @@ public sealed class UixClient : IAsyncDisposable
 
         [JsonRpcMethod(UixMethods.PickerPaused, UseSingleObjectParameterDeserialization = true)]
         public void OnPickerPaused(PickerPausedNotification notification) => owner.PickerPaused?.Invoke(notification);
+
+        [JsonRpcMethod(UixMethods.TreeChanged, UseSingleObjectParameterDeserialization = true)]
+        public void OnTreeChanged(TreeChangedNotification notification) => owner.TreeChanged?.Invoke(notification);
     }
 }

@@ -65,6 +65,14 @@ public sealed class UiaInspectionDriver(UiaDriver driver, TimeSpan? hoverTimeout
     public async Task<InspectedNode?> FromNativeWindowAsync(long windowHandle, CancellationToken cancellationToken) =>
         await driver.ElementFromHandleAsync((nint)windowHandle, requestTimeout, cancellationToken).ConfigureAwait(false) is { } located ? Inspected(located) : null;
 
+    /// <summary>UIA3 events where the provider raises them (SPEC-PHASE5 §3.2); grouped by top-level window.</summary>
+    public async Task<WatchTarget> WatchAsync(object handle, Action onEvent, bool events, CancellationToken cancellationToken)
+    {
+        var watch = await driver.WatchAsync(handle, onEvent, events, requestTimeout, cancellationToken).ConfigureAwait(false);
+        var group = watch.TopLevelWindow != 0 ? $"uia:hwnd:{watch.TopLevelWindow:X}" : $"uia:pid:{watch.ProcessId}";
+        return new WatchTarget(group, watch.Registration is { } registration ? new UiaWatchSubscription(driver, registration, watch.TopLevelWindow) : null);
+    }
+
     internal static NodeSummary ToNodeSummary(string elementId, UiaElementInfo info) => new()
     {
         ElementId = elementId,
@@ -103,4 +111,22 @@ public sealed class UiaInspectionDriver(UiaDriver driver, TimeSpan? hoverTimeout
         UiaValueKind.Enum => PropertyValueType.Enum,
         _ => PropertyValueType.Other,
     };
+}
+
+/// <summary>UIA event handlers of a watched element; disposing removes them on the element's lane (bounded by <see cref="UnwatchTimeout"/>).</summary>
+internal sealed class UiaWatchSubscription(UiaDriver driver, UiaWatchRegistration registration, nint topLevelWindow) : IWatchSubscription
+{
+    public static readonly TimeSpan UnwatchTimeout = TimeSpan.FromSeconds(2);
+
+    /// <summary>Budget of the <c>WM_NULL</c> probe (like the probe before desktop-wide searches).</summary>
+    public static readonly TimeSpan ProbeTimeout = TimeSpan.FromMilliseconds(200);
+
+    public bool IsAlive => registration.IsAlive;
+
+    public Task<bool> IsRespondingAsync(CancellationToken cancellationToken) =>
+        topLevelWindow == 0
+            ? Task.FromResult(true)
+            : Task.Run(() => Uix.Platform.Windows.WindowProbe.Ping(topLevelWindow, ProbeTimeout) != Uix.Platform.Windows.WindowResponse.NotResponding, cancellationToken);
+
+    public async ValueTask DisposeAsync() => await driver.UnwatchAsync(registration, UnwatchTimeout).ConfigureAwait(false);
 }

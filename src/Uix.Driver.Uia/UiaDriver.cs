@@ -38,7 +38,8 @@ public sealed partial class UiaDriver : IDisposable
                 _options.LaneIdleTimeout,
                 CleanupInterval: _options.LaneIdleTimeout is { } idle && idle > TimeSpan.Zero
                     ? TimeSpan.FromMilliseconds(Math.Max(1000, idle.TotalMilliseconds / 4))
-                    : TimeSpan.FromSeconds(15)));
+                    : TimeSpan.FromSeconds(15)),
+            keepAlive: ctx => ctx.HasWatchHandlers);
         _pool.WorkerAbandoned += name => WorkerAbandoned?.Invoke(name);
     }
 

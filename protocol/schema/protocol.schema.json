@@ -1646,6 +1646,61 @@
         "nodes"
       ]
     },
+    "TreeChange": {
+      "title": "TreeChange",
+      "type": "object",
+      "properties": {
+        "elementId": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/TreeChangeKind"
+        },
+        "node": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NodeSummary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "elementId",
+        "kind"
+      ]
+    },
+    "TreeChangeKind": {
+      "title": "TreeChangeKind",
+      "enum": [
+        "children",
+        "updated",
+        "removed"
+      ]
+    },
+    "TreeChangedNotification": {
+      "title": "TreeChangedNotification",
+      "type": "object",
+      "properties": {
+        "changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TreeChange"
+          }
+        },
+        "resync": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "changes"
+      ]
+    },
     "TreeChildrenParams": {
       "title": "TreeChildrenParams",
       "type": "object",
@@ -1730,12 +1785,71 @@
         "nodes"
       ]
     },
+    "TreeUnwatchParams": {
+      "title": "TreeUnwatchParams",
+      "type": "object"
+    },
     "TreeView": {
       "title": "TreeView",
       "enum": [
         "control",
         "raw",
         "content"
+      ]
+    },
+    "TreeWatchParams": {
+      "title": "TreeWatchParams",
+      "type": "object",
+      "properties": {
+        "add": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "remove": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "view": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TreeView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "TreeWatchResult": {
+      "title": "TreeWatchResult",
+      "type": "object",
+      "properties": {
+        "watched": {
+          "type": "integer"
+        },
+        "rejected": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/WatchRejection"
+          }
+        }
+      },
+      "required": [
+        "watched"
       ]
     },
     "TypeParams": {
@@ -1803,6 +1917,30 @@
       },
       "required": [
         "text"
+      ]
+    },
+    "WatchRejection": {
+      "title": "WatchRejection",
+      "type": "object",
+      "properties": {
+        "elementId": {
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/WatchRejectionReason"
+        }
+      },
+      "required": [
+        "elementId",
+        "reason"
+      ]
+    },
+    "WatchRejectionReason": {
+      "title": "WatchRejectionReason",
+      "enum": [
+        "stale",
+        "limit",
+        "unsupported"
       ]
     }
   }

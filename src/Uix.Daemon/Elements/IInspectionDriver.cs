@@ -102,7 +102,42 @@ public interface IInspectionDriver
 
     /// <summary>Host driver: its element of a window handle (attach point), or <c>null</c>.</summary>
     Task<InspectedNode?> FromNativeWindowAsync(long windowHandle, CancellationToken cancellationToken) => Task.FromResult<InspectedNode?>(null);
+
+    /// <summary>
+    /// Prepares watching an element (SPEC-PHASE5 §3.2): its group (top-level window, for debouncing and storm protection) and, with
+    /// <paramref name="events"/>, a subscription that calls <paramref name="onEvent"/> on changes. Default: no events (the router
+    /// polls), grouped by process.
+    /// </summary>
+    /// <exception cref="ElementStaleException">The element no longer exists.</exception>
+    async Task<WatchTarget> WatchAsync(object handle, Action onEvent, bool events, CancellationToken cancellationToken)
+    {
+        var node = await DescribeAsync(handle, cancellationToken).ConfigureAwait(false);
+        return new WatchTarget($"{Tech}:pid:{node.Summary.Pid}", null);
+    }
 }
+
+/// <summary>Live event registration of one watched element; disposing it removes the handlers (on the driver's own thread).</summary>
+public interface IWatchSubscription : IAsyncDisposable
+{
+    /// <summary>False once the handlers ended without being disposed (e.g. a replaced worker); the watcher polls and subscribes again.</summary>
+    bool IsAlive { get; }
+
+    /// <summary>
+    /// Whether the watched target answers (UIA: a <c>WM_NULL</c> probe of its top-level window). UIA delivers the events of all targets
+    /// to a client process one after another, so a hung target delays the events of every other one (S24); while a target does not
+    /// answer, the watcher also polls the evented elements. Default: always.
+    /// </summary>
+    Task<bool> IsRespondingAsync(CancellationToken cancellationToken) => Task.FromResult(true);
+}
+
+/// <param name="Group">Key of the element's top-level window (or process); events are debounced and rate-limited per group.</param>
+/// <param name="Subscription">Event handlers, <c>null</c> = no events (poll).</param>
+public sealed record WatchTarget(string Group, IWatchSubscription? Subscription);
+
+/// <summary>What the watch diff compares (SPEC-PHASE5 §3.3).</summary>
+/// <param name="Node">Fresh summary of the watched element (registered).</param>
+/// <param name="Children">One fingerprint per child (identity plus the fields a tree row shows), in order.</param>
+public sealed record WatchState(NodeSummary Node, IReadOnlyList<string> Children);
 
 /// <summary>Cheap window facts for the router (real implementation: Win32, never UIA; tests: fakes).</summary>
 public interface IWindowProbe

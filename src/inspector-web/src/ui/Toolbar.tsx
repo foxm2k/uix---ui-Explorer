@@ -25,6 +25,7 @@ export function Toolbar({ workspace, filter, onFilterChange }: ToolbarProps) {
   const pick = useStoreState(workspace.pick);
   useStoreVersion(workspace.tree);
   useStoreVersion(workspace);
+  useStoreVersion(workspace.live);
   const tree = workspace.tree;
   const picking = pick.status !== 'idle';
   const matches = filter.trim() === '' ? undefined : tree.countMatches(filter);
@@ -84,6 +85,19 @@ export function Toolbar({ workspace, filter, onFilterChange }: ToolbarProps) {
       <button type="button" className="icon-button" onClick={() => void workspace.refresh()} title="Reload the tree">
         <RefreshCw size={16} /> Refresh
       </button>
+      {workspace.live.supported && (
+        <label className="field" title="Watch the expanded nodes and update them when the application changes (paused during a pick)">
+          <input
+            type="checkbox"
+            checked={workspace.live.enabled}
+            onChange={(event) => {
+              workspace.live.setEnabled(event.target.checked);
+            }}
+          />
+          <span className="small">Live refresh</span>
+          {workspace.live.pendingCount > 0 && <span className="muted small">{`${String(workspace.live.pendingCount)} waiting`}</span>}
+        </label>
+      )}
       <label className="field filter">
         <Search size={14} aria-hidden="true" />
         <span className="visually-hidden">Filter loaded elements</span>

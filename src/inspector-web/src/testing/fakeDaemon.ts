@@ -82,6 +82,11 @@ export class FakeDaemon {
   actionPolicy: ActionPolicyInfo = { enabled: false, processes: [], modes: [], techs: [], sensitiveInput: 'deny' };
   /** Actions that were really executed (not dry runs), in order. */
   readonly executed: { method: keyof UixMethodMap; params: Record<string, unknown> }[] = [];
+  /** Elements watched by `tree.watch` (S24) and the view of the last call. */
+  readonly watched = new Set<string>();
+  watchedView: string | undefined;
+  /** `tree.watch` rejects these ids with `limit` (as the daemon at its limits). */
+  readonly rejectWatch = new Set<string>();
   private readonly byId = new Map<string, { element: FakeElement; parent: FakeElement | undefined }>();
   private readonly handlers = new Map<string, Set<AnyHandler>>();
   private holding = false;
@@ -102,6 +107,28 @@ export class FakeDaemon {
       (parent.children ??= []).push(child);
     }
     this.index(child, parent);
+  }
+
+  /** The UI changed: an element (and everything below it) disappears. */
+  removeElement(id: string): void {
+    const entry = this.byId.get(id);
+    if (entry?.parent) {
+      entry.parent.children = entry.parent.children?.filter((child) => child.id !== id);
+    }
+    const forget = (element: FakeElement): void => {
+      this.byId.delete(element.id);
+      for (const child of element.children ?? []) {
+        forget(child);
+      }
+    };
+    if (entry) {
+      forget(entry.element);
+    }
+  }
+
+  /** The UI changed: an element gets another name (same elementId). */
+  rename(id: string, name: string): void {
+    this.element(id).name = name;
   }
 
   private index(element: FakeElement, parent: FakeElement | undefined): void {
@@ -317,6 +344,28 @@ export class FakeDaemon {
         result = { nodes: all.slice(offset, offset + limit).map(summary), total: all.length };
         break;
       }
+      case 'tree.watch': {
+        const rejected = [];
+        for (const watchId of (p.remove as string[] | undefined) ?? []) {
+          this.watched.delete(watchId);
+        }
+        for (const watchId of (p.add as string[] | undefined) ?? []) {
+          if (this.rejectWatch.has(watchId)) {
+            rejected.push({ elementId: watchId, reason: 'limit' as const });
+          } else if (this.byId.has(watchId)) {
+            this.watched.add(watchId);
+          } else {
+            rejected.push({ elementId: watchId, reason: 'stale' as const });
+          }
+        }
+        this.watchedView = view;
+        result = { watched: this.watched.size, ...(rejected.length === 0 ? {} : { rejected }) };
+        break;
+      }
+      case 'tree.unwatch':
+        this.watched.clear();
+        result = {};
+        break;
       case 'tree.ancestors':
         this.check(method, id);
         result = { nodes: this.path(id, view === 'raw' ? 'raw' : 'control') };

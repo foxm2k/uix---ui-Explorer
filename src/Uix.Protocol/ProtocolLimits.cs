@@ -53,4 +53,13 @@ public static class ProtocolLimits
 
     /// <summary>Longest <c>action.sendKeys</c> key string.</summary>
     public const int MaxKeysLength = 256;
+
+    /// <summary>Most entries in <c>tree.watch</c> <c>add</c> or <c>remove</c> per call, and most watched elements per connection.</summary>
+    public const int MaxWatchPerConnection = 200;
+
+    /// <summary>Most watched elements in the daemon (all connections).</summary>
+    public const int MaxWatchPerDaemon = 1000;
+
+    /// <summary>Most top-level windows with UIA event registrations at the same time.</summary>
+    public const int MaxWatchEventWindows = 16;
 }

@@ -4,7 +4,8 @@ namespace Uix.TestApp.WinForms;
 
 /// <summary>
 /// Arguments: <c>--topmost</c>, <c>--position x,y</c> (physical pixels); <c>--actions [--action-log PATH]
-/// [--dialog-autoclose-ms N]</c>: the action test window instead of the main window (S20).
+/// [--dialog-autoclose-ms N]</c>: the action test window instead of the main window (S20); <c>--live</c>: a list that changes on stdin
+/// commands (S24, <see cref="LiveForm"/>).
 /// </summary>
 internal static class Program
 {
@@ -33,7 +34,9 @@ internal static class Program
             }
         }
 
-        Form form = args.Contains("--actions") ? new ActionsForm(topmost, actionLog, autoClose) : new MainForm(topmost);
+        Form form = args.Contains("--actions") ? new ActionsForm(topmost, actionLog, autoClose)
+            : args.Contains("--live") ? new LiveForm(topmost)
+            : new MainForm(topmost);
         if (position is { } p)
         {
             form.StartPosition = FormStartPosition.Manual;

@@ -6,6 +6,7 @@ import { HOST_TECH, segmentLabel } from '../selector/display.ts';
 import { PropertyLoader } from '../properties/propertyLoader.ts';
 import { ScreenshotLoader } from '../screenshot/screenshotLoader.ts';
 import { SelectorEditor, shownValidation } from '../selector/selectorEditor.ts';
+import { LiveRefresh } from '../tree/liveRefresh.ts';
 import { TreeStore, type TreeNode } from '../tree/treeStore.ts';
 import { driverStatusesOf } from './drivers.ts';
 import { describeElementError, nodeLabel, type ElementError, type UixRequest } from './requests.ts';
@@ -46,6 +47,8 @@ export class Workspace {
   readonly editor: SelectorEditor;
   /** "Test action" (S23); only shown when the daemon reports the `actions` capability. */
   readonly actions: ActionSandbox;
+  /** "Live refresh" of the tree (S24); only active when the daemon reports the `treeWatch` capability. */
+  readonly live: LiveRefresh;
   private readonly connection: WorkspaceConnection;
   private readonly listeners = new Set<Listener>();
   private notice: Notice;
@@ -81,6 +84,18 @@ export class Workspace {
       policy: () => connection.actionPolicy?.(),
       isPicking: () => this.pick.isActive,
       target: (source) => this.actionTarget(source),
+    });
+    this.live = new LiveRefresh({
+      request: connection.request,
+      onNotification: connection.onNotification,
+      tree: this.tree,
+      supported: () => this.treeWatchSupported,
+      picking: this.pick,
+      onSelectionRemoved: ({ removed, selectedId }) => {
+        // The selection stays on the nearest ancestor; the details say what happened instead of showing the ancestor.
+        this.properties.markRemoved(nodeLabel(removed), selectedId);
+        this.screenshot.clear();
+      },
     });
   }
 
@@ -120,6 +135,11 @@ export class Workspace {
   /** The daemon knows the `action.*` methods (capability `actions`, SPEC-PHASE4 §2); Dry run works then, Execute needs the policy. */
   get actionsSupported(): boolean {
     return this.connection.capabilities?.().includes('actions') ?? false;
+  }
+
+  /** The daemon reports changes of watched elements (`tree.watch`, capability `treeWatch`, S24). */
+  get treeWatchSupported(): boolean {
+    return this.connection.capabilities?.().includes('treeWatch') ?? false;
   }
 
   /** The daemon's action policy (`system.hello.actionPolicy`); `undefined` or `enabled: false` = read-only. */
@@ -313,11 +333,13 @@ export class Workspace {
     this.screenshot.clear();
     this.actions.reset();
     this.editor.onConnected();
+    this.live.onConnected();
     this.changed();
     await this.tree.refresh();
   }
 
   onDisconnected(): void {
+    this.live.onDisconnected();
     this.pick.reset();
     this.properties.clear();
     this.screenshot.clear();
@@ -501,7 +523,8 @@ export class Workspace {
       this.screenshot.clear();
       return;
     }
-    if (this.properties.elementId !== selected || this.properties.getState().status === 'error') {
+    const shown = this.properties.getState().status;
+    if (this.properties.elementId !== selected || shown === 'error' || shown === 'removed') {
       void this.properties.load(selected);
     }
     if (!this.screenshotSupported) {

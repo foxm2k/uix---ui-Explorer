@@ -23,6 +23,8 @@ internal sealed class UiaContext : IDisposable
     private CacheRequest? _windowHandleCache;
     private readonly Dictionary<UiaTreeView, ITreeWalker> _walkers = [];
     private int[]? _rootRuntimeId;
+    private int _watchHandlers;
+    private int _disposed;
 
     public UiaContext(UiaDriverOptions options)
     {
@@ -190,7 +192,19 @@ internal sealed class UiaContext : IDisposable
     /// <summary>True if UIPI blocks this process from automating <paramref name="pid"/>.</summary>
     public bool IsHigherIntegrity(int pid) => GetProcess(pid).HigherIntegrity;
 
-    public void Dispose() => Automation.Dispose();
+    /// <summary>Elements with registered watch handlers on this automation instance (keeps the lane alive, S24).</summary>
+    public bool HasWatchHandlers => Volatile.Read(ref _watchHandlers) > 0;
+
+    /// <summary>Set when the worker's context is disposed (its event handlers end with it).</summary>
+    public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+
+    public void AddWatchHandlers(int delta) => Interlocked.Add(ref _watchHandlers, delta);
+
+    public void Dispose()
+    {
+        Volatile.Write(ref _disposed, 1);
+        Automation.Dispose();
+    }
 
     private ProcessFacts GetProcess(int pid)
     {

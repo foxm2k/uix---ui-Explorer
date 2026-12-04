@@ -35,6 +35,15 @@ export type TreeRow =
   | { kind: 'loading'; key: string; depth: number; parentId: string }
   | { kind: 'error'; key: string; depth: number; parentId: string; error: ElementError };
 
+/** The selected element disappeared in a live update (S24): the selection moved to `selectedId`, its nearest ancestor. */
+export interface RemovedSelection {
+  removed: NodeSummary;
+  selectedId: string | undefined;
+}
+
+/** Upper bound of children a live update reloads at once (`tree.children` limit). */
+export const MAX_LIVE_CHILDREN = 5_000;
+
 export interface RevealResult {
   /** The whole path was found and the target is selected. */
   complete: boolean;
@@ -216,6 +225,132 @@ export class TreeStore {
     node.childIds = undefined;
     node.total = undefined;
     await this.loadChildren(id);
+  }
+
+  /** Expanded nodes in tree order whose parents are expanded too (what the live refresh watches), at most `max`. */
+  expandedNodeIds(max: number): string[] {
+    const result: string[] = [];
+    const visit = (id: string): void => {
+      const node = this.nodes.get(id);
+      if (result.length >= max || !node?.expanded) {
+        return;
+      }
+      result.push(id);
+      for (const child of this.shownChildren(node)) {
+        visit(child);
+      }
+    };
+    for (const id of this.rootIds) {
+      visit(id);
+    }
+    return result;
+  }
+
+  /**
+   * Live refresh (S24): reloads the children of `id` in place. Children that stay keep their node, expansion and loaded
+   * children (identity = elementId); children that are gone disappear with their subtree; selection and scroll position
+   * stay. Without loaded children there is nothing to update. Errors keep the old children (the next change or a manual
+   * Refresh shows the current state).
+   */
+  async updateChildren(id: string): Promise<RemovedSelection | undefined> {
+    await this.pendingChildren.get(id);
+    const node = this.nodes.get(id);
+    if (!node || node.childIds === undefined) {
+      return undefined;
+    }
+    const generation = this.generation;
+    const limit = Math.min(MAX_LIVE_CHILDREN, Math.max(CHILD_PAGE_SIZE, node.childIds.length));
+    const page = await this.request('tree.children', { elementId: id, view: this.currentView, offset: 0, limit }).catch(() => undefined);
+    const current = this.nodes.get(id);
+    if (page === undefined || generation !== this.generation || current?.childIds === undefined) {
+      return undefined;
+    }
+    const ids: string[] = [];
+    for (const summary of page.nodes) {
+      if (!ids.includes(summary.elementId)) {
+        this.addNode(summary, id, current.depth + 1);
+        ids.push(summary.elementId);
+      }
+    }
+    const kept = new Set([...ids, ...(current.attachedIds ?? [])]);
+    const removed = this.selectionWithin(current.childIds.filter((child) => !kept.has(child)));
+    for (const child of current.childIds) {
+      if (!kept.has(child)) {
+        this.prune(child);
+      }
+    }
+    current.childIds = ids;
+    current.total = page.total;
+    current.error = undefined;
+    return this.finishRemoval(removed, id);
+  }
+
+  /** Live refresh: the element is gone; it disappears with its subtree (a selection inside moves to the nearest ancestor). */
+  removeNode(id: string): RemovedSelection | undefined {
+    const node = this.nodes.get(id);
+    if (!node) {
+      return undefined;
+    }
+    const removed = this.selectionWithin([id]);
+    const parent = node.parentId === undefined ? undefined : this.nodes.get(node.parentId);
+    if (parent) {
+      if (parent.childIds?.includes(id)) {
+        parent.childIds = parent.childIds.filter((child) => child !== id);
+        parent.total = parent.total === undefined ? undefined : Math.max(0, parent.total - 1);
+      }
+      if (parent.attachedIds?.includes(id)) {
+        parent.attachedIds = parent.attachedIds.filter((child) => child !== id);
+      }
+    } else {
+      this.rootIds = this.rootIds.filter((root) => root !== id);
+    }
+    this.prune(id);
+    return this.finishRemoval(removed, node.parentId);
+  }
+
+  /** Live refresh: new properties of a shown element (name, rectangle, …); its place in the tree stays. */
+  updateNode(summary: NodeSummary): void {
+    const node = this.nodes.get(summary.elementId);
+    if (node) {
+      this.nodes.set(summary.elementId, { ...node, summary });
+      this.changed();
+    }
+  }
+
+  /** The selected node if it is one of `ids` or below one of them. */
+  private selectionWithin(ids: readonly string[]): NodeSummary | undefined {
+    for (let current = this.selected === undefined ? undefined : this.nodes.get(this.selected); current; ) {
+      if (ids.includes(current.summary.elementId)) {
+        return this.selectedNode?.summary;
+      }
+      current = current.parentId === undefined ? undefined : this.nodes.get(current.parentId);
+    }
+    return undefined;
+  }
+
+  private finishRemoval(removed: NodeSummary | undefined, ancestorId: string | undefined): RemovedSelection | undefined {
+    if (removed === undefined) {
+      this.changed();
+      return undefined;
+    }
+    const selectedId = ancestorId !== undefined && this.nodes.has(ancestorId) ? ancestorId : undefined;
+    this.selected = selectedId;
+    this.changed();
+    return { removed, selectedId };
+  }
+
+  /** Forgets a node and everything below it (also its expansion: a later element never gets the same elementId). */
+  private prune(id: string): void {
+    const node = this.nodes.get(id);
+    if (!node) {
+      return;
+    }
+    for (const child of [...(node.childIds ?? []), ...(node.attachedIds ?? [])]) {
+      this.prune(child);
+    }
+    this.nodes.delete(id);
+    this.expandedIds.delete(id);
+    this.pendingChildren.delete(id);
   }
 
   /**

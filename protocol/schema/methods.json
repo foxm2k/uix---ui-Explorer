@@ -120,6 +120,16 @@
       "name": "action.focus",
       "params": "FocusParams",
       "result": "ActionResult"
+    },
+    {
+      "name": "tree.watch",
+      "params": "TreeWatchParams",
+      "result": "TreeWatchResult"
+    },
+    {
+      "name": "tree.unwatch",
+      "params": "TreeUnwatchParams",
+      "result": "EmptyResult"
     }
   ],
   "notifications": [
@@ -138,6 +148,10 @@
     {
       "name": "picker.paused",
       "params": "PickerPausedNotification"
+    },
+    {
+      "name": "tree.changed",
+      "params": "TreeChangedNotification"
     }
   ],
   "errorCodes": {

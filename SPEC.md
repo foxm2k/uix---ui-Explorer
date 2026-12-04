@@ -241,8 +241,12 @@ TreeView        = "control" | "raw" | "content"                                 
 | `action.invoke` (ab S19) | gemeinsam (`mode: hardware` → `InvalidParams`) | `ActionResult` |
 | `action.select` (ab S19) | gemeinsam + `{ itemText? \| itemNth? (≥ 1), additive? = false }` | `ActionResult` |
 | `action.focus` (ab S19) | gemeinsam (`mode: hardware` → `InvalidParams`) | `ActionResult` (Details aller Aktionen, Sicherheitsmodell und `dryRun`: `docs/SPEC-PHASE4.md` §3–§7) |
+| `tree.watch` (ab S24) | `{ add?: string[], remove?: string[], view? }` (je ≤ 200 Einträge; ≤ 200 beobachtete Elemente pro Verbindung, 1000 pro Daemon) | `{ watched: int, rejected?: { elementId, reason: "stale" \| "limit" \| "unsupported" }[] }` (kehrt zurück, wenn die neuen Knoten erfasst sind; Details: `docs/SPEC-PHASE5.md` §3) |
+| `tree.unwatch` (ab S24) | `{}` | `{}` (leert das Watch-Set der Verbindung) |
 
 **Notifications (Server → Client, nur an den Client, der `picker.start` aufgerufen hat):** `picker.hover { node }`, `picker.picked { node, ancestors: NodeSummary[], selector?, unique?, model? }` (`ancestors` = Control-View-Pfad wie `tree.ancestors`, leer, wenn er nicht ermittelbar war; `selector`/`unique`/`model` wie `selector.generate`, fehlen, wenn die Generierung scheitert; Pfad und Selektor teilen sich ein Budget von 3 s, danach kommt der Pick ohne sie – er gilt trotzdem), `picker.cancelled { reason: "user" | "request" | "shutdown" }`, `picker.paused { durationMs: int }` (ab S8: `F2`, §3; danach folgt wieder `picker.hover`, sobald ein Element unter der Maus liegt)
+
+**Notification `tree.changed` (ab S24, nur an die Verbindung, die beobachtet):** `{ changes: { elementId, kind: "children" | "updated" | "removed", node? }[], resync? }` – `children` = Kinderliste geändert, `updated` = eigene Zusammenfassung (in `node`), `removed` = Element weg, `resync: true` = alle beobachteten Knoten neu laden. Pro Verbindung ist höchstens eine Notification unterwegs; was währenddessen anfällt, kommt zusammengefasst in der nächsten (ein Rückstau über 1000 Änderungen wird zu `resync`). Das Verbindungsende leert das Watch-Set.
 
 Parameterlose Methoden akzeptieren `{}` oder fehlende `params`. `picker.cancel` darf jeder Client aufrufen.
 
@@ -274,7 +278,8 @@ Parameterlose Methoden akzeptieren `{}` oder fehlende `params`. `picker.cancel` 
 ab S8 `pause` (`picker.paused`), ab S10 `screenshot` (`element.screenshot`), ab S11 `fuzzy` (Operator `~=`, `FilterOp.fuzzy`), ab S12a
 `spatial` (Anker-Pseudos, `labeledby`, `selector.anchor`), ab S14 `multitech` (`tech::`-Wechsel, `attr.*`, `[key]`, Stitching, `driverStatus`;
 `docs/SPEC-PHASE3.md`), ab S19 `actions` (`action.*`; `dryRun` immer, Ausführen nur mit `actionPolicy.enabled`,
-`docs/SPEC-PHASE4.md`) und mit `--automation uia2` außerdem `uia2`.
+`docs/SPEC-PHASE4.md`), ab S24 `treeWatch` (`tree.watch`/`tree.unwatch`/`tree.changed`, `docs/SPEC-PHASE5.md` §3) und mit
+`--automation uia2` außerdem `uia2`.
 
 ## 7. Phase 1.5 – MCP-Server (umgesetzt in S9)
 ### 7.1 Umfang

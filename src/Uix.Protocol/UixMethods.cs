@@ -9,6 +9,8 @@ public static class UixMethods
     public const string TreeRoots = "tree.roots";
     public const string TreeChildren = "tree.children";
     public const string TreeAncestors = "tree.ancestors";
+    public const string TreeWatch = "tree.watch";
+    public const string TreeUnwatch = "tree.unwatch";
 
     public const string ElementProperties = "element.properties";
     public const string ElementFromPoint = "element.fromPoint";
@@ -39,4 +41,5 @@ public static class UixMethods
     public const string PickerPicked = "picker.picked";
     public const string PickerCancelled = "picker.cancelled";
     public const string PickerPaused = "picker.paused";
+    public const string TreeChanged = "tree.changed";
 }

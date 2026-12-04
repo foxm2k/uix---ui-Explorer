@@ -40,6 +40,8 @@ public static class ProtocolMethods
         new(UixMethods.ActionInvoke, typeof(InvokeParams), typeof(ActionResult)),
         new(UixMethods.ActionSelect, typeof(SelectParams), typeof(ActionResult)),
         new(UixMethods.ActionFocus, typeof(FocusParams), typeof(ActionResult)),
+        new(UixMethods.TreeWatch, typeof(TreeWatchParams), typeof(TreeWatchResult)),
+        new(UixMethods.TreeUnwatch, typeof(TreeUnwatchParams), typeof(EmptyResult)),
     ];
 
     public static IReadOnlyList<ProtocolNotification> Notifications { get; } =
@@ -48,6 +50,7 @@ public static class ProtocolMethods
         new(UixMethods.PickerPicked, typeof(PickerPickedNotification)),
         new(UixMethods.PickerCancelled, typeof(PickerCancelledNotification)),
         new(UixMethods.PickerPaused, typeof(PickerPausedNotification)),
+        new(UixMethods.TreeChanged, typeof(TreeChangedNotification)),
     ];
 
     /// <summary>

@@ -232,6 +232,20 @@ class FakeDaemonTests(unittest.TestCase):
         inbox.get(timeout=5)
         self.assertEqual(len(seen), 1)
 
+    def test_tree_watch_reports_changes_as_tree_changed(self) -> None:
+        inbox = self.client.notifications()
+        result = self.client.tree_watch(add=["e:2", "e:404"])
+        self.assertEqual(result.watched, 1)
+        self.assertEqual(result.rejected, (uix.WatchRejection(element_id="e:404", reason=uix.WatchRejectionReason.STALE),))
+        set_children(self.client, 7)  # the fake tree has no events: the daemon's 1-Hz poll finds the change
+        note = inbox.get(timeout=5)
+        self.assertEqual(note.method, "tree.changed")
+        self.assertIsInstance(note.params, uix.TreeChangedNotification)
+        change = note.params.changes[0]
+        self.assertEqual((change.element_id, change.kind), ("e:2", uix.TreeChangeKind.CHILDREN))
+        self.client.tree_unwatch()
+        self.assertEqual(self.client.tree_watch().watched, 0)
+
     def test_callbacks_may_close_but_not_call_the_client(self) -> None:
         threads_before = set(threading.enumerate())
         client = uix.connect(pipe=PIPE)

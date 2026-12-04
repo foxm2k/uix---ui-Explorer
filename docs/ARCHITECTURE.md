@@ -1,6 +1,6 @@
 # Architektur – Uix
-Status: v1.9 · 2026-12-04 · Phase 2, 3 und 4 (S19–S23) automatisiert umgesetzt, offen ist der gesammelte manuelle Endtest; Phase 5
-(S24–S27) geplant · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`, `docs/SPEC-PHASE3.md`, `docs/SPEC-PHASE4.md` und `docs/SPEC-PHASE5.md`
+Status: v2.0 · 2026-12-04 · Phase 2, 3 und 4 (S19–S23) automatisiert umgesetzt, offen ist der gesammelte manuelle Endtest; Phase 5
+(S24–S27) läuft, S24 umgesetzt · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`, `docs/SPEC-PHASE3.md`, `docs/SPEC-PHASE4.md` und `docs/SPEC-PHASE5.md`
 (das *Was*) um das *Wie*
 
 ## 1. Überblick
@@ -97,7 +97,8 @@ TestApp `Uix.TestApp.Msaa` (rohes Win32-Fenster mit eigenem `IAccessible`/IA2 pe
 `HardwareExecutorTests` (Batches, gedrückte Tasten, Cursor, Vordergrund, Textfeld).
 
 **Ab S24 (Phase 5, `docs/SPEC-PHASE5.md`, §16):** `Uix.Daemon/Events` (Watch-Sets, Debouncer, Diff, Storm-Schutz; plattformneutral)
-mit UIA-Event-Quelle im UIA-Treiber (`UiaEventSource`, Registrierung auf der Lane). **Ab S25:** `Uix.Driver.Ocr` (net10.0-windows,
+mit UIA-Event-Handlern im UIA-Treiber (`UiaDriver.Watch.cs`, Registrierung auf der Lane; im Daemon `IInspectionDriver.WatchAsync` →
+`IWatchSubscription`). **Ab S25:** `Uix.Driver.Ocr` (net10.0-windows,
 nur `Core` + `Platform.Windows`, schmale WinRT-ABI-Interop als `[GeneratedComInterface]` in `Interop/`, `IOcrEngine` mit
 `FakeOcrEngine` für Tests), im Daemon `Windows/OcrInspectionDriver`; Canvas-Fläche in der WinForms-TestApp. **Ab S26:**
 `Uix.Daemon/Snapshot` (Verdichtung, Textformat) und Set-of-Mark-Rendering mit eigener Bitmap-Ziffernschrift in
@@ -437,8 +438,11 @@ Aufruf-Thread, CDP async; Hardware-Input auf dem Thread `Uix.Input`, daemonweit 
 ### 6.6 Event-Pipeline (ab S24, SPEC-PHASE5 §3)
 ```
  tree.watch ──► TreeWatchService (Uix.Daemon/Events): Watch-Set pro Verbindung, Pins in der Registry
-                  ├─ IEventSource pro Treiber: UIA (UiaEventSource: StructureChanged/PropertyChanged, Registrierung auf der Lane)
-                  │                            sonst PollingSource (1 Hz, nur beobachtete Knoten)
+                  ├─ IInspectionDriver.WatchAsync → WatchTarget(Gruppe = Top-Level-Fenster, IWatchSubscription?):
+                  │     UIA: StructureChanged (Element|Children) + PropertyChanged, Registrierung auf der Lane (UiaDriver.Watch.cs)
+                  │     ohne Subscription (Fremdtreiber, UIA2, Win32/WinForms, Desktop): Polling 1 Hz im Service
+                  ├─ Hänger-Probe (1 Hz, WM_NULL je Fenster mit Handlern): antwortet eines nicht → alle event-basierten Knoten
+                  │     zusätzlich pollen (UIA stellt Events eines Client-Prozesses seriell zu)
                   ├─ Callback ──► Channel (Fenster, RuntimeId, Art, Zeit) ──► Debouncer pro Top-Level-Fenster (150 ms / max. 500 ms)
                   │                                                         └─ Token-Bucket → Storm-Modus (Handler ab, Polling, resync)
                   ├─ Diff: Kinder + Summary der betroffenen Knoten (≤ 50 pro Runde) gegen den letzten Stand
@@ -539,7 +543,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S21b MSAA- und Java-Aktionen** | MSAA `accDoDefaultAction`/`accSelect`/`put_accValue` auf der STA-Lane, JAB-Aktionen hinter `IJabApi`; Action-Logs in MSAA- und Swing-TestApp | FakeJab/Desktop; AK-MS2, AK-J3 |
 | ✅ | **S22 CLI, Python, MCP** | `uix click/type/send-keys/invoke/select/focus`, Python-Ergonomie und Exceptions, `uix.pytest`-Fixture, `uix mcp --allow-actions` mit `processScope` | CLI-, Python-, MCP-Tests; AK-P3, AK-MC1 |
 | ✅ | **S23 Inspector-Sandbox & Abschluss** | „Test action“-Leiste mit getrennten Knöpfen „Dry run“/„Execute“, Read-only-Status, Abbruch, Pick-Sperre, Maskierung; Phase-4-NFR-Tests, Review, Doku | Vitest, Inspector-Desktop; AK-I1, AK-T3 |
-| ⬜ | **S24 Tree-Events & Live-Refresh (Phase 5)** | `tree.watch/unwatch`, `tree.changed`, `UiaEventSource` (Lane, `keepAlive`), Polling-Quelle, Debouncer/Diff/Storm-Schutz, Pins, Cleanup; Capability `treeWatch`; Schema-Export TS + Python, `UixClient.TreeChanged`; Inspector „Live refresh“ | Daemon-Tests mit Fake-Quelle und manueller Uhr, Desktop gegen dynamische TestApp-Bereiche, Vitest, Inspector-Desktop; AK-E1…E4 |
+| ✅ | **S24 Tree-Events & Live-Refresh (Phase 5)** | `tree.watch/unwatch`, `tree.changed`, UIA-Handler (`UiaDriver.Watch.cs`, Lane, `keepAlive`), Polling, Debouncer/Diff/Storm-Schutz, Pins, Cleanup; Capability `treeWatch`; Schema-Export TS + Python, `UixClient.TreeChanged`; Inspector „Live refresh“ | Daemon-Tests mit Fake-Quelle und manueller Uhr, Desktop gegen dynamische TestApp-Bereiche, Vitest, Inspector-Desktop; AK-E1…E4 |
 | ⬜ | **S25 OCR-Treiber** | `Uix.Driver.Ocr` mit WinRT-ABI-Interop, `IOcrEngine`/`FakeOcrEngine`, Attach an UIA-Elemente mit Rechteck, `region/line/word`, Cache, Kacheln, Sichtbarkeit, Generator-Profil, Hardware-Aktionen, `guarded` RDP/VM-Clients; Canvas-Fläche in der TestApp | Fake-Tests, IID-Contract-Test, Desktop gegen die Canvas-Fläche, `Category=Input`-Klick; AK-O1…O5 |
 | ⬜ | **S26 LLM-Snapshot & Set-of-Mark** | `page.snapshot`, `page.annotatedScreenshot`, interaktive Rollen pro Treiber, Verdichtung, Textformat, Ziffernschrift, CLI `uix snapshot`/`screenshot --annotate`, Python, MCP-Tools 13/14 mit Phase-5-Baseline | Core-/Daemon-Tests, Pixeltests, MCP-Snapshot- und Präfix-Test, Desktop multi-tech; AK-V1…V4 |
 | ⬜ | **S27 Recorder & Code-Export** | `recorder.*`, `code.export`, Recorder-Hooks, Bündelung, Zielauflösung, Datenschutz, `● REC`, `Uix.Core/Codegen` (Python/C#/PowerShell), ergonomische Überladungen in `Uix.Client`, Recorder-Ansicht im Inspector; Probe P-R1 vorab | Fake-Hooks, Codegen-Snapshots + Ausführung, Inspector, `Category=Input` mit markierter Eingabe; AK-R1…R5, AK-T4 |
@@ -575,6 +579,30 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   explizit (`ocr::`, `tech: "ocr"`). Recorder nur Aufnahme + Code-Export, Text aus dem Feldwert, nie in Logs. MCP: 14 Lese-Tools, die
   ersten 12 byte-gleich zu Phase 3; kein Recorder/Watch über MCP. Lokal ist nur die OCR-Sprache `de-DE` installiert (Tests mit
   lateinischer Schrift, ohne Sprache übersprungen).
+
+### Übergabe (Stand nach S24 · 2026-12-04)
+- **Stand:** Probes P-E1/P-O1 ausgewertet (§16.1; D1 Option B bestätigt, D4 nur verfeinert: Win32/WinForms werden gepollt). S24
+  (`tree.watch`/`tree.unwatch`/`tree.changed`, Capability `treeWatch`, Inspector „Live refresh“; `docs/SPEC-PHASE5.md` §3 v0.3,
+  AK-E1…E4) ist fertig. Details in §16.2. Protokoll: neue DTOs in `Uix.Protocol/Dtos/WatchDtos.cs`, Schema-Export (TS, Python),
+  `UixClient.TreeChanged`, `SPEC.md` §6 ergänzt; `protocolVersion` bleibt 1.
+- **Tests:** Clean-Build ohne Warnungen; `SchemaExport --check` aktuell; Web lint/test (309)/build grün; Unit/Contract inkl. Python
+  1406 grün (der Zeitbudget-Test `PngEncoderTests.Full_hd_encodes_within_the_budget` wackelte einmal im Parallellauf, einzeln 3× grün);
+  Desktop/CLI nacheinander ohne `UIX_TEST_INPUT` nach den Review-Fixes 293 Tests: 288 grün, 4 `Category=Input` übersprungen, einmal
+  `NfrDesktopTests.Overlay_follows_a_new_element_within_50_ms_p95` mit p95 50,3 ms (Median 20 ms; nutzt kein `tree.watch`, im Lauf
+  davor grün, einzeln 3× grün). Zwei CLI-Tests prüfen die Capability-Liste wörtlich und kennen jetzt `treeWatch`.
+- **Entscheidungen S24:** (a) `tree.watch` antwortet erst nach Registrierung und Erfassung der neuen Knoten; der Inspector lädt die
+  Kinder neu beobachteter Knoten danach einmal nach (sonst ginge eine Änderung zwischen Laden und Watch verloren). (b) UIA stellt die
+  Events aller Ziele eines Client-Prozesses seriell zu: Eine hängende App hätte die Events gesunder Apps bis zum Ende des Hängers
+  verzögert (gemessen ~6 s). Abhilfe: `WM_NULL`-Probe der Fenster mit Handlern (1 Hz); antwortet eines nicht, pollt der Service alle
+  event-basierten Knoten zusätzlich (`EventsDegraded`). (c) Pins in der `ElementRegistry` (verdrängt keine beobachteten Elemente).
+  (d) Neue TestApp-Modi `--live` (WPF `LiveWindow`, WinForms `LiveForm`, stdin-Befehle) und WPF `--title`; `tests/Shared/LiveTestApp.cs`.
+- **Offen:** wie nach S23 (gesammelter manueller Endtest inkl. S24-01…06). Recorder-Fokus-Events (S27) bauen auf
+  `UiaDriver.Watch.cs` auf; MCP bekommt kein `tree.watch` (Invariante 21).
+- **Übergabe an S25 (OCR-Treiber):** `docs/SPEC-PHASE5.md` §4 und §16.1 (P-O1: IIDs/Slots aus `WinMetadata`, parametrisierte IIDs per
+  UUID v5, Pixel über `Buffer` + `IBufferByteAccess`, `IAsyncInfo`-Polling, nur `de-DE`). Neues Projekt `Uix.Driver.Ocr` (nur Core +
+  Platform.Windows, kein Windows-SDK-TFM – bei Problemen erst den User fragen), `IOcrEngine`/`FakeOcrEngine`, `OcrInspectionDriver`
+  ohne Claim (`CanAttachTo("uia")`), eigener OCR-Worker, Canvas-Fläche in der WinForms-TestApp; AK-O1…O5. Ein OCR-Element hat keine
+  Watch-Subscription (der Default von `IInspectionDriver.WatchAsync` pollt).
 
 ### Übergabe (Stand nach S23 · Phase 4 automatisiert fertig · 2026-12-04)
 - **Stand:** S23 (Inspector-Sandbox „Test action“; `docs/SPEC-PHASE4.md` §11 v0.9, AK-I1, AK-T3) ist fertig, damit **Phase 4 (S19–S23)
@@ -2114,3 +2142,39 @@ MTA-Thread-Queue und eigener `UIA3Automation`):
 - **Lecks:** 1000 Erkennungen (15,4 ms je Lauf): Handles konstant (338 → 338), privater Speicher 92 → 96 MB (GC-Rauschen) → keine Lecks.
 - **Folgen für S25:** `drivers.ocr.upscale` Default `auto` = 2× für Hosts bis 1 Megapixel, sonst 1×; Generator-Profil bevorzugt
   `line` mit `~=` bzw. bei `word` `~=`; Fristen 5 s pro Lauf reichen (4K ~1,6 s).
+
+### 16.2 Umsetzung S24 (Tree-Events und „Live refresh“)
+- **Protokoll:** `TreeWatchParams { add?, remove?, view? }` → `TreeWatchResult { watched, rejected? }` (`stale`/`limit`/`unsupported`),
+  `tree.unwatch {}`, Notification `TreeChangedNotification { changes: TreeChange[], resync? }`; Grenzen in `ProtocolLimits`
+  (200 pro Verbindung und Aufruf, 1000 pro Daemon, Event-Handler in höchstens 16 Top-Level-Fenstern im ganzen Daemon). `DaemonRpcTarget` prüft Format und
+  Anzahl (`InvalidParams`), `ClientSession` ist der `IWatchClient`. Pro Verbindung ist höchstens eine Notification unterwegs (Ausgangspuffer `Outbox`, zusammengeführt; > 1000 Änderungen → `resync`; nach 2 s ohne Lesen wartet die Schleife auf das Schreiben statt weiter zu stapeln).
+- **`TreeWatchService` (`Uix.Daemon/Events`, plattformneutral, `TimeProvider`):** Knoten pro elementId mit Sessions, Gruppe
+  (Top-Level-Fenster) und optionaler `IWatchSubscription`. Callbacks setzen nur Signale (Channel); eine Schleife (50 ms Takt) zieht sie
+  ab, zählt pro Gruppe (gleitendes 1-s-Fenster > 300 → Storm: Handler ab, 2 s Polling, `resync`, danach neu registrieren), wählt fällige
+  Knoten (Events: 150 ms still/≤ 500 ms; sonst 1 Hz; nie während eines Picks) und erfasst höchstens 50 gleichzeitig
+  (`CaptureWatchStateAsync`: Summary + Fingerprints der Kinder inkl. gestitchter Wurzeln, ohne die Kinder zu registrieren). Unterschiede
+  ergeben `children`/`updated`/`removed`, gesammelt pro Verbindung (siehe Ausgangspuffer). `ElementStale` → `removed`, Knoten weg;
+  Timeouts → nächster Versuch. Tote Subscriptions (Automation-Instanz der Lane freigegeben) werden neu registriert.
+- **Hängende Apps:** Erfassung und Registrierung laufen auf der Lane der App (Watchdog); `tree.unwatch`/Verbindungsende melden best
+  effort mit 2-s-Frist ab. Weil UIA Events seriell pro Client-Prozess zustellt, prüft der Service die Fenster mit Handlern einmal pro
+  Sekunde (`IWatchSubscription.IsRespondingAsync`, UIA: `WM_NULL` 200 ms) und pollt bei einem Hänger alle event-basierten Knoten.
+- **UIA-Treiber (`UiaDriver.Watch.cs`):** `WatchAsync` auf der Lane des Elements: Top-Level-Fenster über den Raw-Walker,
+  `RegisterStructureChangedEvent(Element|Children)` + `RegisterPropertyChangedEvent(Name, BoundingRectangle, IsOffscreen, IsEnabled)`;
+  keine Registrierung für den Desktop, UIA2 und Frameworks ohne Events (Win32/WinForms, P-E1). `UiaContext.HasWatchHandlers` macht die
+  Lane `keepAlive`; `WatchRegistrations` zählt für Tests.
+- **Registry:** `Pin`/`Unpin` (gezählt); die LRU-Verdrängung überspringt gepinnte Einträge.
+- **Inspector (`src/tree/liveRefresh.ts`, React-frei):** beobachtet die sichtbar aufgeklappten Knoten (`TreeStore.expandedNodeIds`,
+  ≤ 200), ein `tree.watch` zur Zeit mit Diff gegen das bekannte Set; Änderungen in Reihenfolge über `TreeStore.updateChildren`
+  (Kinder in place, Knoten behalten Aufklapp-Zustand), `updateNode`, `removeNode`; Auswahl in Entferntem → nächster Vorfahr +
+  `PropertyLoader.markRemoved` („removed: …“). Während eines Picks gepuffert („N waiting“), nach dem Pick angewandt. Schalter
+  „Live refresh“ nur mit `treeWatch`; aus → `tree.unwatch`.
+- **Review (S24):** behoben: (1) ein abgebrochener `tree.watch` gab wartende Reservierungen nicht frei (Limit-Leck) → `Abandon`;
+  (2) `tree.unwatch` erfasste noch armierende Elemente nicht → Epoche pro Verbindung, der Inspector schickt beim Ausschalten immer
+  `tree.unwatch`; (3) eine UIA-Registrierung, die erst nach dem Timeout des Aufrufers fertig wird (Ziel hing), blieb registriert →
+  `WatchHandoff<T>` (genau eine Seite meldet ab); (4) ein nicht lesender Client ließ die Sendekette wachsen → Ausgangspuffer pro
+  Verbindung; (5) Gruppen eines während eines Sturms geschlossenen Fensters blieben → Freigabe am Sturmende; (6) der Inspector fragte
+  abgelehnte Ids bei jeder Baumänderung neu an → gemerkt, bis zugeklappt. Fall (3) ist am Desktop nicht zuverlässig erzwingbar (der
+  späte Lane-Job wird meist vor dem Start abgebrochen); abgesichert per `WatchHandoffTests` (auch unter Wettlauf).
+- **Tests:** `TreeWatchServiceTests` (26, manuelle Zeit), `TreeWatchRpcTests` (7), `TreeWatchDesktopTests` (5, echter UIA-Treiber,
+  Live-TestApps, AK-E1…E3), Python `test_tree_watch_reports_changes_as_tree_changed`, Vitest `liveRefresh.test.ts` (11), `WatchHandoffTests` (4),
+  `InspectorDesktopTests.Live_refresh_updates_the_tree_and_keeps_the_selection` (AK-E4).

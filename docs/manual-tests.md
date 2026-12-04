@@ -731,3 +731,36 @@ Automatisch abgesichert:
   „Cancel action“; Abbrechen → sofort „cancelled“, im Audit-Log `outcome: cancelled`, in der TestApp passiert nichts
 - [ ] S23-06 **Pick-Sperre:** „Pick“ starten → „Execute“ ist ausgegraut („Execute waits until the pick has ended.“), „Dry run“ per
   Tastatur weiter möglich; `Esc` → „Execute“ wieder aktiv
+
+## S24 – UIA-Events und „Live refresh“ (Phase 5)
+Automatisch abgesichert:
+- Daemon-Logik gegen einen veränderbaren Fake-Baum (`TreeWatchServiceTests`, manuelle Zeit): Debouncing (150 ms still, ≤ 500 ms),
+  Diff ohne Meldung bei unveränderter Kinderliste, `updated`/`removed`, Polling für Knoten ohne Events (1 Hz), Storm-Modus (> 300
+  Events/s → Handler ab, `resync`, nach 2 s neu registriert), Budget 50, Grenzen 200/1000/16 Fenster (`limit`), veraltete Ids
+  (`stale`), Pins und Freigabe, Pause während eines Picks, gestorbene Handler werden neu registriert, eine hängende Erfassung blockiert
+  andere Knoten nicht, Hänger-Probe → alle event-basierten Knoten werden zusätzlich gepollt.
+- RPC über eine echte Pipe (`TreeWatchRpcTests`): nur die beobachtende Verbindung bekommt `tree.changed`, NDJSON mit String-Enums,
+  `InvalidParams`, Verbindungsende leert Watch-Set, Pins und Handler (Invariante 4a). Python: `tree_watch` + `tree.changed`.
+- Echter UIA-Treiber gegen die Live-TestApps (`TreeWatchDesktopTests`, AK-E1…E3): `add`/`remove`/`rename` in ≤ 500 ms, Blinken und
+  Änderungen außerhalb still, WinForms-Liste per Polling, Event-Sturm (Resync, ≤ 2 Notifications/s, Hit-Test p95 ≤ 50 ms, danach
+  wieder Events), Unwatch/Disconnect melden alle Handler ab, eine hängende App verzögert die Änderung einer gesunden App ≤ 2 s.
+- Inspector-Logik (`src/tree/liveRefresh.test.ts`): Watch-Set folgt Auf-/Zuklappen, Kinder in place mit Auswahl und Aufklapp-Zustand,
+  `updated`/`removed`, Auswahl springt zum Vorfahren mit „removed“, Puffer während eines Picks, `resync`, Schalter aus → `tree.unwatch`,
+  ohne Capability nichts, View-Wechsel und Reconnect, Nachladen direkt nach dem Watch. Echte `Uix.Inspector.exe` gegen einen privaten
+  Daemon und die Live-TestApp (`InspectorDesktopTests.Live_refresh_*`, AK-E4).
+
+Vorbereitung: `TestApp --live` (Fenster „Uix Live TestApp“; stdin-Befehle `add <Text>`, `remove <Text>`, `rename <Alt>|<Neu>`,
+`label <Text>`, `blink <Text>`, `storm <ms>`), dann `Inspector`.
+
+- [ ] S24-01 **Optik:** Schalter „Live refresh“ in der Baum-Toolbar (an), Tooltip; während eines Picks mit Änderungen erscheint
+  „N waiting“ daneben und verschwindet nach dem Pick
+- [ ] S24-02 **Scrollposition:** Baum mit vielen aufgeklappten Knoten weit nach unten scrollen, in der TestApp `add`/`remove` →
+  der sichtbare Ausschnitt springt nicht, neue Zeilen erscheinen ohne Flackern (keine „loading“-Zeile)
+- [ ] S24-03 **removed:** Einen Listeneintrag auswählen, ihn per `remove` entfernen → Auswahl auf der Liste, Detailbereich
+  „removed: listitem · … no longer exists in the application.“; ein Klick auf die Liste lädt wieder ihre Properties
+- [ ] S24-04 **Fenster schließen:** Das TestApp-Fenster im Baum aufklappen, die TestApp schließen → Fensterzeile verschwindet
+  (≤ 2 s), keine Fehlermeldung
+- [ ] S24-05 **Schalter aus:** „Live refresh“ aus, `add` in der TestApp → Baum bleibt unverändert, „Refresh“ zeigt den neuen Eintrag;
+  wieder an → Änderungen kommen wieder
+- [ ] S24-06 **Hover-Gefühl unter Sturm:** `storm 5000` in der TestApp, gleichzeitig „Pick“ und über andere Fenster hovern → Rahmen
+  folgt flüssig wie ohne Sturm

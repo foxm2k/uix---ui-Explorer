@@ -1,5 +1,5 @@
 # SPEC – Uix Phase 5 (Tree-Events, OCR-Treiber, KI-Vision, Recorder mit Code-Export)
-Status: v0.2 · 2026-12-04 · Planung freigegeben (D0–D20), Probes P-E1/P-O1 ausgewertet (`docs/ARCHITECTURE.md` §16.1; §3.2, §3.3 und §4.4 präzisiert) · verbindlich für
+Status: v0.3 · 2026-12-04 · Planung freigegeben (D0–D20), Probes P-E1/P-O1 ausgewertet (`docs/ARCHITECTURE.md` §16.1; §3.2, §3.3 und §4.4 präzisiert), S24 umgesetzt (§3.3 Hänger-Probe, §3.5/§3.6 Watch-Zeitpunkt) · verbindlich für
 Phase 5, ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`, `docs/SPEC-PHASE3.md` und `docs/SPEC-PHASE4.md`. Bei Widerspruch gilt für
 Phase-5-Themen dieses Dokument; alles, was hier nicht geändert wird, gilt unverändert aus den vier anderen.
 
@@ -65,6 +65,10 @@ Polling); Konfidenzwerte von OCR (die API liefert keine); Veröffentlichung von 
 - **Storm-Schutz (D4):** Token-Bucket pro Fenster. Über 300 Events in einem gleitenden 1-s-Fenster (P-E1: ein künstlicher Sturm in WPF erzeugte ~370/s) geht das Fenster in den **Storm-Modus**:
   Die Handler dieses Fensters werden abgemeldet, die beobachteten Knoten dort 2 s lang nur per Polling (1 Hz) verglichen, danach
   werden die Handler neu registriert. Beim Eintritt erhält der Client einmal `resync: true` für die Knoten des Fensters.
+- **Hängende Ziel-App (S24):** UIA stellt die Events aller Ziele eines Client-Prozesses nacheinander zu; ein hängender Provider
+  verzögert deshalb auch die Events gesunder Apps. Der Daemon prüft die Fenster mit Event-Handlern einmal pro Sekunde per
+  `WM_NULL` (≤ 200 ms); antwortet eines nicht, werden **alle** event-basierten Knoten zusätzlich per Polling (1 Hz) verglichen, bis
+  wieder alle antworten (Änderungen gesunder Apps kommen dann in ≤ 2 s).
 - **Picker hat Vorrang:** Während ein Picker läuft, pausiert die Auswertung daemonweit (Events werden nur gezählt); nach dem Pick folgt
   eine Auswertung aller betroffenen Knoten. Overlay-Update p95 ≤ 50 ms bleibt die Messlatte.
 
@@ -86,7 +90,7 @@ TreeChangeKind     = "children" | "updated" | "removed"
 ```
 | Methode | Params | Result |
 |---|---|---|
-| `tree.watch` | `TreeWatchParams` | `TreeWatchResult` (`view` ändert sich nur mit einem leeren Set bzw. ersetzt die View aller Knoten) |
+| `tree.watch` | `TreeWatchParams` | `TreeWatchResult` (`view` ändert sich nur mit einem leeren Set bzw. ersetzt die View aller Knoten; die Antwort kommt, wenn die neuen Knoten registriert und erfasst sind – Änderungen danach werden gemeldet) |
 | `tree.unwatch` | `{}` | `{}` |
 
 - **Notification** `tree.changed` (nur an die Verbindung, die beobachtet): `children` = die Kinderliste hat sich geändert (der Client
@@ -103,6 +107,8 @@ TreeChangeKind     = "children" | "updated" | "removed"
   Identität über die `elementId` (die Registry vergibt pro Element genau eine). Entfernte Knoten verschwinden; ist der ausgewählte
   darunter, bleibt die Auswahl auf dem nächsten Vorfahren und der Detailbereich zeigt „removed“.
 - **Pause während eines Picks:** Updates werden gepuffert und nach dem Pick angewandt.
+- Nach einem erfolgreichen `tree.watch` lädt der Inspector die Kinder der neu beobachteten Knoten einmal nach: Sie wurden vor dem
+  Beobachten geladen, eine Änderung dazwischen würde sonst nie gemeldet.
 - Ohne Capability oder mit ausgeschaltetem Schalter verhält sich der Baum wie in Phase 4 (manuelles Refresh).
 
 ## 4. OCR-Treiber `ocr::` (S25)

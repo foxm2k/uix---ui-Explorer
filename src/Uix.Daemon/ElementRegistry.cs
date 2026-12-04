@@ -8,6 +8,7 @@ namespace Uix.Daemon;
 /// element, so its COM proxy can be released by the runtime.</item>
 /// <item>One id per element identity (UIA RuntimeId): re-finding an element returns the same id.</item>
 /// <item>Ids are never reused. An evicted, removed or never issued id is simply unknown → <c>ElementStale</c>.</item>
+/// <item>Pinned entries (<see cref="Pin"/>, watched elements of <c>tree.watch</c>) are never evicted; <see cref="Remove"/> still drops them.</item>
 /// <item>Native handles that implement <see cref="Elements.IReleasableHandle"/> are retained when stored and released when their
 /// entry is evicted, removed, cleared or replaced by a new handle of the same identity – outside the lock (SPEC-PHASE3 §3.3).</item>
 /// </list>
@@ -84,7 +85,7 @@ public sealed class ElementRegistry
                     return existing.Value.Id;
                 }
 
-                while (_byId.Count >= Capacity && _lru.Last is { } oldest)
+                while (_byId.Count >= Capacity && OldestUnpinned() is { } oldest)
                 {
                     released.Add(RemoveNode(oldest));
                     _evicted++;
@@ -101,6 +102,48 @@ public sealed class ElementRegistry
         finally
         {
             ReleaseAll(released);
+        }
+    }
+
+    /// <summary>Keeps an entry from eviction (counted: every <see cref="Pin"/> needs one <see cref="Unpin"/>); <c>false</c> if the id is unknown.</summary>
+    public bool Pin(string elementId)
+    {
+        ArgumentNullException.ThrowIfNull(elementId);
+        lock (_gate)
+        {
+            if (!_byId.TryGetValue(elementId, out var node))
+            {
+                return false;
+            }
+
+            node.Value.Pins++;
+            Touch(node);
+            return true;
+        }
+    }
+
+    /// <summary>Releases one pin; unknown ids are ignored.</summary>
+    public void Unpin(string elementId)
+    {
+        ArgumentNullException.ThrowIfNull(elementId);
+        lock (_gate)
+        {
+            if (_byId.TryGetValue(elementId, out var node) && node.Value.Pins > 0)
+            {
+                node.Value.Pins--;
+            }
+        }
+    }
+
+    /// <summary>Number of pinned entries (diagnostics, tests).</summary>
+    public int PinnedCount
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _lru.Count(e => e.Pins > 0);
+            }
         }
     }
 
@@ -203,6 +246,20 @@ public sealed class ElementRegistry
         }
     }
 
+    /// <summary>The least recently used entry that is not pinned; <c>null</c> if all are (the registry then grows beyond its capacity).</summary>
+    private LinkedListNode<Entry>? OldestUnpinned()
+    {
+        for (var node = _lru.Last; node is not null; node = node.Previous)
+        {
+            if (node.Value.Pins == 0)
+            {
+                return node;
+            }
+        }
+
+        return null;
+    }
+
     private void Touch(LinkedListNode<Entry> node)
     {
         if (node != _lru.First)
@@ -219,5 +276,7 @@ public sealed class ElementRegistry
         public string IdentityKey { get; } = identityKey;
 
         public object? Element { get; set; } = element;
+
+        public int Pins { get; set; }
     }
 }

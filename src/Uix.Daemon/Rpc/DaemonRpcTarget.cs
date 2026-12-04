@@ -95,6 +95,37 @@ internal sealed class DaemonRpcTarget(ClientSession session, DaemonServer server
         });
     }
 
+    [JsonRpcMethod(UixMethods.TreeWatch, UseSingleObjectParameterDeserialization = true)]
+    public Task<TreeWatchResult> TreeWatchAsync(TreeWatchParams request, CancellationToken cancellationToken = default)
+    {
+        foreach (var (list, name) in new[] { (request.Add, "add"), (request.Remove, "remove") })
+        {
+            if (list is null)
+            {
+                continue;
+            }
+
+            if (list.Count > ProtocolLimits.MaxWatchPerConnection)
+            {
+                throw InvalidParams($"{name} has more than {ProtocolLimits.MaxWatchPerConnection} entries.");
+            }
+
+            foreach (var id in list)
+            {
+                RequireElementId(id);
+            }
+        }
+
+        return GuardAsync(UixMethods.TreeWatch, () => server.Watches.WatchAsync(session, request.Add, request.Remove, request.View, cancellationToken));
+    }
+
+    [JsonRpcMethod(UixMethods.TreeUnwatch, UseSingleObjectParameterDeserialization = true)]
+    public async Task<EmptyResult> TreeUnwatchAsync(TreeUnwatchParams? request = null)
+    {
+        await server.Watches.UnwatchAsync(session).ConfigureAwait(false);
+        return EmptyResult.Instance;
+    }
+
     [JsonRpcMethod(UixMethods.ElementProperties, UseSingleObjectParameterDeserialization = true)]
     public Task<ElementPropertiesResult> ElementPropertiesAsync(ElementPropertiesParams request, CancellationToken cancellationToken = default)
     {

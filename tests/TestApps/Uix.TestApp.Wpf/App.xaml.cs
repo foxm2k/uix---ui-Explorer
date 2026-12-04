@@ -8,6 +8,8 @@ namespace Uix.TestApp.Wpf;
 /// <c>--hang-event &lt;name&gt; [--hang-ms n]</c>: every time the named event is signalled, the UI thread blocks for
 /// n ms (default 4000). Lets tests make the app "hang" without sending it any input.
 /// <c>--actions [--action-log PATH] [--delay-ms N]</c>: the action test window instead of the main window (S20).
+/// <c>--title T</c>: the window title (two live apps side by side).
+/// <c>--live</c>: a list that changes on stdin commands instead of the main window (S24, <see cref="LiveWindow"/>).
 /// <c>--software-rendering</c>: WPF renders on the CPU (pixel tests, S10). Hardware-rendered content was not on screen in
 /// background/automation sessions (even <c>PrintWindow</c> gave a white client area), GDI-presented content is.
 /// </summary>
@@ -33,7 +35,9 @@ public partial class App : Application
             }
         }
 
-        Window window = actions ? new ActionsWindow(actionLog, TimeSpan.FromMilliseconds(delayMs)) : new MainWindow();
+        Window window = actions ? new ActionsWindow(actionLog, TimeSpan.FromMilliseconds(delayMs))
+            : e.Args.Contains("--live") ? new LiveWindow()
+            : new MainWindow();
         for (var i = 0; i < e.Args.Length; i++)
         {
             switch (e.Args[i])
@@ -52,6 +56,9 @@ public partial class App : Application
                     break;
                 case "--software-rendering":
                     System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+                    break;
+                case "--title" when i + 1 < e.Args.Length:
+                    window.Title = e.Args[++i];
                     break;
                 case "--hang-ms" when i + 1 < e.Args.Length:
                     hangMs = int.Parse(e.Args[++i], CultureInfo.InvariantCulture);

@@ -68,8 +68,8 @@ function ScreenshotView({ workspace }: { workspace: Workspace }) {
 function PropertiesView({ workspace }: { workspace: Workspace }) {
   const state = useStoreState(workspace.properties);
   // Title from the element whose properties are shown (not from the selection, which can move ahead of them).
-  const shown = state.status === 'idle' ? undefined : workspace.tree.node(state.elementId);
-  const title = shown ? nodeLabel(shown.summary) : undefined;
+  const shown = state.status === 'idle' || state.status === 'removed' ? undefined : workspace.tree.node(state.elementId);
+  const title = state.status === 'removed' ? state.label : shown ? nodeLabel(shown.summary) : undefined;
 
   return (
     <section className="panel grow" aria-label="Properties">
@@ -80,6 +80,9 @@ function PropertiesView({ workspace }: { workspace: Workspace }) {
       </div>
       {state.status === 'idle' && <p className="muted">Select an element in the tree, or pick one on screen.</p>}
       {state.status === 'error' && <ElementErrorView error={state.error} onRefresh={() => void workspace.refresh()} />}
+      {state.status === 'removed' && (
+        <p className="muted" role="note">{`removed: ${state.label} no longer exists in the application. The selection moved to its parent.`}</p>
+      )}
       {state.status === 'loaded' && (
         <>
           {state.result.patterns.length > 0 && (

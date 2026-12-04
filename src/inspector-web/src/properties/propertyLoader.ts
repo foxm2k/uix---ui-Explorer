@@ -6,7 +6,9 @@ export type PropertyState =
   | { status: 'idle' }
   | { status: 'loading'; elementId: string }
   | { status: 'loaded'; elementId: string; result: ElementPropertiesResult }
-  | { status: 'error'; elementId: string; error: ElementError };
+  | { status: 'error'; elementId: string; error: ElementError }
+  /** The element disappeared in a live update (S24); `elementId` = the nearest ancestor that is selected now. */
+  | { status: 'removed'; elementId: string | undefined; label: string };
 
 type Listener = () => void;
 
@@ -36,6 +38,13 @@ export class PropertyLoader {
   /** The element shown or being loaded (`undefined` when idle). */
   get elementId(): string | undefined {
     return this.state.status === 'idle' ? undefined : this.state.elementId;
+  }
+
+  /** Shows "removed" for an element that disappeared (live refresh); the next selection loads properties again. */
+  markRemoved(label: string, selectedId: string | undefined): void {
+    this.abort?.abort();
+    this.abort = undefined;
+    this.setState({ status: 'removed', elementId: selectedId, label });
   }
 
   /** Loads the properties of `elementId` (again, if it is already shown). */
