@@ -1,4 +1,5 @@
-import type { DriverStatus, NodeSummary, PickerPickedNotification, TreeView } from '../generated/protocol.ts';
+import type { ActionPolicyInfo, DriverStatus, NodeSummary, PickerPickedNotification, TreeView } from '../generated/protocol.ts';
+import { ActionSandbox, type ActionTarget, type TargetSource } from '../actions/actionSandbox.ts';
 import { isRpcError } from '../rpc/errors.ts';
 import { PickController, type Subscribe } from '../picker/pickController.ts';
 import { HOST_TECH, segmentLabel } from '../selector/display.ts';
@@ -24,6 +25,8 @@ export interface WorkspaceConnection {
    * Phase 3 only lists the ready ones in `drivers`. Absent = only UIA (tests).
    */
   drivers?: () => { ready: readonly string[]; status: readonly DriverStatus[] | undefined };
+  /** `system.hello.actionPolicy` (SPEC-PHASE4 §7); absent = read-only (tests, daemons before Phase 4). */
+  actionPolicy?: () => ActionPolicyInfo | undefined;
 }
 
 type Listener = () => void;
@@ -41,6 +44,8 @@ export class Workspace {
   readonly screenshot: ScreenshotLoader;
   readonly pick: PickController;
   readonly editor: SelectorEditor;
+  /** "Test action" (S23); only shown when the daemon reports the `actions` capability. */
+  readonly actions: ActionSandbox;
   private readonly connection: WorkspaceConnection;
   private readonly listeners = new Set<Listener>();
   private notice: Notice;
@@ -70,6 +75,12 @@ export class Workspace {
       onFinished: () => {
         connection.activateHost();
       },
+    });
+    this.actions = new ActionSandbox({
+      request: connection.request,
+      policy: () => connection.actionPolicy?.(),
+      isPicking: () => this.pick.isActive,
+      target: (source) => this.actionTarget(source),
     });
   }
 
@@ -104,6 +115,26 @@ export class Workspace {
   /** The daemon speaks multi-tech selectors and driver choices (capability `multitech`, SPEC-PHASE3 §2). */
   get multitechSupported(): boolean {
     return this.connection.capabilities?.().includes('multitech') ?? false;
+  }
+
+  /** The daemon knows the `action.*` methods (capability `actions`, SPEC-PHASE4 §2); Dry run works then, Execute needs the policy. */
+  get actionsSupported(): boolean {
+    return this.connection.capabilities?.().includes('actions') ?? false;
+  }
+
+  /** The daemon's action policy (`system.hello.actionPolicy`); `undefined` or `enabled: false` = read-only. */
+  get actionPolicy(): ActionPolicyInfo | undefined {
+    return this.connection.actionPolicy?.();
+  }
+
+  /** Target of a test action: the selector in the editor, or the element selected in the tree. */
+  actionTarget(source: TargetSource): ActionTarget | undefined {
+    if (source === 'selector') {
+      const text = this.editor.getState().text.trim();
+      return text === '' ? undefined : { selector: text, label: text };
+    }
+    const node = this.tree.selectedNode;
+    return node ? { elementId: node.summary.elementId, label: nodeLabel(node.summary) } : undefined;
   }
 
   /**
@@ -280,6 +311,7 @@ export class Workspace {
     this.notice = undefined;
     this.properties.clear();
     this.screenshot.clear();
+    this.actions.reset();
     this.editor.onConnected();
     this.changed();
     await this.tree.refresh();

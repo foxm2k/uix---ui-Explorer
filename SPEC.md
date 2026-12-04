@@ -215,7 +215,7 @@ TreeView        = "control" | "raw" | "content"                                 
 ### 6.4 Methoden
 | Methode | Params | Result |
 |---|---|---|
-| `system.hello` | `{ client, protocolVersion: int }` | `{ serverVersion, protocolVersion: int, drivers: string[], capabilities: string[], driverStatus?: DriverStatus[] }` (ab S14: `drivers` = bereite Treiber, `driverStatus` = alle mit Zustand) |
+| `system.hello` | `{ client, protocolVersion: int }` | `{ serverVersion, protocolVersion: int, drivers: string[], capabilities: string[], driverStatus?: DriverStatus[], actionPolicy?: ActionPolicyInfo }` (ab S14: `drivers` = bereite Treiber, `driverStatus` = alle mit Zustand; ab S19: `actionPolicy { enabled, processes, modes, techs, sensitiveInput }`) |
 | `system.shutdown` | `{}` | `{}` (Daemon beendet sich kurz nach der Antwort; ein aktiver Picker meldet `cancelled` mit `reason: "shutdown"`) |
 | `tree.roots` | `{ view? }` | `{ nodes: NodeSummary[] }` (eine Wurzel pro Treiber; UIA: der Desktop) |
 | `tree.children` | `{ elementId, view?, offset? = 0, limit? = 1000 }` (`limit` 1–5000) | `{ nodes: NodeSummary[], total: int }` (`total` = alle Kinder der View) |
@@ -233,6 +233,12 @@ TreeView        = "control" | "raw" | "content"                                 
 | `selector.model` | `{ elementId, text? }` | `{ model: SelectorModel, diagnostics: Diagnostic[] }` (ohne `text`: die generierte Auswahl) |
 | `selector.build` | `{ model: SelectorModel }` (≤ 256 Segmente, `nth` ≥ 1, bei `fuzzy` `threshold` 0 < t ≤ 1 mit ≤ 3 Nachkommastellen, sonst ignoriert; Anker mit `selector` und `maxDistance` ≥ 1) | `{ text, diagnostics: Diagnostic[] }` (`elementId` der Segmente wird hier nicht geprüft; ein nicht parsebarer Anker-Text ergibt eine Diagnose mit Position im Gesamttext) |
 | `selector.anchor` (ab S12a) | `{ elementId, anchorElementId, contextElementId? }` | `{ anchor: ModelAnchor, unique: bool, diagnostics }` (Relation in der Reihenfolge right-of, below, left-of, above, near; ohne Rechteck/offscreen, Container oder Anker außerhalb des Kontexts → `InvalidParams`; Details: `docs/SPEC-PHASE2.md` §6) |
+| `action.click` (ab S19) | `ClickParams` = gemeinsam `{ elementId? \| selector?, timeoutMs? (0–60000), mode?: "auto"\|"semantic"\|"hardware", dryRun?, processScope?: string[] }` + `{ button?: "left"\|"right"\|"middle", clickCount? (1–2), modifiers?: string[], offset?: Point }` | `ActionResult { executed, dryRun, target: NodeSummary, mode, method, waitedMs, checks: ActionCheck[], verified?, dispatched?, policy?, warnings: string[] }` |
+| `action.type` (ab S19) | gemeinsam + `{ text (1–65536), replace? = true, sensitive? = false }` | `ActionResult` (der Text erscheint nie in Ergebnis, Fehlern oder Logs) |
+| `action.sendKeys` (ab S19) | gemeinsam + `{ keys (≤ 256, Grammatik SPEC-PHASE4 §5.4) }` | `ActionResult` |
+| `action.invoke` (ab S19) | gemeinsam (`mode: hardware` → `InvalidParams`) | `ActionResult` |
+| `action.select` (ab S19) | gemeinsam + `{ itemText? \| itemNth? (≥ 1), additive? = false }` | `ActionResult` |
+| `action.focus` (ab S19) | gemeinsam (`mode: hardware` → `InvalidParams`) | `ActionResult` (Details aller Aktionen, Sicherheitsmodell und `dryRun`: `docs/SPEC-PHASE4.md` §3–§7) |
 
 **Notifications (Server → Client, nur an den Client, der `picker.start` aufgerufen hat):** `picker.hover { node }`, `picker.picked { node, ancestors: NodeSummary[], selector?, unique?, model? }` (`ancestors` = Control-View-Pfad wie `tree.ancestors`, leer, wenn er nicht ermittelbar war; `selector`/`unique`/`model` wie `selector.generate`, fehlen, wenn die Generierung scheitert; Pfad und Selektor teilen sich ein Budget von 3 s, danach kommt der Pick ohne sie – er gilt trotzdem), `picker.cancelled { reason: "user" | "request" | "shutdown" }`, `picker.paused { durationMs: int }` (ab S8: `F2`, §3; danach folgt wieder `picker.hover`, sobald ein Element unter der Maus liegt)
 
@@ -253,7 +259,7 @@ Parameterlose Methoden akzeptieren `{}` oder fehlende `params`. `picker.cancel` 
 - `UnsupportedTech` (-32007) als RPC-Fehler ab S14 nur bei `element.fromPoint { tech }` und `picker.start { tech }`; in Selektoren
   erscheint ein unbekannter oder nicht erlaubter `tech` weiter als Diagnose gleichen Namens (SPEC-PHASE3 §4.2).
 
-**Fehlercodes:** `-32602 InvalidParams` · `-32001 SelectorSyntax` (data: `start`, `end`, `expected`) · `-32002 ElementStale` · `-32003 Timeout` · `-32004 AccessDenied` · `-32005 PickerBusy` · `-32006 NotFound` · `-32007 UnsupportedTech` · `-32008 NotCapturable` (ab S10: `element.screenshot` ohne sichtbaren Bereich)
+**Fehlercodes:** `-32602 InvalidParams` · `-32001 SelectorSyntax` (data: `start`, `end`, `expected`) · `-32002 ElementStale` · `-32003 Timeout` · `-32004 AccessDenied` · `-32005 PickerBusy` · `-32006 NotFound` · `-32007 UnsupportedTech` · `-32008 NotCapturable` (ab S10: `element.screenshot` ohne sichtbaren Bereich) · ab S19 nur von `action.*`: `-32009 ActionsDisabled` · `-32010 ActionDenied` · `-32011 NotActionable` · `-32012 ActionFailed` (data: `ActionErrorData { reason, count?, waitedMs?, process?, unmet?, partial?, matches? }`, SPEC-PHASE4 §4.4)
 
 **Fehlersemantik:**
 - `InvalidParams`: fehlende Pflichtfelder, `null` für Pflichtfelder, unbekannte Enum-Werte, Zahlen als String, `elementId` nicht im Format `e:<n>`, `offset`/`limit` außerhalb des Bereichs.
@@ -265,8 +271,8 @@ Parameterlose Methoden akzeptieren `{}` oder fehlende `params`. `picker.cancel` 
 `system.hello` meldet ab S2 die Capabilities `picker`, `tree` und `properties`, ab S3 zusätzlich `selectors` und `highlight`, ab S4 `generator`,
 ab S8 `pause` (`picker.paused`), ab S10 `screenshot` (`element.screenshot`), ab S11 `fuzzy` (Operator `~=`, `FilterOp.fuzzy`), ab S12a
 `spatial` (Anker-Pseudos, `labeledby`, `selector.anchor`), ab S14 `multitech` (`tech::`-Wechsel, `attr.*`, `[key]`, Stitching, `driverStatus`;
-`docs/SPEC-PHASE3.md`) und mit
-`--automation uia2` außerdem `uia2`.
+`docs/SPEC-PHASE3.md`), ab S19 `actions` (`action.*`; `dryRun` immer, Ausführen nur mit `actionPolicy.enabled`,
+`docs/SPEC-PHASE4.md`) und mit `--automation uia2` außerdem `uia2`.
 
 ## 7. Phase 1.5 – MCP-Server (umgesetzt in S9)
 ### 7.1 Umfang

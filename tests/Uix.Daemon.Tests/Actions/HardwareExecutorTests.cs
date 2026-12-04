@@ -76,6 +76,36 @@ public sealed class HardwareExecutorTests
         Assert.Empty(result.Warnings ?? []);
     }
 
+    /// <summary>
+    /// NFR SPEC-PHASE4 §13: from "ready" (the executor gets the resolved target) to the injected click batch p95 ≤ 100 ms, with the
+    /// real 50-ms stability re-check directly before the batch (the fake injector stands in for <c>SendInput</c>). The input watch
+    /// (the only hook besides the picker's) exists once per action, never before it.
+    /// </summary>
+    [Fact]
+    public async Task NFR_a_hardware_click_reaches_the_injector_within_100_ms_p95()
+    {
+        var executor = new HardwareExecutor(_hardware, _platform, [_driver], _ => _control, Policy(), new TextWriterLog(_logText), () => _picker);
+        Assert.Equal(TimeSpan.FromMilliseconds(50), executor.StableInterval);
+        Assert.Equal(0, _hardware.Watches);
+        var samples = new List<double>();
+        for (var i = 0; i < 22; i++)
+        {
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            double? injected = null;
+            _hardware.OnInject = _ => injected ??= stopwatch.Elapsed.TotalMilliseconds;
+            await RunAsync(Button(), new ActionRequest { Kind = ActionKind.Click }, executor);
+            if (i >= 2)
+            {
+                samples.Add(injected ?? double.MaxValue);
+            }
+        }
+
+        samples.Sort();
+        var p95 = samples[(int)Math.Ceiling(samples.Count * 0.95) - 1];
+        Assert.True(p95 <= 100, $"ready → click batch p95 {p95:0.0} ms (median {samples[samples.Count / 2]:0.0} ms)");
+        Assert.Equal(22, _hardware.Watches);
+    }
+
     [Fact]
     public async Task The_cursor_stays_where_the_click_left_it_without_restore()
     {

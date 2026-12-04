@@ -59,6 +59,29 @@ Debug-Port (S18-02) starten; dann `Inspector`.
 5. CDP-Alternative und `exists` im Panel (S18-04, S18-05).
 6. Claude Code mit `uix mcp`: Treiberstatus und ein Cross-Tech-Selektor (S18-06).
 
+## Schnelldurchlauf Phase 4 (≈ 15 min)
+Vorbereitung: `dotnet build Uix.slnx`, `uix stop` (läuft `uix mcp` aus Claude Code: vorher `/mcp` neu starten); WPF-TestApp mit
+`--actions --action-log %TEMP%\wpf-actions.log` und `Uix.TestApp.Msaa.exe --actions` starten. `$w` =
+`window[process="Uix.TestApp.Wpf.exe"]`. Nur die TestApps auf die Allowlist setzen (nie eigene Apps, Terminals oder den Browser).
+
+1. **Default-Deny:** `uix tree --depth 1` (Autostart), dann `uix status` → `actions: disabled (read-only)`; `uix click "$w >> button[aid=\"InvokeButton\"]"`
+   → Exit 4 mit Startbefehl; mit `--dry-run` → Plan `uia.invoke`, `policy: actionsDisabled` (S19, S22).
+2. **Inspector read-only:** `Inspector` → Test-Action-Leiste mit „Read-only daemon“, Fußzeile „Actions read-only“; denselben Selektor in
+   den Editor, „Dry run“ → Plan, Checks, `Policy: actionsDisabled` mit Startbefehl; „Execute“ ist ausgegraut (S23-02).
+3. **Freischalten:** in einer eigenen Konsole `uix daemon --allow-actions --allow-process Uix.TestApp.Wpf.exe --allow-process
+   Uix.TestApp.Msaa.exe --replace` → Warnzeile `actions ENABLED …`; der Inspector verbindet neu und zeigt „Actions enabled for …“ (S19-02,
+   S23-03).
+4. **CLI semantisch:** `uix click "$w >> button[aid=\"InvokeButton\"]"` → grüner Flash `uix · click`, Log `click InvokeButton`, der
+   Mauszeiger bleibt stehen (S20-01); `uix type "$w >> edit[aid=\"TextInput\"]" --text-stdin` mit Umlauten (S22-01).
+5. **Inspector ausführen:** Test action `invoke`, `type` (Text maskiert), `select` (`ModeCombo`, „item by text“ `Experte`) → Ergebnis mit
+   Modus, Methode, Wartezeit, `verified`; das Passwortfeld → `ActionDenied (sensitiveTarget)` (S23-03, S23-04).
+6. **MSAA im Hintergrund:** ein anderes Fenster vor die MSAA-App legen, `uix click "window[name=\"Uix MSAA Actions\"] >>
+   msaa::push-button[name=\"Ausführen\"]"` → Reaktion im Log, das Fenster bleibt hinten (S21b-01).
+7. **Abbruch und Pick-Sperre:** im Inspector auf einen nicht existierenden Selektor mit Wartezeit 30000 „Execute“, dann „Cancel action“
+   → sofort zurück, Audit `cancelled`; während eines Picks ist „Execute“ ausgegraut (S23-05, S23-06).
+8. **Aufräumen:** Konsole des Daemons mit `Strg+C` beenden bzw. `uix stop`; der nächste Autostart (`uix tree`) ist wieder read-only.
+   Mit Ankündigung und Zeit: UIPI (S19-01), Hardware-Abbruch (S20-02/S20-03), MCP-Opt-in (S22-02).
+
 ## Automatisiert abgedeckt (in S8 aus der Liste entfernt)
 | Eintrag | abgesichert durch |
 |---|---|
@@ -670,3 +693,41 @@ Automatisch abgesichert:
 - [ ] S22-03 **pytest-Fixture von Hand:** in einem eigenen Projekt `pytest_plugins = ["uix.pytest"]`, ein Test mit `uix_actions`,
   `pytest --uix-allow-process Uix.TestApp.Wpf.exe` → der Test klickt, nach dem Lauf läuft kein `uix daemon` mehr (Task-Manager); ohne
   `--uix-allow-process` wird der Test übersprungen
+
+## S23 – Inspector „Test action“ (Phase 4)
+Automatisch abgesichert:
+- Logik gegen den Fake-Daemon (`src/actions/actionSandbox.test.ts`): Read-only-Daemon → Execute gesperrt (auch direkt aufgerufen geht
+  nichts an den Daemon), Dry run mit `policy: actionsDisabled` und Startbefehl; freigeschalteter Daemon → alle sechs Aktionen mit ihren
+  Parametern als Dry run und echt (Ziel aus Editor oder Baum-Auswahl, `invoke`/`focus` ohne Hardware-Modus); fehlendes Ziel bzw.
+  ungültige Parameter; nur eine Aktion gleichzeitig, „Cancel action“ bricht per `$/cancelRequest` ab und eine späte Antwort ändert
+  nichts; Client-Frist = Wartezeit + 5 s; während eines Picks kein Execute (Dry run geht); das Ziel einer laufenden Aktion bleibt bei
+  Auswahl- oder Editorwechsel; ein Reconnect verwirft das Ergebnis; Fehler `ActionDenied`/`NotActionable` (mit Treffern)/
+  `ActionFailed` (`partial`)/`PickerBusy`/`ElementStale`/`AccessDenied`/`ConnectionClosed` mit Grund und Hinweis; der getippte Text
+  erscheint nie außerhalb des Eingabefelds (auch nicht, wenn eine Meldung ihn enthielte: `<redacted N chars>`).
+- Gerenderte Ansicht (`src/ui/actionViews.test.tsx`): ohne Capability `actions` keine Leiste; „Read-only daemon“ mit Startbefehl und
+  ausgegrautem Execute samt Grund; „Actions enabled for …“; Plan, Checks, Policy und Warnungen; laufende Aktion mit „Cancel action“;
+  maskiertes Textfeld (`Sensitive` erzwingt die Maske).
+- Echte `Uix.Inspector.exe` gegen echte private Daemons (`InspectorDesktopTests.Test_action_*`, `--pipe`, `--exit-with`,
+  `--no-hardware`, WPF-TestApp mit Action-Log, AK-I1): Read-only → Dry run zeigt `actionsDisabled`, Execute gesperrt, nichts
+  ausgeführt; freigeschaltet → Dry run ohne Wirkung, `invoke` per Execute genau einmal, `type` über das maskierte Feld (verifiziert,
+  der Text in keinem UIA-Namen des Inspectors, nicht im Audit oder Daemon-Log), `ambiguous` mit Treffern, Passwortfeld →
+  `ActionDenied (sensitiveTarget)`.
+
+- [ ] S23-01 **Optik der Leiste:** Inspector mit TestApp, schmales und breites Fenster → Leiste „Test action“ unter dem Selektor-Panel
+  bricht sauber um, Badge „Read-only daemon“ (grün) bzw. „Actions enabled“ (rot), „Execute“ rot umrandet, Ergebnis-/Fehlerblock gut
+  lesbar; Fußzeile „Actions read-only/enabled“ mit Tooltip der Policy
+- [ ] S23-02 **Read-only per Autostart:** `uix stop`, `Inspector` (startet den Daemon read-only), Ziel „Click me“ der WPF-TestApp per
+  Pick → „Dry run“ mit Ziel „selected element“ und „selector in the editor“ → `Policy: actionsDisabled – the real action would be
+  refused` und der Startbefehl; „Execute“ ausgegraut mit Hinweis; „Highlight target“ markiert das aufgelöste Element
+- [ ] S23-03 **Freigeschaltet:** `uix daemon --allow-actions --allow-process Uix.TestApp.Wpf.exe --replace` (WPF-TestApp mit
+  `--actions`), der Inspector verbindet neu → „Actions enabled for Uix.TestApp.Wpf.exe · modes semantic, hardware · …“; `invoke` auf
+  „Invoke me“ → Flash und Log-Eintrag in der TestApp, Ergebnis „Invoke executed“; `click` mit Modus `hardware`, während der Inspector
+  den Button verdeckt → `NotActionable (occluded …)` mit dem Hinweis, den Inspector beiseitezuschieben; unverdeckt → echter Klick, der
+  Cursor kehrt zurück
+- [ ] S23-04 **Text und Maske:** `type` in `TextInput` → Feld zeigt Punkte, „Show text“ zeigt Klartext, „Sensitive“ erzwingt wieder
+  Punkte; nach dem Ausführen steht der Text weder in Ergebnis, Statusleiste noch im Audit-Log (`<redacted N chars>`); in `PasswordInput`
+  → `ActionDenied (sensitiveTarget)` mit Hinweis auf `--allow-sensitive-input`
+- [ ] S23-05 **Abbruch beim Warten:** Selektor `window[process="Uix.TestApp.Wpf.exe"] >> button[name="Gibt es nicht"]`, Wartezeit 30000, „Execute“ → „Running …“ mit
+  „Cancel action“; Abbrechen → sofort „cancelled“, im Audit-Log `outcome: cancelled`, in der TestApp passiert nichts
+- [ ] S23-06 **Pick-Sperre:** „Pick“ starten → „Execute“ ist ausgegraut („Execute waits until the pick has ended.“), „Dry run“ per
+  Tastatur weiter möglich; `Esc` → „Execute“ wieder aktiv

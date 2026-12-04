@@ -16,7 +16,7 @@ namespace Uix.Inspector.Tests;
 /// </summary>
 [Trait("Category", "Desktop")]
 [Collection(DesktopCollection.Name)]
-public sealed class InspectorDesktopTests
+public sealed partial class InspectorDesktopTests
 {
     /// <summary>First point of a coarse grid inside <paramref name="bounds"/> whose top-level window belongs to <paramref name="owns"/>.</summary>
     private static System.Drawing.Point? VisiblePointOf(System.Drawing.Rectangle bounds, Func<int, bool> owns)

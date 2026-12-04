@@ -1,5 +1,5 @@
 // Test double of the daemon for the inspector logic (tree, properties, picker, selectors). Only imported by tests.
-import type { NodeSummary, SelectorGenerateResult, UixMethodMap, UixNotificationMap } from '../generated/protocol.ts';
+import type { ActionCheck, ActionPolicyInfo, ActionResult, NodeSummary, SelectorGenerateResult, UixMethodMap, UixNotificationMap } from '../generated/protocol.ts';
 import type { UixRequest } from '../inspector/requests.ts';
 import { RpcError } from '../rpc/errors.ts';
 import type { RequestOptions } from '../rpc/jsonRpcClient.ts';
@@ -78,6 +78,10 @@ export class FakeDaemon {
   readonly failures = new Map<string, RpcError>();
   /** `element.screenshot` reports these elements as covered by another window. */
   readonly occluded = new Set<string>();
+  /** The action policy (`system.hello.actionPolicy`); read-only by default: dry runs answer, executions fail with `ActionsDisabled`. */
+  actionPolicy: ActionPolicyInfo = { enabled: false, processes: [], modes: [], techs: [], sensitiveInput: 'deny' };
+  /** Actions that were really executed (not dry runs), in order. */
+  readonly executed: { method: keyof UixMethodMap; params: Record<string, unknown> }[] = [];
   private readonly byId = new Map<string, { element: FakeElement; parent: FakeElement | undefined }>();
   private readonly handlers = new Map<string, Set<AnyHandler>>();
   private holding = false;
@@ -247,6 +251,52 @@ export class FakeDaemon {
     return entry.element;
   }
 
+  /**
+   * `action.*` (SPEC-PHASE4 §5): resolves the target (elementId, or a selector that must match exactly once), refuses an execution
+   * on a read-only policy with `ActionsDisabled`, and answers like the daemon's `ActionResult` (a dry run on a read-only policy has
+   * `policy: "actionsDisabled"`).
+   */
+  private act(method: keyof UixMethodMap, p: Record<string, unknown>): ActionResult {
+    let element: FakeElement;
+    if (typeof p.elementId === 'string') {
+      element = this.check(method, p.elementId);
+    } else {
+      const found = fakeSelectorValidate(this.selectorTree, { text: String(p.selector) });
+      if (found.count !== 1) {
+        const reason = found.count === 0 ? 'notFound' : 'ambiguous';
+        throw new RpcError(-32011, found.count === 0 ? 'No element matches the selector.' : `The selector matches ${String(found.count)} elements.`, {
+          data: { reason, count: found.count, waitedMs: Number(p.timeoutMs ?? 0), unmet: ['unique'], matches: found.matches.slice(0, 5) },
+        });
+      }
+      element = this.element(found.matches[0]?.elementId ?? '');
+    }
+    const dryRun = p.dryRun === true;
+    const enabled = this.actionPolicy.enabled;
+    if (!dryRun && !enabled) {
+      throw new RpcError(-32009, 'Actions are disabled. Start the daemon with: uix daemon --allow-actions --allow-process <exe> --replace');
+    }
+    const checks: ActionCheck[] = [
+      { name: 'unique', passed: true },
+      { name: 'enabled', passed: true },
+      ...(method === 'action.type' ? [{ name: 'editable', passed: true }] : []),
+    ];
+    if (!dryRun) {
+      this.executed.push({ method, params: p });
+    }
+    return {
+      executed: !dryRun,
+      dryRun,
+      target: summary(element),
+      mode: p.mode === 'hardware' || method === 'action.sendKeys' ? 'hardware' : 'semantic',
+      method: p.mode === 'hardware' && method === 'action.click' ? 'sendInput.click' : (ACTION_METHODS[method] ?? 'none'),
+      waitedMs: 0,
+      checks,
+      ...(dryRun && !enabled ? { policy: 'actionsDisabled' } : {}),
+      ...(!dryRun && (method === 'action.type' || method === 'action.focus') ? { verified: true } : {}),
+      warnings: [],
+    };
+  }
+
   private answer<K extends keyof UixMethodMap>(method: K, params: UixMethodMap[K]['params']): UixMethodMap[K]['result'] {
     const p = params as Record<string, unknown>;
     const id = typeof p.elementId === 'string' ? p.elementId : '';
@@ -346,12 +396,29 @@ export class FakeDaemon {
       case 'picker.cancel':
         result = {};
         break;
+      case 'action.click':
+      case 'action.invoke':
+      case 'action.focus':
+      case 'action.type':
+      case 'action.sendKeys':
+      case 'action.select':
+        result = this.act(method, p);
+        break;
       default:
         throw new RpcError(-32601, `fake daemon does not implement ${method}`);
     }
     return result as UixMethodMap[K]['result'];
   }
 }
+
+const ACTION_METHODS: Partial<Record<keyof UixMethodMap, string>> = {
+  'action.click': 'uia.invoke',
+  'action.invoke': 'uia.invoke',
+  'action.focus': 'uia.setFocus',
+  'action.type': 'uia.setValue',
+  'action.sendKeys': 'sendInput.keys',
+  'action.select': 'uia.selectionItem',
+};
 
 /** Desktop → window → pane(raw only) → 3 buttons, plus a list with many items for paging. */
 export function sampleTree(listItems = 3): FakeElement {

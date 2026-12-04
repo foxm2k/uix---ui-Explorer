@@ -1,5 +1,5 @@
 # Architektur – Uix
-Status: v1.7 · 2026-12-04 · Phase 2 und 3 umgesetzt, Phase 4 läuft (S19, S20, S21a, S21b und S22 umgesetzt, S23 geplant) · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`,
+Status: v1.8 · 2026-12-04 · Phase 2, 3 und 4 (S19–S23) automatisiert umgesetzt, offen ist der gesammelte manuelle Endtest · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`,
 `docs/SPEC-PHASE3.md` und `docs/SPEC-PHASE4.md` (das *Was*) um das *Wie*
 
 ## 1. Überblick
@@ -398,18 +398,23 @@ Aufruf-Thread, CDP async; Hardware-Input auf dem Thread `Uix.Input`, daemonweit 
 ### 6.5 Aktions-Pipeline (ab S19, SPEC-PHASE4 §3–§5)
 ```
  RPC action.* ──► ActionService (Uix.Daemon/Actions)
-                    ├─ ActionGuard: freigeschaltet? Client-IL/AppContainer (Pipe-Client-PID)
+                    ├─ ActionGuard: freigeschaltet? Client-IL/AppContainer (Pipe-Client-PID), gesperrte Chords (vor dem Auflösen)
                     ├─ ActionWaiter (Uix.Core): pollt Selektor/Element über den Router bis count == 1 und Prüfungen erfüllt
+                    │                 (Zustände liest IActionableDriver des Treibers: Rechteck, enabled, editable, Hit-Test …)
                     ├─ ActionGuard: Zielprozess (Top-Level/UWP), blocked/guarded, Allowlist ∩ processScope, Ziel-IL, Tech/Modus,
-                    │               sensible Eingabe, Chords
+                    │               sensible Eingabe (in jeder Prüfrunde für das aufgelöste Ziel)
                     ├─ Planner: auto → semantic | hardware (vor dem Dispatch, danach kein Wechsel)
-                    ├─ Flash (Overlay 500 ms) ─► Executor: IActionableDriver (Thread des Treibers) | InputInjector (Uix.Input)
-                    ├─ Verify (Wert/Auswahl/Fokus neu lesen, wo möglich)
+                    ├─ Flash (Overlay 500 ms) ─► IActionExecutor aus IActionExecutors: semantisch pro Treiber (UiaActionExecutor,
+                    │                            CdpActionExecutor, MsaaActionExecutor, JavaActionExecutor; Thread-Modell §6.4)
+                    │                            bzw. HardwareExecutor (SendInput auf Uix.Input)
+                    ├─ Verify (Wert/Auswahl/Fokus neu lesen, wo möglich; im Ausführer)
                     └─ ActionAudit (JSON Lines, Text redigiert) ─► ActionResult | Fehler -32009…-32012
 ```
 - `dryRun` läuft dieselbe Kette bis vor „Flash“, ohne `scrollIntoView`; Policy-Verstöße stehen dann im Ergebnis.
-- Ein Daemon ohne `--allow-actions` erzeugt keine Executor (UIA-Aktionen, `InputInjector`, CDP-Aktionsfreigabe); `IActionableDriver`
-  liefert dann nur Zustände für `dryRun`.
+- `IActionableDriver` liest nur Zustände (auch für `dryRun`) und führt nie etwas aus. Die Ausführer erzeugt allein die Fabrik
+  `WindowsActionExecutors`, die `ActionService` nur bei `Policy.Enabled` aufruft: Ein Daemon ohne `--allow-actions` hat weder
+  UIA-/MSAA-/Java-/CDP-Ausführer noch `InputInjector`/`UserInputWatch` noch eine CDP-Aktionsfreigabe (AK-G1, Vertragstest über
+  `ActionHarness.FactoryCalls`).
 
 ## 7. Picker-Ablauf
 
@@ -447,8 +452,8 @@ Aufruf-Thread, CDP async; Hardware-Input auf dem Thread `Uix.Input`, daemonweit 
 | CDP: Tab ↔ Fenster-Zuordnung, Koordinaten unter Zoom/DPI/OOPIF (S15) | Mehrere Signale für die Zuordnung, Umrechnung über `devicePixelRatio` und das UIA-Rechteck des Dokuments, UIA als Vergleichswert in Tests, Probe §14.3 |
 | MSAA: keine stabile Identität, STA-Bindung (S16) | IA2 `uniqueID` → Eltern + `ChildId` → Strukturpfad; STA-Lanes; Neuauflösung über den Pfad mit Prüfung von Rolle und `uniqueID` statt Crash; Referenzen nur für registrierte Elemente, Freigabe auf der eigenen Lane (`MsaaDiagnostics` zählt Lecks und Fremd-Thread-Freigaben) |
 | JAB: Hänger am EDT, globaler DLL-Zustand, 32-Bit-JVMs (S17) | Probe §14.3, eigener Thread hinter `IJabApi` (auslagerbar), Watchdog, Diagnosen statt Fehlern |
-| Aktionen öffnen modale Dialoge und blockieren (Phase 4) | UIA: eigener Action-Worker, nach 1 s `dispatched: true`; MSAA/Java: Lane bzw. Bridge bleibt bis zur Rückkehr belegt; Probe P2 (§15.1) |
-| Vordergrund-Sperre für Hardware-Input (Phase 4) | Nur saubere Wege (UIA `SetFocus`, `SetForegroundWindow`), sonst `foregroundDenied`; Probe P1 |
+| Aktionen öffnen modale Dialoge und blockieren (Phase 4) | UIA: eigener Action-Worker, nach 1 s `dispatched: true`; `auto` meidet blockierende Wege (D2: WinForms über MSAA-Default-Aktion bzw. Hardware, Java per Hardware); MSAA: nach 1 s `dispatched`, der Lane-Worker wird aufgegeben und ein frischer übernimmt; Java: Bridge bleibt bis zur Rückkehr „busy“ (Aufrufe → sofort `Timeout`); Probe P2 (§15.1) |
+| Vordergrund-Sperre für Hardware-Input (Phase 4) | D1 (SPEC-PHASE4 §5.9): schon vorn → nichts; `SetForegroundWindow`; sonst Aktivierungsklick ins editierbare, unverdeckte Ziel bzw. auf nachweislich tote Caption-Fläche (`HTCAPTION` + UIA-Hit-Test auf `TitleBar`); sonst `foregroundDenied`; keine Umgehung der Sperre; Probe P1 |
 | TOCTOU und Nutzereingaben bei `SendInput` (Phase 4) | Ein Batch pro Klick, Prüfung direkt davor und danach, Low-Level-Hook bricht bei physischer Eingabe ab, Key-Up-Garantie |
 | Confused Deputy / UIPI (Phase 4) | Client-IL ≥ Daemon-IL, keine AppContainer-Clients, Ziel-IL ≤ min(Client, Daemon) |
 | Agent tippt in Terminal/Shell (Phase 4) | `guarded`-Stufe, Win-Taste und Shell-Chords gesperrt, MCP nur mit eigenem Opt-in und Schnittmenge |
@@ -484,7 +489,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S21a CDP-Aktionen** | CDP-Aktionsstufe mit `CdpActionGrant` und Funktionskatalog `CdpActionFunctions`, Zustände (`visible`/`enabled`/`editable`/`sensitive`, `receivesEvents` per `DOM.getNodeForLocation`), `Input.*`, `insertText`, `selectOption`, `DOM.focus`; Action-Log in der Web-TestApp | Fake-Browser (inkl. Read-only-Beweis), Edge-Desktop mit privater Pipe; AK-C4 |
 | ✅ | **S21b MSAA- und Java-Aktionen** | MSAA `accDoDefaultAction`/`accSelect`/`put_accValue` auf der STA-Lane, JAB-Aktionen hinter `IJabApi`; Action-Logs in MSAA- und Swing-TestApp | FakeJab/Desktop; AK-MS2, AK-J3 |
 | ✅ | **S22 CLI, Python, MCP** | `uix click/type/send-keys/invoke/select/focus`, Python-Ergonomie und Exceptions, `uix.pytest`-Fixture, `uix mcp --allow-actions` mit `processScope` | CLI-, Python-, MCP-Tests; AK-P3, AK-MC1 |
-| ⬜ | **S23 Inspector-Sandbox & Abschluss** | „Test Action“-Leiste mit Dry-Run, Read-only-Status, Cross-Tech-Akzeptanz, Review, Doku | Vitest, Inspector-Desktop; AK-I1, AK-T3 |
+| ✅ | **S23 Inspector-Sandbox & Abschluss** | „Test action“-Leiste mit getrennten Knöpfen „Dry run“/„Execute“, Read-only-Status, Abbruch, Pick-Sperre, Maskierung; Phase-4-NFR-Tests, Review, Doku | Vitest, Inspector-Desktop; AK-I1, AK-T3 |
 
 ### Plan Phase 2 (Stand 2026-11-29)
 - **Was:** `docs/SPEC-PHASE2.md` (verbindlich). Reihenfolge S10 → S11 → S12a → S12b → S13; das Python-Paket kommt zuletzt, damit die
@@ -508,6 +513,23 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   Autostart und Standard-Daemon bleiben read-only, die Policy steht nur beim Start fest. Höchstens eine Ausführung pro Aufruf, nie bei
   Mehrdeutigkeit. Kein getippter Text in Logs/Fehlern. Hardware-Input-Tests nur mit `UIX_TEST_INPUT=1` und Ankündigung; Daemons mit
   Aktionen in Tests nur auf privater Pipe mit `--exit-with`. Keine neuen NuGet-Abhängigkeiten.
+
+### Übergabe (Stand nach S23 · Phase 4 automatisiert fertig · 2026-12-04)
+- **Stand:** S23 (Inspector-Sandbox „Test action“; `docs/SPEC-PHASE4.md` §11 v0.9, AK-I1, AK-T3) ist fertig, damit **Phase 4 (S19–S23)
+  automatisiert fertig**. Details in §15.7. Keine Protokolländerung (`SchemaExport --check` aktuell); `SPEC.md` §6 nennt jetzt
+  `action.*`, `actionPolicy`, -32009…-32012 und die Capability `actions` (Invariante 11, keine Übernahme der Phase-Specs).
+- **Tests (AK-T3):** Clean-Build ohne Warnungen; Web lint/test (298)/build grün; Unit/Contract inkl. Python 1369 grün; Desktop/CLI
+  nacheinander ohne `UIX_TEST_INPUT` 287 Tests: 283 grün, 4 `Category=Input` übersprungen (Hardware-Code in S23 unverändert). Neu:
+  Phase-4-NFRs (`ActionRpcTests.NFR_…` Overhead p95 ≤ 30 ms, `HardwareExecutorTests.NFR_…` „bereit“ → Batch p95 ≤ 100 ms mit der echten
+  50-ms-Stabilitätsprüfung); „keine Hooks ohne Freischaltung“ belegt `ActionRpcTests` über `FactoryCalls == 0`.
+- **Review (Phase 4 gesamt):** keine blockierenden Befunde. Behoben: Verbindungsabbruch während Execute bleibt nach dem Reconnect als
+  „ob ausgeführt, ist unbekannt“ sichtbar; Redaction mit dem Text des Laufs; React-Keys; Doku (§6.5 Ausführer/Chords, §8 D1 und
+  MSAA-Lane-Ersatz, Client-Frist + 5 ms je Zeichen, `SPEC.md` §6). Bewusst teilautomatisiert: AK-H1 (nur mit `UIX_TEST_INPUT=1`) und
+  echtes UIPI (AK-G2, manuell S19-01); Cross-Tech-Akzeptanz (F22) über die CLI-/Python-Desktop-Tests pro Treiber, die Inspector-Leiste
+  ist tech-neutral (Selektor bzw. `elementId`) und per UIA getestet.
+- **Offen:** gesammelter manueller Endtest Phase 1–4 (`docs/manual-tests.md`, Schnelldurchläufe Phase 1–4, S19–S23), einmal die
+  `Category=Input`-Tests mit `UIX_TEST_INPUT=1` nach Ankündigung; danach Übernahme von `docs/SPEC-PHASE2.md`/`-PHASE3.md`/`-PHASE4.md`
+  in `SPEC.md`.
 
 ### Übergabe (Stand nach S22 · 2026-12-04)
 - **Stand:** S22 (CLI-Aktionsbefehle, Python-Ergonomie und `uix_actions`, MCP-Opt-in; `docs/SPEC-PHASE4.md` §8–§10 v0.8, AK-P3,
@@ -1226,6 +1248,10 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
     - Tokenizer-Typ `namespace` für `attr.`.
   - Tests gegen `fakeDaemon.multiTechTree()` (UIA-Fenster mit `alternateTechs`, gestitchter CDP-Teil, ungestitchter MSAA-Teil) und
     einen tech-bewussten `fakeSelectors`.
+- **Test action (ab S23, SPEC-PHASE4 §11):** `ActionSandbox` (`src/actions`, React-frei) hält Formular und Lauf
+  (`idle`/`running`/`done`/`failed`/`cancelled`) und bekommt vom Workspace nur `request`, die Policy (`hello.actionPolicy` über
+  `WorkspaceConnection.actionPolicy`), „Pick aktiv?“ und das Ziel (`Workspace.actionTarget`: Editor-Text oder Baum-Auswahl). Details in
+  §15.7; Ansicht `ActionPanel.tsx` unter dem `SelectorPanel` (nur mit Capability `actions`), Texte/Hinweise in `actionText.ts`.
 
 ## 11. MCP-Server (`Uix.Mcp`, ab S9)
 ```
@@ -1949,3 +1975,29 @@ Hardware-Teile nur gegen eigene Testfenster, mit Idle-Prüfung und Low-Level-Hoo
   (`tests/Shared/ProcessTable.cs`) statt über `uix status`/alle `uix.exe`. (6) Ziel-Erkennung nur mit ASCII-Ziffern und ohne
   abschließenden Zeilenumbruch (`^e:[0-9]+\z`, `re.fullmatch`). (7) `TypeParams.__repr__` wirft nie. (8) CLI: Zeitüberschreitung beim
   Verbinden → `ConnectionFailed`, Exit 1.
+
+### 15.7 Umsetzung S23 (Inspector-Sandbox „Test action“)
+- **Frontend** (`src/inspector-web/src/actions`): `ActionSandbox` baut die Params der sechs `action.*` aus dem Formular (gemeinsam:
+  `elementId` **oder** `selector`, `timeoutMs`, `mode`, `dryRun`; kein `processScope` – die Policy des Daemons gilt), schickt sie mit
+  eigenem `AbortController` und Client-Frist `timeoutMs` + 5 s (+ 5 ms je Textzeichen, wie Python) und nimmt eine Antwort nur, solange
+  ihr Controller noch der aktuelle ist. `dryRunBlocked()`/`executeBlocked()` liefern den Grund als Text (Execute: read-only →
+  Pick aktiv → läuft schon → Formular); `run(false)` prüft dasselbe, auch wenn die Ansicht umgangen wird. `cancel()` bricht ab
+  (`$/cancelRequest`) und setzt sofort `cancelled`; `reset()` (bei jedem Connect) verwirft Lauf und Ergebnis. `update()` normalisiert
+  (`invoke`/`focus` ohne `hardware`, `sensitive` ⇒ maskiert). `actionText.ts`: `describePolicy`, `describeResult`,
+  `describeActionError` (liest `ActionErrorData` defensiv aus `error.data`) mit Hinweisen pro Grund/Code wie `Uix.Mcp/ActionText.cs`,
+  aber für den Inspector formuliert; `redact` ersetzt den getippten Text (ab 3 Zeichen) in jeder angezeigten Zeichenkette eines
+  `type`-Laufs.
+- **Ansicht:** `ActionPanel.tsx` mit `<select>`s („Action“, „Action target“, „Action mode“, …) und den Knöpfen „Dry run“, „Execute“,
+  „Cancel action“; Texte, die Desktop-Tests per UIA-Namen suchen, als ein Textknoten. Das Textfeld ist `type="password"`, bis „Show
+  text“ gesetzt ist (nie bei „Sensitive“). Die Shell bleibt unverändert: `--pipe` (schließt `--no-autostart` ein) genügte für die
+  E2E-Tests gegen private Daemons; die Shell loggt keine Nachrichteninhalte.
+- **Entscheidungen:** (a) Zwei Knöpfe statt Checkbox „Dry run“ + „Run“ (mit dem User abgestimmt; ein versehentliches Ausführen ist so
+  unwahrscheinlicher). (b) Nach einer Ausführung holt sich der Inspector **nicht** selbst nach vorn: Die Wirkung in der Ziel-App soll
+  sichtbar bleiben (UIA-Pattern-Aufrufe aktivieren deren Fenster ohnehin, §15.3). (c) Ein Pick blockiert nur Execute, nicht Dry run;
+  eine Aktion blockiert den Pick nicht (der Daemon weist Hardware-Aktionen während eines Picks selbst mit `PickerBusy` ab).
+- **Tests:** `actionSandbox.test.ts` und `actionViews.test.tsx` (Vitest gegen `fakeDaemon`, der jetzt `action.*` mit
+  `actionPolicy`, `executed` und Mehrdeutigkeit über `fakeSelectors` beantwortet); `InspectorDesktopTests.Test_action_*`
+  (`InspectorActionDesktopTests.cs`): echte `Uix.Inspector.exe --pipe` gegen echte `uix daemon --pipe … --exit-with <Testhost>`
+  (read-only bzw. `--allow-actions --allow-process Uix.TestApp.Wpf.exe --no-hardware`) und die WPF-TestApp mit Action-Log (AK-I1).
+  Befund: Nach einer UIA-Aktion ist das Fenster der TestApp aktiv; Chromium übernimmt ein UIA-`SetValue` im Editor bzw. Textfeld erst,
+  wenn das Inspector-Fenster wieder den Fokus hat (`window.Focus()` vor dem Edit).

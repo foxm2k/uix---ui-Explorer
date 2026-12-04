@@ -1,5 +1,5 @@
 # SPEC – Uix Phase 4 (Aktionen, Auto-Waiting, Sicherheitsmodell)
-Status: v0.8 · 2026-12-04 · Planung freigegeben, Probes P1–P5 eingearbeitet (D1 Vordergrund, D2 Moduswahl), S19, S20, S21a, S21b und S22 umgesetzt (AK-U1 präzisiert, §5.9/§6.1 an S20 angeglichen, §6.2 an S21a, §6.3/§6.4 an S21b, §8–§10 an S22), S21 geteilt in S21a (CDP) und S21b (MSAA + Java), S23 offen · verbindlich für Phase 4, ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`
+Status: v0.9 · 2026-12-04 · Planung freigegeben, Probes P1–P5 eingearbeitet (D1 Vordergrund, D2 Moduswahl), S19–S23 umgesetzt (AK-U1 präzisiert, §5.9/§6.1 an S20 angeglichen, §6.2 an S21a, §6.3/§6.4 an S21b, §8–§10 an S22, §11 an S23), S21 geteilt in S21a (CDP) und S21b (MSAA + Java); **Phase 4 automatisiert fertig** (DoD-Stand §15), offen nur der gesammelte manuelle Endtest · verbindlich für Phase 4, ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`
 und `docs/SPEC-PHASE3.md`. Bei Widerspruch gilt für Phase-4-Themen dieses Dokument; alles, was hier nicht geändert wird, gilt unverändert
 aus den drei anderen.
 
@@ -562,7 +562,7 @@ uix daemon --allow-actions --allow-process EXE… [--policy DATEI] [--no-hardwar
   `type_text(target, text, …)`, `send_keys`, `invoke`, `select`, `focus`; `target` ist `e:N` oder ein Selektor (erkannt am Muster
   `^e:\d+$`) oder ein `NodeSummary`. Gemeinsame Argumente `timeout` (Sekunden, die der Daemon wartet; 0–60), `mode`, `dry_run`,
   `process_scope`, `cancel`. Die Client-Frist ist `timeout` + 5 s (ohne `timeout` 60 s + 5 s, weil der Policy-Default bis 60 s
-  reichen kann).
+  reichen kann), bei `type_text` zusätzlich 5 ms je Textzeichen.
 - Exceptions (generiert pro Code): `ActionsDisabledError`, `ActionDeniedError`, `NotActionableError`, `ActionFailedError`; die drei
   letzten mit `reason`, `count`, `waited_ms`, `process`, `unmet`, `partial` und `matches` (`NodeSummary`) aus `error.data`. Text
   erscheint nie in Exception-Meldungen; das `repr` von `TypeParams` zeigt nur die Länge des Texts.
@@ -571,10 +571,25 @@ uix daemon --allow-actions --allow-process EXE… [--policy DATEI] [--no-hardwar
   Ohne `--uix-allow-process` überspringt sich das Fixture.
 
 ## 11. Inspector (S23)
-- Kompakte Leiste „Test Action“ unter dem Selektor-Editor: Aktion, Parameter, Modus, Checkbox „Dry run“ (Default an), „Run“.
-- Ohne Capability `actions` ausgeblendet; mit `actionPolicy.enabled: false` klarer Status „Read-only daemon“ und nur Dry Run.
-- Das Ergebnis zeigt den Plan (Modus, Methode), die Prüfungen als Liste und die Wartezeit; Fehler mit Grund und Handlungshinweis
-  (z. B. „occluded – the Inspector covers the element“).
+- Kompakte Leiste „Test action“ unter dem Selektor-Editor: Aktion (`click`, `invoke`, `focus`, `type`, `send keys`, `select`), Ziel
+  (Selektor im Editor – mit Auto-Waiting – oder das im Baum gewählte Element), Modus (`invoke`/`focus` ohne `hardware`), Wartezeit
+  (`timeoutMs`, Default 5000) und die Parameter der Aktion (Maustaste/Doppelklick; Text mit `replace`/`append`, „Sensitive“ und
+  „Show text“; Tasten; Auswahl per Text, Position oder „the target is the item“, „Add to the selection“).
+- **Zwei getrennte Knöpfe** statt Checkbox + „Run“ (mit dem User abgestimmt, S23): „Dry run“ (immer verfügbar, auch auf einem
+  read-only-Daemon, §3.7) und „Execute“ (nur bei `actionPolicy.enabled: true`, nie während eines Picks, Invariante 20). Es läuft
+  höchstens eine Aktion gleichzeitig; „Cancel action“ bricht den Aufruf per `$/cancelRequest` ab (beim Warten geschieht dann nichts,
+  eine schon ausgelöste Aktion wird nicht rückgängig gemacht). Die Client-Frist ist die Wartezeit + 5 s (bei `type` zusätzlich 5 ms je Textzeichen, wie in Python). Das Ziel eines Laufs steht
+  beim Start fest (ein Auswahl- oder Editorwechsel ändert es nicht; das Ergebnis nennt es, ggf. mit „no longer selected“).
+- Ohne Capability `actions` ausgeblendet; mit `actionPolicy.enabled: false` klarer Status „Read-only daemon“ mit dem Startbefehl
+  (`uix daemon --allow-actions --allow-process <app.exe> --replace`), Execute ausgegraut mit Grund; freigeschaltet „Actions enabled for
+  A.exe, B.exe · modes … · techs … · sensitive input …“. Die Fußzeile zeigt „Actions read-only/enabled“.
+- Das Ergebnis zeigt den Plan (Modus, Methode), die Prüfungen als Liste, die Wartezeit, bei `dryRun` die Policy („allowed“ bzw. der
+  Grund mit Hinweis), sonst `verified`/`dispatched` und die Warnungen; Fehler mit Code, Grund, Details aus `ActionErrorData`
+  (`count`, `waitedMs`, `unmet`, `partial`, Treffer) und Handlungshinweis (z. B. `occluded` – „maybe the Inspector itself: move it
+  aside“). „Highlight target“ markiert das aufgelöste Element.
+- **Text (Invariante 19):** Das Textfeld ist standardmäßig maskiert (`type="password"`, „Sensitive“ erzwingt die Maske); der Text
+  erscheint nur dort – nie in Ergebnis, Fehler, Statusleiste oder Logs. Enthielte eine Meldung ihn doch, ersetzt das Frontend ihn durch
+  `<redacted N chars>`.
 
 ## 12. Akzeptanzkriterien Phase 4
 - **AK-G1 Default-Deny (S19):** Ein Daemon ohne `--allow-actions` beantwortet jede echte Aktion mit `ActionsDisabled`; `dryRun`
@@ -627,6 +642,14 @@ Alle Slices S19–S23 (mit S21a/S21b) umgesetzt, AK-G1 … AK-T3 automatisiert a
 pro Slice nach Ankündigung); Unit-, Contract-, Desktop- und CLI-Tests grün; rein visuelle bzw. umgebungsabhängige Prüfungen (UIPI mit
 einer erhöhten App, Multi-Monitor/DPI für Hardware-Klicks) in `docs/manual-tests.md`; SPEC-PHASE4, ARCHITECTURE und CLAUDE.md entsprechen
 dem Code.
+
+**Stand (2026-12-04, nach S23):** erfüllt bis auf den gesammelten manuellen Endtest. Alle Slices S19–S23 umgesetzt; AK-G1, AK-G3,
+AK-W1, AK-U1, AK-C4, AK-MS2, AK-J3, AK-P3, AK-MC1, AK-I1 automatisiert (Unit/Contract, Desktop, CLI, Python, MCP, Inspector); AK-G2 mit
+Fakes automatisiert, echtes UIPI manuell (S19-01); AK-H1 als `Category=Input`-Tests (nur mit `UIX_TEST_INPUT=1`, Abbruch durch
+physische Eingabe gegen den Fake-Hook) plus manuell S20-02/S20-03; AK-T3: kompletter Lauf grün (1369 Unit/Contract inkl. Python,
+298 Web, 287 Desktop/CLI mit 4 übersprungenen `Input`-Tests), NFRs aus §13 als Tests (`ActionRpcTests.NFR_…`,
+`HardwareExecutorTests.NFR_…`; ohne Freischaltung keine Ausführer und keine Eingabe-Hooks). Die Cross-Tech-Akzeptanz (F22) läuft über
+die Desktop-Tests pro Treiber (CLI: CDP, MSAA, Java; Python: UIA, MSAA); die Inspector-Leiste ist tech-neutral.
 
 ## 16. Offene Fragen
 - ~~Vordergrund für Hardware-Tastatur und Moduswahl bei modalen Dialogen~~ – nach den Probes P1–P5 (`docs/ARCHITECTURE.md` §15.1)

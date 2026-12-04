@@ -5,6 +5,7 @@ import type { Workspace } from './inspector/workspace.ts';
 import { DetailsPane } from './ui/DetailsPane.tsx';
 import { StatusBar } from './ui/StatusBar.tsx';
 import { driverStatusesOf } from './inspector/drivers.ts';
+import { describePolicy } from './actions/actionText.ts';
 import { Chips, DriverStatusList, StatusPanel } from './ui/StatusPanel.tsx';
 import { Toolbar } from './ui/Toolbar.tsx';
 import { TreePane } from './ui/TreePane.tsx';
@@ -55,6 +56,14 @@ export function App({ manager, workspace }: { manager: ConnectionManager; worksp
                 <DriverStatusList statuses={driverStatusesOf(state.hello)} />
                 <span className="muted">Capabilities</span>
                 <Chips items={state.hello.capabilities} />
+                {state.hello.capabilities.includes('actions') && (
+                  <>
+                    <span className="muted">Actions</span>
+                    <span className={`badge ${state.hello.actionPolicy?.enabled === true ? 'badge-danger' : 'badge-ok'}`} title={describePolicy(state.hello.actionPolicy).detail}>
+                      {state.hello.actionPolicy?.enabled === true ? 'enabled' : 'read-only'}
+                    </span>
+                  </>
+                )}
               </footer>
             </div>
           </main>

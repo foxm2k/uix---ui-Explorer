@@ -1095,3 +1095,93 @@ div.anchor-outcome.error-text {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+
+/* ---------- test action (S23) ---------- */
+.badge-danger {
+  background: var(--error-bg);
+  color: var(--error-text);
+}
+
+.icon-button.danger {
+  border-color: var(--error-text);
+  color: var(--error-text);
+}
+
+.action-policy {
+  margin: 0 0 6px;
+}
+
+.action-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 0 6px;
+  padding: 0;
+  border: none;
+}
+
+.action-form input[type='text'],
+.action-form input[type='password'],
+.action-form input[type='number'] {
+  font: inherit;
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.timeout-input {
+  width: 80px;
+}
+
+.action-text {
+  flex: 1 1 200px;
+  min-width: 140px;
+}
+
+.action-outcome {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--code-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.action-outcome[role='status'] {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.action-outcome p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.action-outcome.failed {
+  background: var(--error-bg);
+}
+
+.action-checks,
+.action-warnings,
+.action-matches {
+  margin: 2px 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+
+.action-checks li,
+.action-warnings li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.action-outcome > .icon-button {
+  align-self: flex-start;
+}

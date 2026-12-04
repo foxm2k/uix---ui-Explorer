@@ -110,6 +110,34 @@ public sealed class ActionRpcTests
         Assert.Equal("fake.exe", audit.GetProperty("target").GetProperty("process").GetString());
     }
 
+    /// <summary>
+    /// NFR SPEC-PHASE4 §13: the overhead of an action without waiting (guard, planning, flash request, audit, RPC round trip)
+    /// stays at most 30 ms (p95 over a warm connection; the fake executor returns at once).
+    /// </summary>
+    [Fact]
+    public async Task NFR_the_overhead_of_an_action_without_waiting_is_at_most_30_ms()
+    {
+        await using var daemon = new ActionHarness(ActionHarness.Allow("fake.exe"));
+        await using var client = await daemon.ConnectAsync();
+        var samples = new List<double>();
+        for (var i = 0; i < 45; i++)
+        {
+            var stopwatch = Stopwatch.StartNew();
+            var result = await client.InvokeAsync<ActionResult>(UixMethods.ActionInvoke, new InvokeParams { ElementId = "e:101", TimeoutMs = 0 }, Ct);
+            stopwatch.Stop();
+            Assert.True(result.Executed);
+            if (i >= 5)
+            {
+                samples.Add(stopwatch.Elapsed.TotalMilliseconds); // the first calls warm up JIT and the audit file
+            }
+        }
+
+        samples.Sort();
+        var p95 = samples[(int)Math.Ceiling(samples.Count * 0.95) - 1];
+        Assert.True(p95 <= 30, $"action overhead p95 {p95:0.0} ms (median {samples[samples.Count / 2]:0.0} ms)");
+        Assert.Equal(45, daemon.Driver.Executed.Count);
+    }
+
     [Fact]
     public async Task A_call_that_does_not_return_in_time_is_dispatched_with_TargetBusy()
     {
