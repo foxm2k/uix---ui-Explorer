@@ -67,7 +67,9 @@ internal sealed class EdgeSession : IDisposable
                 JsonSerializer.Serialize(new { partition = new { default_zoom_level = new { x = level } } }));
         }
 
-        var info = new ProcessStartInfo(EdgeExe!) { UseShellExecute = false };
+        // ShellExecute: Edge must not inherit the test host's output handles. Edge hands over to a new browser process, and a
+        // helper outside the killed tree (e.g. crashpad of the launcher) kept them open once, so `dotnet test` waited for hours.
+        var info = new ProcessStartInfo(EdgeExe!) { UseShellExecute = true };
         foreach (var argument in new[]
                  {
                      $"--user-data-dir={profile}", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check",

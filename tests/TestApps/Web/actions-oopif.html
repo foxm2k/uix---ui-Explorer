@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <title>Uix Actions OOPIF</title>
+  <style>body { margin: 3px; font: 14px "Segoe UI", sans-serif; }</style>
+</head>
+<body>
+  <!-- Cross-site frame of actions.html (out-of-process iframe): logs into the parent's #log. -->
+  <input id="oop-in" aria-label="Fremd Eingabe">
+  <button type="button" id="oop-btn">Fremd-Frame</button>
+  <script>
+    const log = text => parent.postMessage({ uixLog: text }, '*');
+    const field = document.getElementById('oop-in');
+    field.addEventListener('input', () => log(`input oop-in=${field.value}`));
+    document.getElementById('oop-btn').addEventListener('click', e => log(`click oop-btn${e.ctrlKey ? ' ctrl' : ''}`));
+  </script>
+</body>
+</html>

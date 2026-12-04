@@ -29,10 +29,17 @@ public sealed class CdpErrorException(int code, string message) : Exception(mess
 public sealed class CdpConnectionClosedException(string message, Exception? inner = null) : Exception(message, inner);
 
 /// <summary>
+/// The session still has an unanswered command from earlier (page hung), so this command was <b>not sent</b>. A
+/// <see cref="TimeoutException"/> for every reader; the action executor needs the difference to "sent, but no answer in time".
+/// </summary>
+public sealed class CdpSessionHungException(string message) : TimeoutException(message);
+
+/// <summary>
 /// JSON-RPC over one DevTools WebSocket (ARCHITECTURE §6.4): all sessions of a browser in flat mode on one connection, async
 /// I/O only. Every command has its own timeout (default 2 s, SPEC-PHASE3 §6); when a command of a session times out, the session
 /// counts as hung and further commands to it fail at once with <see cref="TimeoutException"/> until it answers again – a hung
-/// renderer blocks only its own page. Only allowlisted methods leave this class (<see cref="CdpMethods.EnsureAllowed"/>).
+/// renderer blocks only its own page. Only allowlisted methods leave this class (<see cref="CdpMethods.EnsureAllowed"/>); action-tier
+/// methods only with a live <see cref="CdpActionGrant"/> for their session (SPEC-PHASE4 §6.2).
 /// </summary>
 public sealed class CdpConnection : IAsyncDisposable
 {
@@ -67,14 +74,18 @@ public sealed class CdpConnection : IAsyncDisposable
     public TimeSpan CommandTimeout => _timeout;
 
     /// <summary>Sends a command and returns its <c>result</c>.</summary>
-    /// <exception cref="CdpForbiddenException">Not on the allowlist (never sent).</exception>
+    /// <param name="grant">Required for action-tier methods (<see cref="CdpMethods.ActionAllowed"/>); never for reads.</param>
+    /// <param name="timeout">Overrides the command timeout for this command (actions: the 1-s dispatch limit).</param>
+    /// <exception cref="CdpForbiddenException">Not on the allowlist, or an action without a valid grant (never sent).</exception>
     /// <exception cref="CdpErrorException">The endpoint returned an error.</exception>
-    /// <exception cref="TimeoutException">No answer within the command timeout, or the session is known to hang.</exception>
+    /// <exception cref="TimeoutException">No answer within the command timeout (the command was sent).</exception>
+    /// <exception cref="CdpSessionHungException">The session is known to hang (the command was not sent).</exception>
     /// <exception cref="CdpConnectionClosedException">The connection is closed.</exception>
-    public async Task<JsonElement> SendAsync(string method, JsonObject? parameters = null, string? sessionId = null, CancellationToken cancellationToken = default)
+    public async Task<JsonElement> SendAsync(
+        string method, JsonObject? parameters = null, string? sessionId = null, CancellationToken cancellationToken = default, CdpActionGrant? grant = null, TimeSpan? timeout = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(method);
-        CdpMethods.EnsureAllowed(method, parameters);
+        CdpMethods.EnsureAllowed(method, parameters, grant, sessionId);
         if (Volatile.Read(ref _closed) is { } closed)
         {
             throw new CdpConnectionClosedException("The DevTools connection is closed (browser gone?).", closed);
@@ -83,7 +94,7 @@ public sealed class CdpConnection : IAsyncDisposable
         var session = sessionId ?? BrowserSession;
         if (_hungSessions.ContainsKey(session))
         {
-            throw new TimeoutException($"The page does not respond (an earlier DevTools command is still pending after {_timeout.TotalSeconds:0.#} s).");
+            throw new CdpSessionHungException($"The page does not respond (an earlier DevTools command is still pending after {_timeout.TotalSeconds:0.#} s).");
         }
 
         var id = Interlocked.Increment(ref _nextId);
@@ -97,7 +108,9 @@ public sealed class CdpConnection : IAsyncDisposable
                 message["sessionId"] = sessionId;
             }
 
-            await _sendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            // An action command is not cancelled while it waits for the (short) send lock: once it got here, a cancellation can only
+            // hit the wait for its answer, so "cancelled" always means "sent" for actions (the executor relies on that).
+            await _sendLock.WaitAsync(grant is null ? cancellationToken : CancellationToken.None).ConfigureAwait(false);
             try
             {
                 // Never cancel a send: an aborted WebSocket send kills the connection of every page of the browser.
@@ -113,9 +126,10 @@ public sealed class CdpConnection : IAsyncDisposable
                 _sendLock.Release();
             }
 
+            var limit = timeout ?? _timeout;
             try
             {
-                return await pending.Completion.Task.WaitAsync(_timeout, cancellationToken).ConfigureAwait(false);
+                return await pending.Completion.Task.WaitAsync(limit, cancellationToken).ConfigureAwait(false);
             }
             catch (TimeoutException)
             {
@@ -128,7 +142,7 @@ public sealed class CdpConnection : IAsyncDisposable
                     _hungSessions.TryRemove(session, out _);
                 }
 
-                throw new TimeoutException($"DevTools command {method} did not answer within {_timeout.TotalSeconds:0.#} s (page hung?).");
+                throw new TimeoutException($"DevTools command {method} did not answer within {limit.TotalSeconds:0.#} s (page hung?).");
             }
         }
         finally
@@ -137,6 +151,46 @@ public sealed class CdpConnection : IAsyncDisposable
             {
                 _pending.TryRemove(id, out _);
             }
+        }
+    }
+
+    /// <summary>
+    /// Sends an action-tier command without waiting for its answer and even to a session that hangs (the renderer queues it): for
+    /// releasing what an earlier event pressed (a mouse button, a key) when that event did not return in time (CLAUDE.md
+    /// invariant 20: every pressed key is released). The late answer is dropped.
+    /// </summary>
+    /// <exception cref="CdpForbiddenException">Not an action-tier method or no valid grant (never sent).</exception>
+    public async Task PostAsync(string method, JsonObject? parameters, string sessionId, CdpActionGrant grant)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(method);
+        ArgumentNullException.ThrowIfNull(grant);
+        if (!CdpMethods.IsActionAllowed(method))
+        {
+            throw new CdpForbiddenException($"Only action-tier methods can be posted, not '{method}'.");
+        }
+
+        CdpMethods.EnsureAllowed(method, parameters, grant, sessionId);
+        if (Volatile.Read(ref _closed) is not null)
+        {
+            return;
+        }
+
+        var id = Interlocked.Increment(ref _nextId);
+        _pending[id] = new Pending { TimedOut = true }; // its answer only clears the entry (and the hung state of the session)
+        var message = new JsonObject { ["id"] = id, ["method"] = method, ["params"] = parameters ?? [], ["sessionId"] = sessionId };
+        await _sendLock.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        try
+        {
+            await _transport.SendAsync(message.ToJsonString(), CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _pending.TryRemove(id, out _);
+            Close(ex);
+        }
+        finally
+        {
+            _sendLock.Release();
         }
     }
 

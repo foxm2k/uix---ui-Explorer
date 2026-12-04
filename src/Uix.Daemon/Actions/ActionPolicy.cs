@@ -99,8 +99,11 @@ public sealed record ActionPolicy
 
     public bool Flash { get; init; } = true;
 
-    /// <summary>CDP only: URL prefixes of the documents actions may target; empty = all pages of an allowed browser.</summary>
+    /// <summary>CDP only: URL prefixes of the documents actions may target (<see cref="OriginPrefix"/>); empty = all pages of an allowed browser.</summary>
     public IReadOnlyList<string> AllowedOrigins { get; init; } = [];
+
+    /// <summary>Whether a document URL lies within one of <see cref="AllowedOrigins"/> (structural match, never a raw prefix).</summary>
+    public bool AllowsOrigin(string? url) => AllowedOrigins.Any(prefix => OriginPrefix.TryParse(prefix)?.Matches(url) == true);
 
     public ActionAuditOptions Audit { get; init; } = new();
 
@@ -391,9 +394,14 @@ public static class ActionPolicyLoader
     {
         foreach (var origin in origins)
         {
-            if (!origin.Contains("://", StringComparison.Ordinal))
+            try
             {
-                throw new ActionPolicyException($"{key}: '{origin}' is not a URL prefix (e.g. 'http://127.0.0.1:' or 'https://intranet.example/').");
+                OriginPrefix.Parse(origin);
+            }
+            catch (FormatException ex)
+            {
+                throw new ActionPolicyException(
+                    $"{key}: '{origin}' {ex.Message} (expected a URL prefix such as 'http://127.0.0.1:' for any port or 'https://intranet.example/').");
             }
         }
 

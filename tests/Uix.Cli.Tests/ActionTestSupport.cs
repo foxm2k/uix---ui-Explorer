@@ -4,6 +4,8 @@ using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
 using Uix.Client;
+using Uix.Platform.Windows;
+using Uix.Platform.Windows.Input;
 using Uix.Tests.Shared;
 
 namespace Uix.Cli.Tests;
@@ -44,12 +46,22 @@ internal sealed class ActionDaemon : IDisposable
     }
 
     /// <summary>A daemon that can never send hardware input (<c>--no-hardware</c>): semantic actions and dry runs only.</summary>
-    public static Task<ActionDaemon> StartAsync(string directory, params string[] options) => StartCoreAsync(directory, ["--no-hardware", .. options]);
+    public static Task<ActionDaemon> StartAsync(string directory, params string[] options) =>
+        StartCoreAsync(directory, [WpfProcess, WinFormsProcess], ["--no-hardware", .. options]);
 
     /// <summary>A daemon that may use <c>SendInput</c>: only for hardware dry runs and the <c>UIX_TEST_INPUT=1</c> tests.</summary>
-    public static Task<ActionDaemon> StartWithHardwareAsync(string directory, params string[] options) => StartCoreAsync(directory, options);
+    public static Task<ActionDaemon> StartWithHardwareAsync(string directory, params string[] options) =>
+        StartCoreAsync(directory, [WpfProcess, WinFormsProcess], options);
 
-    private static async Task<ActionDaemon> StartCoreAsync(string directory, string[] options)
+    /// <summary>
+    /// A daemon for CDP actions on the private test Edge (S21a): <c>msedge.exe</c> is on the allowlist, so the policy file must confine
+    /// it to the test server's origins (<c>allowedOrigins</c>), <c>techs: ["cdp"]</c> and <c>modes: ["semantic"]</c>; no hardware input.
+    /// Selectors must be anchored at the test page's window. Never use it without such a policy (the user's Edge is msedge.exe too).
+    /// </summary>
+    public static Task<ActionDaemon> StartForTestBrowserAsync(string directory, string policyFile, params string[] options) =>
+        StartCoreAsync(directory, ["msedge.exe"], ["--no-hardware", "--policy", policyFile, .. options]);
+
+    private static async Task<ActionDaemon> StartCoreAsync(string directory, string[] processes, string[] options)
     {
         var pipe = $"uix.test.{Guid.NewGuid():N}";
         var audit = Path.Combine(directory, $"actions-{Guid.NewGuid():N}.log");
@@ -63,8 +75,8 @@ internal sealed class ActionDaemon : IDisposable
         foreach (var arg in new[]
                  {
                      "daemon", "--pipe", pipe, "--exit-with", Environment.ProcessId.ToString(CultureInfo.InvariantCulture),
-                     "--allow-actions", "--allow-process", WpfProcess, "--allow-process", WinFormsProcess, "--audit-log", audit,
-                 }.Concat(options))
+                     "--allow-actions", "--audit-log", audit,
+                 }.Concat(processes.SelectMany(p => new[] { "--allow-process", p })).Concat(options))
         {
             start.ArgumentList.Add(arg);
         }
@@ -164,4 +176,53 @@ internal sealed class ActionLogFile(string path)
 
     public Task WaitForAsync(string line, TimeSpan? timeout = null) =>
         Wait.UntilAsync(() => Lines().Contains(line), timeout ?? TimeSpan.FromSeconds(5), $"action log line '{line}' (log: {string.Join(" | ", Lines())})");
+}
+
+/// <summary>Cursor and foreground, plus a hook-based watch for physical input that would invalidate the comparison.</summary>
+internal sealed class DesktopGuard : IAsyncDisposable
+{
+    private readonly Win32UiThread _ui;
+    private readonly UserInputWatch _watch;
+
+    private DesktopGuard(Win32UiThread ui, UserInputWatch watch)
+    {
+        _ui = ui;
+        _watch = watch;
+    }
+
+    public static async Task<DesktopGuard> StartAsync()
+    {
+        var ui = await Win32UiThread.StartAsync("Uix.Test.Guard");
+        return new DesktopGuard(ui, await UserInputWatch.StartAsync(ui));
+    }
+
+    public (ScreenPoint Cursor, nint Foreground, int Inputs) Snapshot() =>
+        (ForegroundControl.CursorPosition(), ForegroundControl.ForegroundWindow(), _watch.Count);
+
+    /// <param name="target">The target's process: Windows may bring its window to the front after a UIA pattern call (S20).</param>
+    /// <param name="strict">The foreground must not change at all (CDP: page events never activate a window).</param>
+    public void AssertUnchanged((ScreenPoint Cursor, nint Foreground, int Inputs) before, string method, int target, bool strict = false)
+    {
+        var after = Snapshot();
+        if (after.Inputs != before.Inputs)
+        {
+            TestContext.Current.SendDiagnosticMessage($"{method}: physical input during the action, cursor/foreground not compared");
+            return;
+        }
+
+        Assert.True(before.Cursor == after.Cursor, $"{method} moved the cursor from {before.Cursor} to {after.Cursor}");
+        if (before.Foreground != after.Foreground)
+        {
+            Assert.False(strict, $"{method} changed the foreground window");
+            var now = ForegroundControl.ForegroundProcessId();
+            Assert.True(now == target, $"{method} brought another application to the front (pid {now})");
+            TestContext.Current.SendDiagnosticMessage($"{method}: Windows activated the target's own window after the UIA call");
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _watch.DisposeAsync();
+        _ui.Dispose();
+    }
 }

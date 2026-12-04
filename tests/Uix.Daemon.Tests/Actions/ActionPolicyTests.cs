@@ -89,6 +89,7 @@ public sealed partial class ActionPolicyTests : IDisposable
     [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"defaultTimeoutMs":70000}}""", "0 to 60000")]
     [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"flash":"no"}}""", "true or false")]
     [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"allowedOrigins":["intranet"]}}""", "URL prefix")]
+    [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"allowedOrigins":["http://u@intranet.example/"]}}""", "user info")]
     [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"audit":{"rotate":true}}}""", "unknown key 'rotate'")]
     [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"audit":{"keep":0}}}""", "1 to 100")]
     [InlineData("""{"actions":[]}""", "expected an object")]

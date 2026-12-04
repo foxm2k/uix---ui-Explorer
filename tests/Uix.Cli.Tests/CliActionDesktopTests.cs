@@ -1,7 +1,5 @@
 using System.Diagnostics;
 using Uix.Client;
-using Uix.Platform.Windows;
-using Uix.Platform.Windows.Input;
 using Uix.Protocol;
 using Uix.Protocol.Dtos;
 using Uix.Tests.Shared;
@@ -348,50 +346,4 @@ public sealed class CliActionDesktopTests : IDisposable
     }
 
     private static string Json(string value) => System.Text.Json.JsonSerializer.Serialize(value);
-
-    /// <summary>Cursor and foreground, plus a hook-based watch for physical input that would invalidate the comparison.</summary>
-    private sealed class DesktopGuard : IAsyncDisposable
-    {
-        private readonly Win32UiThread _ui;
-        private readonly UserInputWatch _watch;
-
-        private DesktopGuard(Win32UiThread ui, UserInputWatch watch)
-        {
-            _ui = ui;
-            _watch = watch;
-        }
-
-        public static async Task<DesktopGuard> StartAsync()
-        {
-            var ui = await Win32UiThread.StartAsync("Uix.Test.Guard");
-            return new DesktopGuard(ui, await UserInputWatch.StartAsync(ui));
-        }
-
-        public (ScreenPoint Cursor, nint Foreground, int Inputs) Snapshot() =>
-            (ForegroundControl.CursorPosition(), ForegroundControl.ForegroundWindow(), _watch.Count);
-
-        public void AssertUnchanged((ScreenPoint Cursor, nint Foreground, int Inputs) before, string method, int target)
-        {
-            var after = Snapshot();
-            if (after.Inputs != before.Inputs)
-            {
-                TestContext.Current.SendDiagnosticMessage($"{method}: physical input during the action, cursor/foreground not compared");
-                return;
-            }
-
-            Assert.True(before.Cursor == after.Cursor, $"{method} moved the cursor from {before.Cursor} to {after.Cursor}");
-            if (before.Foreground != after.Foreground)
-            {
-                var now = ForegroundControl.ForegroundProcessId();
-                Assert.True(now == target, $"{method} brought another application to the front (pid {now})");
-                TestContext.Current.SendDiagnosticMessage($"{method}: Windows activated the target's own window after the UIA call");
-            }
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            await _watch.DisposeAsync();
-            _ui.Dispose();
-        }
-    }
 }

@@ -225,8 +225,9 @@ public sealed class ActionService : IDisposable
                 _flash.Flash(bounds, $"uix \u00b7 {ActionPlanner.Name(request.Kind)}");
             }
 
-            // Exactly one dispatch; no retry and no mode change after it (invariant 17).
-            var execution = await executor.ExecuteAsync(wait.Node, request, planned, cancellationToken).ConfigureAwait(false);
+            // Exactly one dispatch; no retry and no mode change after it (invariant 17). The executor learns whether the guard treated
+            // the target as sensitive: a target that turns sensitive only now is refused there (nothing typed, invariant 19).
+            var execution = await executor.ExecuteAsync(wait.Node, request with { Sensitive = sensitivity.Value }, planned, cancellationToken).ConfigureAwait(false);
             activation = execution.Activation;
             var warnings = new List<string>(execution.Warnings ?? []);
             if (execution.Dispatched && !warnings.Contains("TargetBusy"))

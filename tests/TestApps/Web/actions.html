@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <title>Uix Web Actions</title>
+  <style>
+    body { margin: 8px; font: 15px/1.3 "Segoe UI", sans-serif; }
+    .row { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
+    #cover-box { position: relative; width: 160px; height: 34px; }
+    #covered { position: absolute; left: 0; top: 0; width: 140px; height: 30px; }
+    #overlay { position: absolute; left: 0; top: 0; width: 160px; height: 34px; background: rgba(200, 60, 60, 0.4); }
+    #ce { border: 1px solid #888; min-width: 140px; min-height: 22px; padding: 2px; }
+    iframe { width: 340px; height: 78px; border: 2px solid #36c; margin: 2px; }
+    #log { font-size: 12px; max-height: 120px; overflow: auto; border: 1px solid #ccc; margin: 4px 0; }
+    #filler { height: 1500px; }
+  </style>
+</head>
+<body>
+  <!-- Uix Web TestApp, action page (S21a): every action ends up in #log; secrets only as their length. -->
+  <h1 id="title">Uix Web Actions</h1>
+  <div class="row">
+    <button type="button" id="go">Go</button>
+    <button type="button" id="arm">Scharf</button>
+    <button type="button" id="delayed" disabled>Verzögert</button>
+    <button type="button" id="off" disabled>Aus</button>
+    <button type="button" id="freeze">Einfrieren</button>
+    <div id="cover-box"><button type="button" id="covered">Verdeckt</button><div id="overlay"></div></div>
+  </div>
+  <div class="row">
+    <input id="name" type="text" value="alt" aria-label="Name">
+    <input id="pw" type="password" aria-label="Passwort">
+    <input id="otp" autocomplete="one-time-code" aria-label="Code">
+    <input id="ro" readonly value="fix" aria-label="Nur lesen">
+    <textarea id="notes" rows="2" cols="16" aria-label="Notizen"></textarea>
+    <div id="ce" contenteditable="true" aria-label="Editierbar">x</div>
+  </div>
+  <div class="row">
+    <select id="color" aria-label="Farbe">
+      <option value="rot">rot</option>
+      <option value="gruen" selected>grün</option>
+      <option value="lila" disabled>lila</option>
+      <option value="blau">blau</option>
+    </select>
+    <select id="multi" multiple size="3" aria-label="Mehrfach">
+      <option id="multi-a" value="a" selected>a</option>
+      <option id="multi-b" value="b">b</option>
+      <option id="multi-c" value="c">c</option>
+    </select>
+    <div id="open-host"></div>
+    <div id="closed-host"></div>
+  </div>
+  <div class="row">
+    <iframe id="same-frame" src="/actions-frame.html" title="Gleicher Ursprung"></iframe>
+    <iframe id="oop-frame" src="{{OTHER_ORIGIN}}/actions-oopif.html" title="Fremder Ursprung"></iframe>
+  </div>
+  <ol id="log"></ol>
+  <div id="filler"></div>
+  <button type="button" id="far">Weit unten</button>
+  <script>
+    const logList = document.getElementById('log');
+    function log(text) {
+      const li = document.createElement('li');
+      li.textContent = text;
+      logList.appendChild(li);
+      logList.scrollTop = logList.scrollHeight;
+    }
+    window.addEventListener('message', e => { if (e.data && typeof e.data.uixLog === 'string') { log(e.data.uixLog); } });
+
+    function mods(e) {
+      return ['ctrl', 'shift', 'alt'].filter(m => e[m + 'Key']).map(m => ' ' + m).join('');
+    }
+    function watchButton(button, name) {
+      button.addEventListener('click', e => log(`click ${name}${e.detail > 1 ? ' x' + e.detail : ''}${mods(e)}`));
+      button.addEventListener('dblclick', e => log(`dblclick ${name}`));
+      button.addEventListener('contextmenu', e => { e.preventDefault(); log(`contextmenu ${name}${mods(e)}`); });
+    }
+    function watchField(field, name, secret) {
+      field.addEventListener('input', () => {
+        const value = field.isContentEditable ? field.textContent : field.value;
+        log(secret ? `input ${name} len=${value.length}` : `input ${name}=${value}`);
+      });
+      field.addEventListener('focus', () => log(`focus ${name}`));
+      field.addEventListener('keydown', e => { if (e.key.length > 1 && e.key !== 'Control' && e.key !== 'Shift' && e.key !== 'Alt') { log(`key ${name} ${e.key}${mods(e)}`); } });
+    }
+
+    for (const id of ['go', 'arm', 'delayed', 'off', 'freeze', 'covered', 'far']) { watchButton(document.getElementById(id), id); }
+    for (const id of ['name', 'otp', 'ro', 'notes', 'ce']) { watchField(document.getElementById(id), id, id === 'otp'); }
+    watchField(document.getElementById('pw'), 'pw', true);
+
+    document.getElementById('arm').addEventListener('click', () => setTimeout(() => { document.getElementById('delayed').disabled = false; log('delayed enabled'); }, 800));
+    document.getElementById('freeze').addEventListener('click', () => { const end = Date.now() + 2500; while (Date.now() < end) { } log('freeze done'); });
+    document.getElementById('overlay').addEventListener('click', () => log('click overlay'));
+
+    for (const id of ['color', 'multi']) {
+      const select = document.getElementById(id);
+      select.addEventListener('input', () => log(`input ${id}`));
+      select.addEventListener('change', () => log(`change ${id}=${[...select.selectedOptions].map(o => o.value).join(',')}`));
+      select.addEventListener('focus', () => log(`focus ${id}`));
+    }
+
+    const open = document.getElementById('open-host').attachShadow({ mode: 'open' });
+    open.innerHTML = '<input id="sh-in" aria-label="Offen Eingabe"><button type="button" id="sh-open-btn">Offen</button>';
+    watchField(open.getElementById('sh-in'), 'sh-in', false);
+    watchButton(open.getElementById('sh-open-btn'), 'sh-open-btn');
+
+    const closed = document.getElementById('closed-host').attachShadow({ mode: 'closed' });
+    closed.innerHTML = '<input data-testid="sh-closed-in" aria-label="Zu Eingabe"><button type="button" data-testid="sh-closed-btn">Zu</button>';
+    watchField(closed.querySelector('input'), 'sh-closed-in', false);
+    watchButton(closed.querySelector('button'), 'sh-closed-btn');
+  </script>
+</body>
+</html>

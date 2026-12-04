@@ -1,5 +1,6 @@
 using Uix.Core.Actions;
 using Uix.Core.Drivers;
+using Uix.Driver.Cdp;
 using Uix.Protocol;
 
 namespace Uix.Daemon.Actions;
@@ -240,8 +241,25 @@ public sealed class ActionGuard(ActionPolicy policy, IActionPlatform? platform, 
             return Denied("techNotAllowed", $"The policy does not allow actions through the '{tech}' driver (allowed: {string.Join(", ", Policy.Techs)}).", relevant.ImageName);
         }
 
+        // 7: allowedOrigins (cdp only, SPEC-PHASE4 §3.3): the page and the element's own document (an iframe of another site
+        // counts as well). Without URLs a cdp target is refused; other drivers have none and are not affected.
+        if (Policy.AllowedOrigins.Count > 0 && string.Equals(tech, CdpDriver.TechName, StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var url in new[] { state.PageUrl, state.DocumentUrl }.Distinct())
+            {
+                if (!Policy.AllowsOrigin(url))
+                {
+                    return Denied("originNotAllowed",
+                        $"The document {(url is null ? "(unknown URL)" : $"'{Shorten(url)}'")} is outside the policy's allowedOrigins ({string.Join(", ", Policy.AllowedOrigins)}).",
+                        relevant.ImageName);
+                }
+            }
+        }
+
         return null;
     }
+
+    private static string Shorten(string url) => url.Length > 120 ? url[..120] + "…" : url;
 
     /// <summary>Step 8: secrets.</summary>
     public GuardVerdict? CheckSensitive(ActionRequest request, ActionTargetState state, TargetProcesses processes)

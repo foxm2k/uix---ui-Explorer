@@ -293,7 +293,7 @@ public sealed class HardwareExecutor : IActionExecutor
             var screen = owner._platform.VirtualScreen;
             if (editable && ActionabilityRules.IsVisible(state, screen) && state.Bounds is { } bounds &&
                 ActionabilityRules.ClickPoint(bounds, null) is { } inside &&
-                await driver.ReceivesEventsAsync(node, state, inside, cancellationToken).ConfigureAwait(false))
+                await driver.ReceivesEventsAsync(node, state, inside, ActionMode.Hardware, cancellationToken).ConfigureAwait(false))
             {
                 // Like every pointer batch: stable, visible and reachable right before the click (invariant 20).
                 var point = await CheckedClickPointAsync(state, null).ConfigureAwait(false);
@@ -352,7 +352,7 @@ public sealed class HardwareExecutor : IActionExecutor
 
             var point = ActionabilityRules.ClickPoint(bounds, offset)
                 ?? throw new ActionNotActionableException("unsupported", "The offset lies outside the element.", TimeSpan.Zero, 1);
-            if (!await driver.ReceivesEventsAsync(node, again, point, cancellationToken).ConfigureAwait(false))
+            if (!await driver.ReceivesEventsAsync(node, again, point, ActionMode.Hardware, cancellationToken).ConfigureAwait(false))
             {
                 throw new ActionNotActionableException("occluded", "Another element or window covers the click point; nothing was clicked.", TimeSpan.Zero, 1);
             }

@@ -21,7 +21,7 @@ public sealed class UiaActionableDriver(UiaDriver driver, TimeSpan? callTimeout 
         return StateFor(facts, request);
     }
 
-    public async ValueTask<bool> ReceivesEventsAsync(INode node, ActionTargetState state, ActionPoint point, CancellationToken cancellationToken)
+    public async ValueTask<bool> ReceivesEventsAsync(INode node, ActionTargetState state, ActionPoint point, ActionMode mode, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(state);
 

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <title>Uix Actions Frame</title>
+  <style>body { margin: 3px; font: 14px "Segoe UI", sans-serif; }</style>
+</head>
+<body>
+  <!-- Same-origin frame of actions.html: logs into the parent's #log. -->
+  <input id="frame-in" aria-label="Frame Eingabe">
+  <button type="button" id="frame-btn">Im Frame</button>
+  <script>
+    const log = text => parent.postMessage({ uixLog: text }, '*');
+    const field = document.getElementById('frame-in');
+    field.addEventListener('input', () => log(`input frame-in=${field.value}`));
+    document.getElementById('frame-btn').addEventListener('click', () => log('click frame-btn'));
+  </script>
+</body>
+</html>

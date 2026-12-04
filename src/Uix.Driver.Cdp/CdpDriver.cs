@@ -437,8 +437,19 @@ public sealed class CdpDriver : IDriver, IAsyncDisposable
         return new FindResult(candidates.Select(c => (INode)CdpNode.Of(snapshot, c)).ToArray(), snapshot.Skipped, containers);
     }
 
+    /// <summary>The machine (windows, processes) as the driver sees it.</summary>
+    internal ICdpHost Host => _host;
+
     /// <summary>Browser, page snapshot and DOM node of a handle; <see cref="ElementStaleException"/> if any of them is gone.</summary>
-    private async Task<(CdpBrowser Browser, PageSnapshot Snapshot, DomNode Node)> ResolveAsync(CdpHandle handle, bool fresh, CancellationToken cancellationToken)
+    private Task<(CdpBrowser Browser, PageSnapshot Snapshot, DomNode Node)> ResolveAsync(CdpHandle handle, bool fresh, CancellationToken cancellationToken) =>
+        ResolveAsync(handle, fresh ? CdpBrowser.FreshLifetime : CdpBrowser.SnapshotLifetime, cancellationToken);
+
+    /// <summary>
+    /// Browser, page snapshot (at most <paramref name="maxAge"/> old; <see cref="TimeSpan.Zero"/> = a new capture) and DOM node of a
+    /// handle, for actions (S21a). <see cref="ElementStaleException"/> if the browser, the page or the node is gone or the page
+    /// navigated (other <c>loaderId</c>); a hung page stays a <see cref="TimeoutException"/>.
+    /// </summary>
+    internal async Task<(CdpBrowser Browser, PageSnapshot Snapshot, DomNode Node)> ResolveAsync(CdpHandle handle, TimeSpan maxAge, CancellationToken cancellationToken)
     {
         if (!_browsers.TryGetValue(handle.EndpointKey, out var task) || !task.IsCompletedSuccessfully || task.Result.IsClosed)
         {
@@ -453,8 +464,7 @@ public sealed class CdpDriver : IDriver, IAsyncDisposable
             // First the cached snapshot (fresh: at most 100 ms old), then once a new capture.
             for (var attempt = 0; attempt < 2; attempt++)
             {
-                var maxAge = attempt > 0 ? TimeSpan.Zero : fresh ? CdpBrowser.FreshLifetime : CdpBrowser.SnapshotLifetime;
-                var snapshot = await browser.SnapshotAsync(page, maxAge, cancellationToken).ConfigureAwait(false);
+                var snapshot = await browser.SnapshotAsync(page, attempt > 0 ? TimeSpan.Zero : maxAge, cancellationToken).ConfigureAwait(false);
                 var dom = handle.IsEntryRoot ? snapshot.Document : snapshot.Find(handle.TargetId!, handle.BackendNodeId);
 
                 // The same backend id in another document of the target (navigated) is another element.
@@ -477,7 +487,7 @@ public sealed class CdpDriver : IDriver, IAsyncDisposable
     }
 
     /// <summary>Failures that mean "the browser, page or answer is not usable" (not a bug of Uix, not a timeout, not a cancellation).</summary>
-    private static bool IsBrowserFailure(Exception ex) =>
+    internal static bool IsBrowserFailure(Exception ex) =>
         ex is CdpConnectionClosedException or CdpErrorException or JsonException or KeyNotFoundException or IndexOutOfRangeException or FormatException ||
         (ex is InvalidOperationException && ex is not CdpForbiddenException && ex is not ObjectDisposedException);
 

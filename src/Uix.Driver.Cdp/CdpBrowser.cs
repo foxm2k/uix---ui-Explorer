@@ -75,6 +75,101 @@ public sealed class CdpBrowser : ICdpSender, IAsyncDisposable
     public Task<JsonElement> SendAsync(string method, JsonObject? parameters, string? sessionId, CancellationToken cancellationToken) =>
         _connection.SendAsync(method, parameters, sessionId, cancellationToken);
 
+    /// <summary>An action-tier command under a grant for this browser (SPEC-PHASE4 §6.2).</summary>
+    /// <param name="timeout">The command's own limit (dispatching events: 1 s, then the action counts as dispatched).</param>
+    public Task<JsonElement> SendActionAsync(CdpActionGrant grant, string method, JsonObject? parameters, string sessionId, CancellationToken cancellationToken, TimeSpan? timeout = null)
+    {
+        EnsureOwn(grant);
+        return _connection.SendAsync(method, parameters, sessionId, cancellationToken, grant, timeout);
+    }
+
+    /// <summary>An action-tier command that is not waited for, even to a hung session (releasing a pressed button or key).</summary>
+    public Task PostActionAsync(CdpActionGrant grant, string method, JsonObject? parameters, string sessionId)
+    {
+        EnsureOwn(grant);
+        return _connection.PostAsync(method, parameters, sessionId, grant);
+    }
+
+    /// <summary>A grant for the sessions of one page (its own and those of its out-of-process iframes, nested ones included).</summary>
+    internal CdpActionGrant Grant(string pageSession)
+    {
+        var sessions = new HashSet<string>(StringComparer.Ordinal) { pageSession };
+        var todo = new Stack<string>([pageSession]);
+        while (todo.Count > 0)
+        {
+            foreach (var child in ChildSessions(todo.Pop()).Values)
+            {
+                if (sessions.Add(child))
+                {
+                    todo.Push(child);
+                }
+            }
+        }
+
+        return new CdpActionGrant(Key, sessions);
+    }
+
+    /// <summary>
+    /// The accessibility states of one node (<c>Accessibility.getPartialAXTree</c>, read tier): <c>disabled</c>, <c>readonly</c>,
+    /// <c>editable</c>, <c>focusable</c>, <c>focused</c>, … as found; empty if the node has no accessibility object.
+    /// </summary>
+    public async Task<AxStates> ReadAxStatesAsync(DomNode node, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        JsonElement result;
+        try
+        {
+            result = await SendAsync(CdpMethods.AccessibilityGetPartialAXTree,
+                new JsonObject { ["backendNodeId"] = node.BackendNodeId, ["fetchRelatives"] = false }, node.SessionId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (CdpErrorException)
+        {
+            return AxStates.None; // no accessibility object (or the node just went away; the next resolve tells)
+        }
+
+        if (!result.TryGetProperty("nodes", out var axNodes) || axNodes.ValueKind != JsonValueKind.Array || axNodes.GetArrayLength() == 0)
+        {
+            return AxStates.None;
+        }
+
+        var ax = axNodes.EnumerateArray().FirstOrDefault(a => a.TryGetProperty("backendDOMNodeId", out var id) && id.GetInt32() == node.BackendNodeId);
+        if (ax.ValueKind != JsonValueKind.Object)
+        {
+            ax = axNodes[0];
+        }
+
+        var states = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (ax.TryGetProperty("properties", out var properties) && properties.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var property in properties.EnumerateArray())
+            {
+                if (property.TryGetProperty("name", out var name) && name.GetString() is { } key &&
+                    property.TryGetProperty("value", out var value) && value.TryGetProperty("value", out var raw))
+                {
+                    states[key] = raw.ValueKind switch
+                    {
+                        JsonValueKind.True => "true",
+                        JsonValueKind.False => "false",
+                        JsonValueKind.String => raw.GetString() ?? "",
+                        _ => raw.GetRawText(),
+                    };
+                }
+            }
+        }
+
+        var ignored = ax.TryGetProperty("ignored", out var i) && i.ValueKind == JsonValueKind.True;
+        return new AxStates(states, ignored, AxValue(ax, "role"));
+    }
+
+    private void EnsureOwn(CdpActionGrant grant)
+    {
+        ArgumentNullException.ThrowIfNull(grant);
+        if (!string.Equals(grant.EndpointKey, Key, StringComparison.Ordinal))
+        {
+            throw new CdpForbiddenException("The action grant belongs to another browser.");
+        }
+    }
+
     public IReadOnlyDictionary<string, string> ChildSessions(string sessionId) =>
         _children.TryGetValue(sessionId, out var children) ? new Dictionary<string, string>(children) : new Dictionary<string, string>();
 
@@ -164,7 +259,10 @@ public sealed class CdpBrowser : ICdpSender, IAsyncDisposable
     /// The DOM node at a physical point of a visible page (<c>DOM.getNodeForLocation</c>, through out-of-process iframes);
     /// text nodes are lifted to their element. <c>null</c> if the snapshot does not know the node (refresh and retry).
     /// </summary>
-    public async Task<DomNode?> HitTestAsync(PageSnapshot snapshot, int x, int y, CancellationToken cancellationToken)
+    /// <param name="respectPointerEvents">
+    /// Skip elements with <c>pointer-events: none</c> like a real click does (actions: <c>receivesEvents</c>); the picker hit-tests them.
+    /// </param>
+    public async Task<DomNode?> HitTestAsync(PageSnapshot snapshot, int x, int y, CancellationToken cancellationToken, bool respectPointerEvents = false)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         if (snapshot.Metrics is not { Visible: true } metrics || snapshot.Page.Widget is not { } widget)
@@ -175,17 +273,20 @@ public sealed class CdpBrowser : ICdpSender, IAsyncDisposable
         var (cssX, cssY) = CdpGeometry.ToCss(x, y, metrics, widget.Viewport.X, widget.Viewport.Y);
         var session = await SessionAsync(snapshot.Page.TargetId, cancellationToken).ConfigureAwait(false);
         var target = snapshot.Page.TargetId;
+        var document = snapshot.Document;
         for (var depth = 0; depth < 8; depth++)
         {
+            // DOM.getNodeForLocation takes document coordinates: the viewport point plus the document's scroll offset (probe
+            // 2026-12-04, Edge 139: viewport coordinates of a scrolled page hit nothing or the wrong node).
             JsonElement hit;
             try
             {
                 hit = await SendAsync(CdpMethods.DomGetNodeForLocation, new JsonObject
                 {
-                    ["x"] = (int)Math.Floor(cssX),
-                    ["y"] = (int)Math.Floor(cssY),
+                    ["x"] = (int)Math.Floor(cssX + document.DocumentScroll.X),
+                    ["y"] = (int)Math.Floor(cssY + document.DocumentScroll.Y),
                     ["includeUserAgentShadowDOM"] = false,
-                    ["ignorePointerEventsNone"] = true,
+                    ["ignorePointerEventsNone"] = !respectPointerEvents,
                 }, session, cancellationToken).ConfigureAwait(false);
             }
             catch (CdpErrorException)
@@ -203,6 +304,7 @@ public sealed class CdpBrowser : ICdpSender, IAsyncDisposable
                 await OwnerContentAsync(session, node, cancellationToken).ConfigureAwait(false) is { } origin)
             {
                 (cssX, cssY, session, target) = (cssX - origin.X, cssY - origin.Y, child, frameId);
+                document = node.Children.FirstOrDefault(c => c.Kind == DomKind.Document && c.TargetId == frameId) ?? document;
                 continue;
             }
 
@@ -435,4 +537,16 @@ public sealed class CdpBrowser : ICdpSender, IAsyncDisposable
 
     private static string? AxValue(JsonElement ax, string property) =>
         ax.TryGetProperty(property, out var p) && p.TryGetProperty("value", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+}
+
+/// <summary>Accessibility states of a node (<c>Accessibility.getPartialAXTree</c> properties), as the action state needs them.</summary>
+/// <param name="Ignored">Chromium ignores the node for accessibility (e.g. <c>aria-hidden</c>); its states are then unknown.</param>
+public sealed record AxStates(IReadOnlyDictionary<string, string> Properties, bool Ignored = false, string? Role = null)
+{
+    public static AxStates None { get; } = new(new Dictionary<string, string>(), true);
+
+    /// <summary><c>true</c>/<c>false</c> for a boolean state; <c>null</c> if not reported.</summary>
+    public bool? Flag(string name) => Properties.TryGetValue(name, out var value) ? value == "true" : null;
+
+    public string? Value(string name) => Properties.GetValueOrDefault(name);
 }

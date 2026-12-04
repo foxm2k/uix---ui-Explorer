@@ -1,5 +1,5 @@
 # SPEC – Uix Phase 4 (Aktionen, Auto-Waiting, Sicherheitsmodell)
-Status: v0.5 · 2026-12-03 · Planung freigegeben, Probes P1–P5 eingearbeitet (D1 Vordergrund, D2 Moduswahl), S19 und S20 umgesetzt (AK-U1 präzisiert, §5.9/§6.1 an S20 angeglichen), S21 geteilt in S21a (CDP) und S21b (MSAA + Java), S21a–S23 offen · verbindlich für Phase 4, ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`
+Status: v0.6 · 2026-12-04 · Planung freigegeben, Probes P1–P5 eingearbeitet (D1 Vordergrund, D2 Moduswahl), S19, S20 und S21a umgesetzt (AK-U1 präzisiert, §5.9/§6.1 an S20 angeglichen, §6.2 an S21a), S21 geteilt in S21a (CDP) und S21b (MSAA + Java), S21b–S23 offen · verbindlich für Phase 4, ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`
 und `docs/SPEC-PHASE3.md`. Bei Widerspruch gilt für Phase-4-Themen dieses Dokument; alles, was hier nicht geändert wird, gilt unverändert
 aus den drei anderen.
 
@@ -86,8 +86,12 @@ Abschnitt):
 - **`techs`:** Treiber, für die Aktionen erlaubt sind (Default alle).
 - **`sensitiveInput`:** `"deny"` (Default) oder `"allow"` (§3.6).
 - **`allowedOrigins`** (nur `cdp`, optional): leer = alle Seiten des erlaubten Browser-Prozesses; sonst Präfixe der Dokument-URL
-  (`http://127.0.0.1:`, `https://intranet.example/`). Dokumentierte Grenze: Hardware-Aktionen auf UIA-Elemente in Chromium prüfen den
-  Origin nicht.
+  (`http://127.0.0.1:` = beliebiger Port, `http://127.0.0.1:5000/`, `https://intranet.example/` = Standardport). Verglichen wird
+  strukturell, nie als roher Textpräfix: Schema und Host exakt (ohne Groß-/Kleinschreibung), Port exakt bzw. Standardport, Pfad als
+  Präfix (mit Groß-/Kleinschreibung); URLs mit Benutzerinfo (`http://127.0.0.1:x@andere.example/`) passen nie, Einträge mit
+  Benutzerinfo, Query oder ungültigem Port lehnt der Start ab. **Beide** URLs müssen passen: die der Seite
+  (Top-Level-Dokument) und die des Dokuments, in dem das Element liegt (Frame, auch Out-of-Process-iframe). Dokumentierte Grenze:
+  Hardware-Aktionen auf UIA-Elemente in Chromium prüfen den Origin nicht.
 - **`audit`:** Pfad (Default `%LOCALAPPDATA%\Uix\logs\actions.log`), Rotation, `logText` (§3.6).
 - **CLI-Flags** (`--allow-process`, `--no-hardware`, `--allow-sensitive-input`, `--audit-log`, `--no-action-flash`) **ersetzen** den
   jeweiligen Wert aus der Datei. Unbekannte Schlüssel oder ungültige Werte → Start bricht mit Exit 2 ab (lieber kein Daemon als eine
@@ -196,7 +200,8 @@ auflösen (count == 1) → Prüfungen (§4.2) → [scrollIntoView] → stabil �
 - `visible` bei semantischem `invoke`/`select`/`focus` wird nicht verlangt (viele Frameworks führen Patterns auch an nicht sichtbaren
   Elementen aus); `scrollIntoView` wird trotzdem versucht, wenn das Element es unterstützt (nicht bei `dryRun`).
 - `stable` und `receivesEvents` gelten nur für Hardware-Pfade (bei CDP-semantischen Klicks `receivesEvents` über
-  `DOM.getNodeForLocation`).
+  `DOM.getNodeForLocation`, das Elemente mit `pointer-events: none` wie ein echter Klick überspringt). Ein CDP-`invoke` ist ein Klick
+  (§5.5) und braucht deshalb wie dieser `visible` und `receivesEvents`.
 - Mit `mode: auto` werden die Prüfungen des geplanten Modus verwendet (§5.8).
 
 ### 4.3 Zeitverhalten
@@ -239,7 +244,8 @@ ActionCheck  { name: string, passed: bool, detail?: string }
 ```
 - `mode` ist der tatsächlich gewählte (bei `auto` aufgelöst), `method` die konkrete Umsetzung (`uia.invoke`, `uia.toggle`,
   `uia.selectionItem`, `uia.expandCollapse`, `uia.legacyDefaultAction`, `uia.msaaDefaultAction`, `uia.setValue`, `uia.setFocus`, `sendInput.click`,
-  `sendInput.unicode`, `sendInput.keys`, `cdp.input`, `cdp.insertText`, `cdp.selectOption`, `msaa.doDefaultAction`, `msaa.select`,
+  `sendInput.unicode`, `sendInput.keys`, `cdp.input` (Maus- und Tastatur-Events: `click`, `invoke`, `sendKeys`), `cdp.insertText`,
+  `cdp.selectOption`, `cdp.focus`, `msaa.doDefaultAction`, `msaa.select`,
   `msaa.putValue`, `java.doAction`, `java.setText`, `java.select`, `java.requestFocus`).
 - `dispatched: true`: Die Aktion wurde ausgelöst, ihr Aufruf kehrte aber nicht innerhalb von 1 s zurück (z. B. weil sie einen
   modalen Dialog öffnet, §6). Das ist **kein** Fehler; `warnings` enthält `TargetBusy` (der Zielprozess ist per UIA bzw. – bei
@@ -400,8 +406,8 @@ Bei CDP gilt der Weg über `Input.*` als **semantisch** (keine OS-Maus, kein Vor
 
 ### 6.2 CDP (S21a)
 - **Zweistufige Allowlist** (Invariante 13): Die Lese-Allowlist aus SPEC-PHASE3 §6 bleibt unverändert. Zusätzlich gibt es eine
-  **Aktions-Stufe**, die eine Verbindung nur mit einer Freigabe (`CdpActionGrant`) nutzen darf; die Freigabe kann nur der
-  `ActionService` nach dem Guard ausstellen, und ein Daemon ohne `--allow-actions` erzeugt den Aktions-Ausführer gar nicht:
+  **Aktions-Stufe**, die eine Verbindung nur mit einer Freigabe (`CdpActionGrant`) nutzen darf; die Freigabe stellt nur der
+  CDP-Ausführer aus, den der `ActionService` erst nach dem Guard aufruft, und ein Daemon ohne `--allow-actions` erzeugt ihn gar nicht:
   - `Input.dispatchMouseEvent`, `Input.dispatchKeyEvent`, `Input.insertText`
   - `DOM.focus`, `DOM.scrollIntoViewIfNeeded`, `DOM.resolveNode`
   - `Runtime.callFunctionOn` **nur** mit einer Funktion aus dem festen Katalog `CdpActionFunctions` (Phase 4: nur `selectOption`,
@@ -413,7 +419,32 @@ Bei CDP gilt der Weg über `Input.*` als **semantisch** (keine OS-Maus, kein Vor
   verbotene Methoden auch mit Freigabe abgelehnt; der Funktionstext jedes `callFunctionOn` wortgleich aus dem Katalog; ein read-only-
   Daemon schickt gegen den Fake-Browser kein einziges Aktions-Kommando.
 - Koordinaten: CSS-Pixel des Hauptframe-Viewports (Rückrechnung aus den physischen Rechtecken bzw. `DOM.getContentQuads`), Events an
-  die Session der Seite (Chromium leitet in OOPIFs weiter). Die Seite muss sichtbar sein (`visible`).
+  die Session der Seite (Chromium leitet in OOPIFs weiter). Die Seite muss sichtbar sein (`visible`). `DOM.getNodeForLocation` nimmt
+  dagegen **Dokument**-Koordinaten (Viewport-Punkt plus Scroll-Offset des Dokuments; in OOPIFs relativ zu deren Dokument) und trifft nur
+  den sichtbaren Teil (Befund 2026-12-04).
+- **Freigabe (S21a):** Der CDP-Ausführer stellt pro Aktion **eine** Freigabe für die Sessions der Zielseite und ihrer OOPIFs aus und
+  widerruft sie am Ende der Aktion; eine Freigabe für eine andere Session, ein anderes Browser-Endpoint oder nach dem Widerruf lehnt der
+  Client vor dem Senden ab. Auch die Parameter sind begrenzt (nur `mouseMoved/Pressed/Released` mit den Tasten `left`/`middle`/
+  `right` – keine `back`/`forward`, die eine Navigation auslösen könnten –, keine Wheel-/Touch-/Pen-Events;
+  Editierbefehle nur `selectAll`, `moveToEndOfDocument`; Knoten nur per `backendNodeId`; Argumente von `callFunctionOn` nur Werte).
+- **Ablauf:** Vor dem ersten Event nimmt der Ausführer eine eigene, frische DOM-Aufnahme (eine Navigation seit dem Warten → andere
+  `loaderId` → `ElementStale`, nichts gesendet). `click`/`invoke`: ggf. `DOM.scrollIntoViewIfNeeded`, dann Hit-Test direkt vor dem
+  Event (verdeckt → `NotActionable occluded`, nichts gesendet), `mouseMoved` + je Klick `mousePressed`/`mouseReleased` (`clickCount`
+  1 bzw. 2, Taste, Modifier-Bitmaske, Offset). `type`: `DOM.focus` (in der Session des Elements, auch in geschlossenen Shadow Roots und
+  OOPIFs), `replace` = `Ctrl+A` mit Editierbefehl `selectAll` + `Delete` (bei lesbarem, nicht sensiblem Feld geprüft, dass es leer
+  ist), sonst `Ctrl+End` mit `moveToEndOfDocument`, dann `Input.insertText` und Verifikation über eine neue Aufnahme (`inputValue`
+  bzw. Text eines `contenteditable`; einzeilige Felder ohne Zeilenumbrüche). Werte sensibler Felder (§3.6) speichert die Aufnahme nie
+  und liest der Ausführer nie zurück (`verified` fehlt). Ist das Feld erst seit der Guard-Prüfung sensibel geworden (z. B. per Skript
+  zu `type=password`), tippt der Ausführer nichts und meldet `ElementStale` (ein neuer Aufruf prüft `sensitiveInput` erneut). `sendKeys`: Modifier als eigene Tasten-Events (gedrückt in der Reihenfolge
+  Ctrl, Alt, Shift, losgelassen umgekehrt), Tasten layoutunabhängig (`KeyA`, `Digit1`, …). `select`: `DOM.resolveNode` →
+  `Runtime.callFunctionOn(selectOption)` → `Runtime.releaseObject`, Verifikation über `optionSelected`; deaktivierte Option →
+  `NotActionable notEnabled`, fehlende → `notFound`. `focus`: `DOM.focus`, Verifikation über den Accessibility-Zustand `focused`.
+- **Frist und Hänger:** Jedes Event-Kommando hat 1 s (Text: zusätzlich 1 ms je 20 Zeichen). Antwortet die Seite nach dem ersten
+  gesendeten Event nicht rechtzeitig (z. B. `alert()` oder ein blockierender Handler), ist die Aktion `dispatched: true` mit
+  `TargetBusy`; alles Gedrückte wird trotzdem losgelassen (ohne auf Antwort zu warten), wiederholt wird nichts. Bis die Seite wieder
+  antwortet, scheitern Zugriffe auf **diese** Seite sofort mit `Timeout`; andere Seiten und Treiber sind nicht betroffen.
+- **Moduswahl:** `auto` nimmt für CDP immer die Seiten-Events (nie blockierend, kein Vordergrund); `mode: hardware` (Klick, Text,
+  Tasten) nutzt `SendInput` an der physischen Stelle, dann gilt `receivesEvents` zusätzlich für das Fenster unter dem Punkt.
 
 ### 6.3 MSAA/IA2 (S21b)
 - `accDoDefaultAction`, `accSelect`, `put_accValue` auf der STA-Lane des Prozesses, nur über `MsaaActions` mit Freigabe; die
@@ -533,7 +564,8 @@ uix daemon --allow-actions --allow-process EXE… [--policy DATEI] [--no-hardwar
 - **AK-H1 Hardware (S20, `UIX_TEST_INPUT=1`):** Klick, Doppel- und Rechtsklick mit Modifiern, Unicode-`type` (`äöü ß € 😀`) und Chords,
   geprüft über das Action-Log der TestApp; danach ist keine Taste gedrückt und der Cursor zurückgesetzt; physische Eingabe bricht ab.
 - **AK-C4 CDP (S21a):** click/type/select/focus/sendKeys auf der Web-TestApp inklusive Shadow-DOM und OOPIF; ein read-only-Daemon
-  schickt gegen den Fake-Browser kein Aktions-Kommando; der Funktionskatalog ist wortgleich.
+  schickt gegen den Fake-Browser kein Aktions-Kommando; der Funktionskatalog ist wortgleich. Cursor und Vordergrundfenster bleiben
+  dabei exakt unverändert (Seiten-Events aktivieren kein Fenster).
 - **AK-MS2 MSAA (S21b):** Default-Aktion, Auswahl und Wert auf der MSAA-TestApp; Hardware-Fallback bei `E_NOTIMPL`.
 - **AK-J3 Java (S21b):** Default-Aktion, Text, Auswahl und Fokus auf der Swing-TestApp; Aktion mit modalem Dialog → `dispatched: true`,
   Bridge danach wieder nutzbar.

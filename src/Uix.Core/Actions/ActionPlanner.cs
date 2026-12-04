@@ -122,16 +122,22 @@ public static class ActionCheckNames
 /// <summary>Which checks an action needs (SPEC-PHASE4 §4.2) and how they are evaluated from a driver's state.</summary>
 public static class ActionabilityRules
 {
-    /// <summary>Hardware paths, and semantic clicks that target a point (CDP <c>Input.*</c>), need a pointer that reaches the element.</summary>
-    public static bool RequiresVisible(ActionKind kind, ActionPlan plan) =>
-        kind is ActionKind.Click or ActionKind.Type or ActionKind.SendKeys || (kind == ActionKind.Select && plan.Mode == ActionMode.Hardware);
+    /// <summary>
+    /// Pointer and keyboard actions need a visible element; hardware selection too, and a semantic <c>invoke</c> that targets a point
+    /// (CDP: <c>invoke</c> is the semantic click, SPEC-PHASE4 §5.5).
+    /// </summary>
+    public static bool RequiresVisible(ActionKind kind, ActionPlan plan, bool semanticTargetsPoint = false) =>
+        kind is ActionKind.Click or ActionKind.Type or ActionKind.SendKeys ||
+        (kind == ActionKind.Select && plan.Mode == ActionMode.Hardware) ||
+        (kind == ActionKind.Invoke && plan.Mode == ActionMode.Semantic && semanticTargetsPoint);
 
     public static bool RequiresStable(ActionKind kind, ActionPlan plan) =>
         plan.Mode == ActionMode.Hardware && kind is ActionKind.Click or ActionKind.Type or ActionKind.SendKeys or ActionKind.Select;
 
+    /// <summary>Hardware pointer paths, and semantic clicks/invokes that target a point (CDP <c>Input.*</c>), need a pointer that reaches the element.</summary>
     public static bool RequiresReceivesEvents(ActionKind kind, ActionPlan plan, bool semanticTargetsPoint) =>
         (kind is ActionKind.Click or ActionKind.Select && plan.Mode == ActionMode.Hardware) ||
-        (kind == ActionKind.Click && plan.Mode == ActionMode.Semantic && semanticTargetsPoint);
+        (kind is ActionKind.Click or ActionKind.Invoke && plan.Mode == ActionMode.Semantic && semanticTargetsPoint);
 
     /// <summary>Where a pointer action lands: the centre, or <paramref name="offset"/> from the top-left; <c>null</c> = offset outside.</summary>
     public static ActionPoint? ClickPoint(NodeBounds bounds, ActionPoint? offset)
@@ -161,7 +167,7 @@ public static class ActionabilityRules
         checks.Add(new ActionCheck(ActionCheckNames.Supported, offsetInside, offsetInside ? plan.Method : "offset lies outside the element"));
 
         var needsScroll = false;
-        if (RequiresVisible(request.Kind, plan))
+        if (RequiresVisible(request.Kind, plan, semanticTargetsPoint))
         {
             var visible = IsVisible(state, screen);
             needsScroll = !visible && state.CanScrollIntoView && state.Bounds is { IsEmpty: false };
@@ -202,7 +208,7 @@ public static class ActionabilityRules
         if (RequiresReceivesEvents(request.Kind, plan, state.SemanticTargetsPoint) && IsVisible(state, screen) &&
             state.Bounds is { } bounds && ClickPoint(bounds, request.Offset) is { } point)
         {
-            receives = await driver.ReceivesEventsAsync(node, state, point, cancellationToken).ConfigureAwait(false);
+            receives = await driver.ReceivesEventsAsync(node, state, point, plan.Mode, cancellationToken).ConfigureAwait(false);
         }
 
         var checks = Evaluate(request, plan, state, screen, state.SemanticTargetsPoint, receives);

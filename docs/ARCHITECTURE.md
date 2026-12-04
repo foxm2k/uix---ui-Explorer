@@ -1,5 +1,5 @@
 # Architektur – Uix
-Status: v1.4 · 2026-12-03 · Phase 2 und 3 umgesetzt, Phase 4 läuft (S19 und S20 umgesetzt, S21a/S21b–S23 geplant) · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`,
+Status: v1.5 · 2026-12-04 · Phase 2 und 3 umgesetzt, Phase 4 läuft (S19, S20 und S21a umgesetzt, S21b–S23 geplant) · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`,
 `docs/SPEC-PHASE3.md` und `docs/SPEC-PHASE4.md` (das *Was*) um das *Wie*
 
 ## 1. Überblick
@@ -480,7 +480,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S18 Multi-Tech-Inspector & Abschluss** | Badges, „Inspect with …“, `attr.*`/`exists` im Panel, CDP-Alternative im Generator, MCP-Hilfe, Python, Phase-3-AKs | Vitest, Inspector-Desktop, MCP- und Python-Tests; AK-X1 |
 | ✅ | **S19 Sicherheit, Auto-Wait, Protokoll (Phase 4)** | `ActionPolicy` (config/CLI), `ActionGuard` (Default-Deny, Client-/Ziel-IL, `blocked`/`guarded`, Allowlist ∩ `processScope`, sensible Eingabe, Chords), `ActionAudit` mit Redaction, `ActionWaiter` + `KeyChordParser` in Core (test-first), `action.*`-DTOs, Capability `actions`, `hello.actionPolicy`, Fehlercodes -32009…-32012, Schema-Export TS + Python, `ActionService` mit `FakeActionDriver`, UIA-Zustandslesen für `dryRun`, `uix daemon --allow-actions/--allow-process/--policy/--replace/--exit-with/--pipe` | Core-, Daemon-, Contract-Tests, Desktop-`dryRun` gegen WPF; AK-G1…G3, AK-W1 (Fake) |
 | ✅ | **S20 UIA-Aktionen & Win32-Input** | UIA-Patterns auf Action-Workern, `InputInjector`/`KeyboardMap`/`ForegroundControl`/`UserInputWatch`, Moduswahl, UIPI, Cursor-Restore, Flash; TestApps mit Action-Log, verzögerten/bewegten/verdeckten Elementen, PasswordBox, ComboBox, Modaldialog | Desktop (semantisch), `Category=Input` mit `UIX_TEST_INPUT=1`; AK-U1, AK-H1, AK-W1 |
-| ⬜ | **S21a CDP-Aktionen** | CDP-Aktionsstufe mit `CdpActionGrant` und Funktionskatalog `CdpActionFunctions`, Zustände (`visible`/`enabled`/`editable`/`sensitive`, `receivesEvents` per `DOM.getNodeForLocation`), `Input.*`, `insertText`, `selectOption`, `DOM.focus`; Action-Log in der Web-TestApp | Fake-Browser (inkl. Read-only-Beweis), Edge-Desktop mit privater Pipe; AK-C4 |
+| ✅ | **S21a CDP-Aktionen** | CDP-Aktionsstufe mit `CdpActionGrant` und Funktionskatalog `CdpActionFunctions`, Zustände (`visible`/`enabled`/`editable`/`sensitive`, `receivesEvents` per `DOM.getNodeForLocation`), `Input.*`, `insertText`, `selectOption`, `DOM.focus`; Action-Log in der Web-TestApp | Fake-Browser (inkl. Read-only-Beweis), Edge-Desktop mit privater Pipe; AK-C4 |
 | ⬜ | **S21b MSAA- und Java-Aktionen** | MSAA `accDoDefaultAction`/`accSelect`/`put_accValue` auf der STA-Lane, JAB-Aktionen hinter `IJabApi`; Action-Logs in MSAA- und Swing-TestApp | FakeJab/Desktop; AK-MS2, AK-J3 |
 | ⬜ | **S22 CLI, Python, MCP** | `uix click/type/send-keys/invoke/select/focus`, Python-Ergonomie und Exceptions, `uix.pytest`-Fixture, `uix mcp --allow-actions` mit `processScope` | CLI-, Python-, MCP-Tests; AK-P3, AK-MC1 |
 | ⬜ | **S23 Inspector-Sandbox & Abschluss** | „Test Action“-Leiste mit Dry-Run, Read-only-Status, Cross-Tech-Akzeptanz, Review, Doku | Vitest, Inspector-Desktop; AK-I1, AK-T3 |
@@ -507,6 +507,47 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   Autostart und Standard-Daemon bleiben read-only, die Policy steht nur beim Start fest. Höchstens eine Ausführung pro Aufruf, nie bei
   Mehrdeutigkeit. Kein getippter Text in Logs/Fehlern. Hardware-Input-Tests nur mit `UIX_TEST_INPUT=1` und Ankündigung; Daemons mit
   Aktionen in Tests nur auf privater Pipe mit `--exit-with`. Keine neuen NuGet-Abhängigkeiten.
+
+### Übergabe (Stand nach S21a · 2026-12-04)
+- **Stand:** S21a (CDP-Aktionen; `docs/SPEC-PHASE4.md` §6.2, AK-C4) ist fertig. Details in §15.4; SPEC-PHASE4 v0.6 (§6.2 Ablauf,
+  Freigabe, Fristen; `allowedOrigins` für Seite **und** Frame; `cdp.focus`).
+- **Tests:** Clean-Build ohne Warnungen; `SchemaExport --check` aktuell (keine Protokolländerung); Web lint/test (266)/build grün;
+  Unit/Contract 1336 grün (Module nacheinander; parallel wackelt der Zeitbudget-Test `PngEncoderTests.Full_hd_encodes_within_the_budget`,
+  einzeln grün, nicht von S21a berührt); Desktop sequenziell nach den Review-Fixes 263: 259 grün, übersprungen nur die 4
+  `Category=Input`-Tests (ohne `UIX_TEST_INPUT`), dabei `CliCdpActionDesktopTests` (AK-C4 gegen privates Edge) und alle CDP-Desktop-Tests
+  (auch die Hit-Tests nach der Koordinaten-Korrektur). In einem früheren Lauf scheiterte einmal `InspectorDesktopTests.Pick_anchor_…`
+  (Relation-Auswahl kam nicht im Editor an; einzeln und im Modul danach grün, ohne Bezug zu S21a). Review-Agent gegen `CLAUDE.md`/
+  SPEC-PHASE4: 12 Funde (2 Defekte: Loslassen konnte verloren gehen, `allowedOrigins` per Präfix umgehbar), behoben bzw. dokumentiert
+  (§15.4 „Review“).
+- **Neu:** `Uix.Driver.Cdp/Actions` (`CdpActionableDriver`, `CdpActionExecutor`, `CdpKeys`), `CdpActionGrant`/`CdpActionFunctions`/
+  Aktions-Stufe in `CdpMethods`, `CdpConnection.SendAsync(…, grant, timeout)`/`PostAsync`, `CdpBrowser.Grant/SendActionAsync/
+  PostActionAsync/ReadAxStatesAsync`, Formularzustand in der Aufnahme (`DomNode.InputValue/IsSelected/IsChecked/IsSecretField/
+  DocumentScroll`), `ICdpHost.RootWindow/RootProcessAt/ProcessOfWindow`, `ActionTargetState.PageUrl/DocumentUrl`, Guard-Grund
+  `originNotAllowed`, `IActionableDriver.ReceivesEventsAsync(…, mode, …)`; Web-TestApp `actions.html` (+ Frame/OOPIF), Tests
+  `CdpActionTests`, `CdpActionDaemonTests`, `CliCdpActionDesktopTests`, erweiterte `CdpMethodsContractTests` und `FakeCdpBrowser`.
+- **Entscheidungen S21a:**
+  - (a) Eine Freigabe gilt pro Aktion für die Seite und ihre OOPIF-Sessions und wird danach widerrufen; der Client prüft Freigabe,
+    Session und Parameter vor dem Senden (auch Editierbefehle und `callFunctionOn`-Argumente).
+  - (b) CDP-`invoke` ist ein Klick (SPEC §5.5) und braucht deshalb `visible` + `receivesEvents`; `auto` nimmt für CDP immer die
+    Seiten-Events (nie blockierend).
+  - (c) Antwortet die Seite nach dem ersten Event nicht binnen 1 s → `dispatched` + `TargetBusy`; Loslassen wird ohne Warten gepostet.
+  - (d) `DOM.getNodeForLocation` mit Dokument-Koordinaten (Befund §15.4) – korrigiert auch den Picker-Hit-Test aus S15.
+  - (e) Desktop-Tests setzen `msedge.exe` nur für das private Test-Edge auf die Allowlist, immer mit Policy-Datei (nur `cdp`,
+    `semantic`, Origins des `WebTestServer`) und am Testfenster verankerten Selektoren (Ausnahme in `CLAUDE.md` vermerkt).
+  - (f) `EdgeSession` startet Edge per ShellExecute (keine geerbten Ausgabe-Handles): Ein Edge-Hilfsprozess außerhalb des beendeten
+    Prozessbaums ließ `dotnet test` einmal nach dem letzten CDP-Test stundenlang warten.
+- **Übergabe an S21b (MSAA + Java):**
+  1. `IActionExecutors.Semantic(tech)`/`Control(tech)` in `WindowsActionExecutors` um `msaa` und `java` erweitern; Zustandsleser
+     `MsaaActionableDriver`/`JavaActionableDriver` im `DaemonHost` registrieren (Muster: `CdpActionableDriver`, `StateFor` mit
+     `SemanticMayBlock`, `HardwarePossible`, `TopLevelWindow`).
+  2. MSAA auf der STA-Lane (Invariante 3): `accDoDefaultAction` (Probe P2: kehrt nach ~1 s zurück), `accSelect` (TAKEFOCUS/
+     TAKESELECTION/ADDSELECTION), `put_accValue`; die Ausnahmeliste im `MsaaReadOnlyContractTests` gezielt um die Aktionsdateien
+     erweitern (wie `CdpMethodsContractTests` nur für einen `Actions`-Ordner).
+  3. Java über `IJabApi` auf dem Aufruf-Thread: `doAccessibleActions` blockiert die ganze Bridge bei modalen Dialogen (D2: `auto`
+     klickt per Hardware, `semantic` → `TargetBusy` nach 1 s; danach meldet der Treiber „busy“), `setTextContents`, Selection-API,
+     `requestFocus`; `FakeJab` um Aktionen und Hänger erweitern.
+  4. Action-Logs in MSAA- und Swing-TestApp (ohne getippten Text), AK-MS2/AK-J3 als Desktop-Tests auf privater Pipe mit `--exit-with`.
+  5. Offen aus S20: Python-`repr` der generierten `TypeParams` enthält weiterhin den Text (S22).
 
 ### Übergabe (Stand nach S20 · 2026-12-03)
 - **Stand:** S20 (UIA-Aktionen und Win32-Hardware-Input; `docs/SPEC-PHASE4.md` §5.2–§5.9, AK-U1, AK-W1 echt, AK-H1) ist fertig.
@@ -1691,3 +1732,62 @@ Hardware-Teile nur gegen eigene Testfenster, mit Idle-Prüfung und Low-Level-Hoo
 - **TestApps:** WPF und WinForms mit `--actions [--action-log PATH]` (eigenes Fenster, das Hauptfenster bleibt unverändert), WPF
   `--delay-ms N` (Arm-Buttons für verzögertes Aktivieren/Erscheinen, Bewegung, Verdeckung), WinForms `--dialog-autoclose-ms N`
   (Modaldialog „Uix Dialog“). Das Action-Log enthält nie getippten Text, nur Längen.
+
+### 15.4 Umsetzung S21a (CDP-Aktionen)
+- **Zwei Stufen im Client** (`CdpMethods`): `Allowed` (Lesen, unverändert) und `ActionAllowed` (`Input.dispatchMouseEvent/
+  dispatchKeyEvent/insertText`, `DOM.focus/scrollIntoViewIfNeeded/resolveNode`, `Runtime.callFunctionOn/releaseObject`).
+  `EnsureAllowed(method, params, grant, sessionId)` lässt Aktions-Methoden nur mit einer lebenden `CdpActionGrant` für genau diese
+  Session durch und prüft die Parameter (Maus nur moved/pressed/released, `pointerType: mouse`; Tasten nur keyDown/keyUp/rawKeyDown/
+  char, Editierbefehle nur `selectAll`/`moveToEndOfDocument`; Knoten nur per `backendNodeId`; `callFunctionOn` nur mit einer Funktion
+  aus `CdpActionFunctions` – Phase 4: `selectOption` – auf einem `objectId`, Argumente nur Werte). `ForbiddenMethods`/
+  `ForbiddenPrefixes`/`ForbiddenDomains` gelten für beide Stufen. `CdpActionGrant` hat einen internen Konstruktor; ausgestellt nur von
+  `CdpBrowser.Grant(pageSession)` (Seite + alle OOPIF-Sessions darunter) für den `CdpActionExecutor`, widerrufen per `Dispose` am Ende
+  der Aktion. `CdpConnection.SendAsync(…, grant, timeout)` (eigene Frist pro Kommando) und `PostAsync` (nur Aktions-Stufe, wartet
+  nicht, auch an eine hängende Session – zum Loslassen).
+- **Zustand** (`CdpActionableDriver`, nur Lese-Stufe): frische Aufnahme (≤ 100 ms) + `Accessibility.getPartialAXTree`-Eigenschaften
+  (`AxStates`: `disabled`, `readonly`, `editable`, `focusable`, `focused`). `enabled` = AX + `disabled`-Attribut (auch über `fieldset`/
+  `optgroup`), `editable` = Textfeld-`input`/`textarea` ohne `readonly` oder `contenteditable`, `sensitive` = `DomNode.IsSecretField`
+  (Passwort, `autocomplete` `current-password`/`new-password`/`one-time-code`), `visible` aus Rechteck/`isOffscreen` und sichtbarer
+  Seite, `CanScrollIntoView` bei vorhandener Box. `ProcessId` = Browserprozess, `TopLevelWindow` = Wurzel des Andockfensters,
+  `PageUrl`/`DocumentUrl` für `allowedOrigins` (Guard Schritt 7 prüft beide). Methoden: `cdp.input` (click, invoke, sendKeys; zielen
+  auf einen Punkt → `visible` + `receivesEvents`), `cdp.insertText`, `cdp.selectOption` (`select` mit `itemText`/`itemNth` oder
+  `option`), `cdp.focus`. Nie blockierend (`SemanticMayBlock = false`): `auto` nimmt immer die Seiten-Events.
+- **`receivesEvents`:** `DOM.getNodeForLocation` mit `ignorePointerEventsNone: false` (der Picker behält `true`), Treffer = Ziel oder
+  Nachfahre; im Hardware-Modus zusätzlich: Wurzelfenster unter dem Punkt gehört dem Browserprozess (`ICdpHost.RootProcessAt`).
+- **Ausführung** (`CdpActionExecutor`, zugleich `IActionTargetControl` für Hardware auf CDP-Elementen): eigene frische Aufnahme vor dem
+  ersten Event (Navigation → `ElementStale`), Freigabe, ggf. Scrollen + neue Aufnahme + Hit-Test direkt vor dem Klick; Maus-Events in
+  CSS-Pixeln des Hauptframe-Viewports an die Session der Seite; `type` per `DOM.focus` (Session des Elements) + `selectAll`/`Delete`
+  bzw. `moveToEndOfDocument` + `Input.insertText`; `sendKeys` über `CdpKeys` (layoutunabhängig wie `KeyboardMap`); `select` per
+  `resolveNode` → `callFunctionOn(selectOption)` → `releaseObject` (gepostet). Jedes Gedrückte steht auf einem Stapel und wird auf
+  jedem Weg losgelassen (gepostet, wenn die Seite hängt). Frist 1 s pro Event-Kommando (Text + 1 ms je 20 Zeichen); Timeout nach dem
+  ersten Event → `dispatched` + `TargetBusy`; andere Ausnahme danach → `ActionFailed` mit `partial`. Verifikation mit eigener Frist
+  (`ReadTimeout` 2 s) über eine neue Aufnahme (`inputValue`, `optionSelected`, AX `focused`); Werte sensibler Felder speichert
+  `DomSnapshotBuilder` nie (`DomNode.InputValue` bleibt `null`).
+- **Komposition:** `DaemonHost` registriert `CdpActionableDriver(cdp)` als Zustandsleser; `WindowsActionExecutors` bekommt den
+  `CdpDriver` und liefert `CdpActionExecutor` für `Semantic("cdp")` und als `IActionTargetControl` des `HardwareExecutor` (tote
+  Caption-Punkte delegiert an den UIA-Ausführer). Ohne `--allow-actions` existiert weder Ausführer noch Freigabe.
+- **Befund (2026-12-04, Edge 139):** `DOM.getNodeForLocation` erwartet **Dokument**-Koordinaten (Viewport-Punkt + Scroll-Offset) und
+  trifft nur den sichtbaren Teil; Viewport-Koordinaten einer gescrollten Seite treffen nichts oder das Falsche. Das betraf auch den
+  Picker-Hit-Test aus S15 (nur bei gescrollten Seiten); `HitTestAsync` addiert jetzt `DomNode.DocumentScroll` (CSS-Pixel aus der
+  Aufnahme, in OOPIFs das des Frame-Dokuments). Der Fake-Browser rechnet seither ebenso (Regression: drei Tests ohne den Fix rot).
+- **Web-TestApp:** `actions.html` (+ `actions-frame.html`, `actions-oopif.html` über `{{OTHER_ORIGIN}}`): Buttons (verzögert
+  aktiviert, deaktiviert, blockierender Handler, verdeckt, unter dem Falz), Text-/Passwort-/Code-/Read-only-Felder, `textarea`,
+  `contenteditable`, `select` einfach/mehrfach, offener und geschlossener Shadow Root, Same-Origin-Frame und OOPIF; Log `<ol id="log">`
+  (Frames per `postMessage`), sensible Felder nur mit Länge. Tests lesen es per `cdp::li[text="…"]`.
+- **Review (S21a):** (1) Ein Loslassen verlässt den Stapel erst, wenn es gesendet ist; `CdpConnection` wirft für „nicht gesendet, die
+  Session hängt“ `CdpSessionHungException` (eine `TimeoutException`), und Aktions-Kommandos warten nicht abbrechbar auf den Sende-Lock –
+  ein Abbruch trifft so nur noch das Warten auf die Antwort (= gesendet). `PressAsync` legt das Loslassen vor dem Drücken auf den
+  Stapel und nimmt es nur wieder herunter, wenn das Drücken nie ankam; `_begun` bleibt aus, wenn schon das erste Kommando nicht
+  gesendet wurde (dann `Timeout`, nicht `dispatched`). Das genaue Zeitfenster „Antwort auf das Drücken da, Abbruch vor dem Loslassen“
+  ist mit dem Fake nicht deterministisch herstellbar; abgesichert sind die Bausteine (`CdpConnectionTests`: nicht gesendet = eigener
+  Typ) und die Invariante (genau ein `mouseReleased` bei Abbruch). (2) `allowedOrigins` strukturell (`OriginPrefix`: Schema/Host/Port
+  exakt, Pfadpräfix, nie Benutzerinfo) statt `StartsWith` – `http://127.0.0.1:x@evil.example/` und `https://intranet.example.evil.com/`
+  kamen vorher durch. (3) Maus-Parameter: `button` nur `none/left/middle/right` (kein `back`/`forward`), `buttons` 0…7, `clickCount`
+  0…3. (4) Vertragstest: Freigaben ausstellen/benutzen (`.Grant(`, `SendActionAsync`, `PostActionAsync`, …) nur in `Actions/`.
+  (5) Der `ActionService` übergibt dem Ausführer in `request.Sensitive` die Sicht des Guards; ein seither sensibles Feld → `ElementStale`
+  ohne Tippen (sonst hätte `audit.logText` den Text protokolliert). Bekannte Grenze: Antwortet `DOM.resolveNode` erst nach seiner Frist,
+  bleibt dieses eine Remote-Objekt bis zur nächsten Navigation (`Runtime.releaseObjectGroup` ist nicht freigegeben).
+- **Tests:** `CdpMethodsContractTests` (Stufen, Katalog wortgleich, Parameter, Freigabe), `CdpActionTests` (Treiber/Ausführer gegen
+  `FakeCdpBrowser` mit Aktions-Emulation: Fokus, `selectAll`, `insertText`, Maus-Routing in OOPIFs, `selectOption`, `HangOn`),
+  `CdpActionDaemonTests` (In-Process-Daemon über `RoutedElementService` + `CdpInspectionDriver`: Read-only-Beweis, Origins, sensible
+  Felder, Techs/Modi), `CliCdpActionDesktopTests` (privates Edge, `ActionDaemon.StartForTestBrowserAsync` mit Policy-Datei).

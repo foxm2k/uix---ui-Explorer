@@ -116,7 +116,7 @@ public sealed class FakeActionDriver(string tech = "uia") : IActionableDriver, I
         };
     }
 
-    public ValueTask<bool> ReceivesEventsAsync(INode node, ActionTargetState state, ActionPoint point, CancellationToken cancellationToken) =>
+    public ValueTask<bool> ReceivesEventsAsync(INode node, ActionTargetState state, ActionPoint point, ActionMode mode, CancellationToken cancellationToken) =>
         ValueTask.FromResult(!State(node).Occluded && node.Bounds is { } b && point.X >= b.Left && point.X < b.Right && point.Y >= b.Top && point.Y < b.Bottom);
 
     public ValueTask<ActionExecution> ExecuteAsync(INode node, ActionRequest request, ActionPlan plan, CancellationToken cancellationToken)

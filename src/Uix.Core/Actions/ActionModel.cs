@@ -58,7 +58,10 @@ public sealed record ActionRequest
     /// <summary><c>type</c>: replace the content (default) or append.</summary>
     public bool Replace { get; init; } = true;
 
-    /// <summary><c>type</c>: the caller marks the target as sensitive (in addition to what the driver reports).</summary>
+    /// <summary>
+    /// <c>type</c>: the caller marks the target as sensitive (in addition to what the driver reports). For the executor: whether the
+    /// guard treated the target as sensitive (caller or driver).
+    /// </summary>
     public bool Sensitive { get; init; }
 
     /// <summary><c>sendKeys</c>: the parsed key sequence.</summary>
@@ -157,6 +160,15 @@ public sealed record ActionTargetState
 
     /// <summary>Why the request is not supported on this element at all (no semantic and no hardware path), for messages.</summary>
     public string? UnsupportedDetail { get; init; }
+
+    /// <summary>
+    /// URL of the document the element belongs to (CDP: its frame's document), for the policy's <c>allowedOrigins</c>
+    /// (SPEC-PHASE4 §3.3); <c>null</c> = the driver has no URLs (UIA, MSAA, Java).
+    /// </summary>
+    public string? DocumentUrl { get; init; }
+
+    /// <summary>URL of the page (top-level document) the element belongs to; <c>null</c> = no URLs (see <see cref="DocumentUrl"/>).</summary>
+    public string? PageUrl { get; init; }
 }
 
 /// <param name="Mode">The resolved mode (never <see cref="ActionMode.Auto"/>).</param>
@@ -190,9 +202,12 @@ public interface IActionableDriver
 
     /// <summary>
     /// Whether input at <paramref name="point"/> reaches the element: the hit-tested element there is the target or lies inside
-    /// it, and the window under the point belongs to the target's process (SPEC-PHASE4 §4.2 <c>receivesEvents</c>).
+    /// it, and – for hardware input – the window under the point belongs to the target's process (SPEC-PHASE4 §4.2
+    /// <c>receivesEvents</c>). A semantic path that targets a point (CDP <c>Input.*</c>, <paramref name="mode"/>
+    /// <see cref="ActionMode.Semantic"/>) only needs the page's own hit test: its events never pass through the OS windows.
     /// </summary>
-    ValueTask<bool> ReceivesEventsAsync(INode node, ActionTargetState state, ActionPoint point, CancellationToken cancellationToken);
+    /// <param name="mode">The planned mode (never <see cref="ActionMode.Auto"/>).</param>
+    ValueTask<bool> ReceivesEventsAsync(INode node, ActionTargetState state, ActionPoint point, ActionMode mode, CancellationToken cancellationToken);
 }
 
 /// <summary>Carries out a planned action (semantic: the driver's thread model; hardware: the input thread). S20+.</summary>

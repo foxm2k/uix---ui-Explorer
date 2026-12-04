@@ -3,6 +3,7 @@ using System.Text.Json;
 using Uix.Daemon.Actions;
 using Uix.Daemon.Windows;
 using Uix.Driver.Cdp;
+using Uix.Driver.Cdp.Actions;
 using Uix.Driver.Java;
 using Uix.Driver.Msaa;
 using Uix.Driver.Uia;
@@ -168,8 +169,8 @@ public static class DaemonHost
             new UiaElementService(driver, registry, foreign: [new CdpInspectionDriver(cdp), new MsaaInspectionDriver(msaa), new JavaInspectionDriver(java)], log: log), log,
             new WindowsHighlightPlatform(highlightPool), new WindowsScreenCapturePlatform(),
             new ActionComposition(
-                options.Actions ?? ActionPolicy.Disabled, new WindowsActionPlatform(), [new UiaActionableDriver(driver)],
-                ExecutorFactory: runtime => new WindowsActionExecutors(driver, ui, runtime),
+                options.Actions ?? ActionPolicy.Disabled, new WindowsActionPlatform(), [new UiaActionableDriver(driver), new CdpActionableDriver(cdp)],
+                ExecutorFactory: runtime => new WindowsActionExecutors(driver, cdp, ui, runtime),
                 Flash: flash));
 
         var run = server.RunAsync(cancellationToken);

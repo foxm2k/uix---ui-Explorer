@@ -48,7 +48,18 @@ internal sealed class FakeDom
 
     public double ScrollX { get; init; }
 
-    public double ScrollY { get; init; }
+    public double ScrollY { get; set; }
+
+    /// <summary>Current value of a form field (<c>inputValue</c> in snapshots).</summary>
+    public string? InputValue { get; set; }
+
+    /// <summary><c>option</c>: selected (<c>optionSelected</c>).</summary>
+    public bool Selected { get; set; }
+
+    /// <summary>Checkbox/radio: checked (<c>inputChecked</c>).</summary>
+    public bool Checked { get; set; }
+
+    public FakeDom? Parent { get; private set; }
 
     public static FakeDom Document(string url, double width, double height, params FakeDom[] children) =>
         new FakeDom { NodeType = 9, Name = "#document", Url = url, Box = [0, 0, width, height] }.Add(children);
@@ -68,12 +79,24 @@ internal sealed class FakeDom
     public FakeDom Add(params FakeDom[] children)
     {
         Children.AddRange(children);
+        foreach (var child in children)
+        {
+            child.Parent = this;
+        }
+
         return this;
     }
 
     public FakeDom WithShadow(FakeDom shadow)
     {
         Shadows.Add(shadow);
+        shadow.Parent = this;
+        return this;
+    }
+
+    public FakeDom With(Action<FakeDom> change)
+    {
+        change(this);
         return this;
     }
 
@@ -150,11 +173,28 @@ internal sealed class FakeDom
         {
             var nodes = document.NodesOfDocument().ToArray();
             var layout = nodes.Select((n, i) => (n, i)).Where(x => x.n.Box is not null).ToArray();
+            var values = nodes.Select((n, i) => (n, i)).Where(x => x.n.InputValue is not null).ToArray();
+            int String(string value)
+            {
+                strings.Add(value);
+                return strings.Count - 1;
+            }
+
             documents.Add(new JsonObject
             {
                 ["scrollOffsetX"] = document.ScrollX,
                 ["scrollOffsetY"] = document.ScrollY,
-                ["nodes"] = new JsonObject { ["backendNodeId"] = new JsonArray(nodes.Select(n => (JsonNode)n.BackendNodeId).ToArray()) },
+                ["nodes"] = new JsonObject
+                {
+                    ["backendNodeId"] = new JsonArray(nodes.Select(n => (JsonNode)n.BackendNodeId).ToArray()),
+                    ["inputValue"] = new JsonObject
+                    {
+                        ["index"] = new JsonArray(values.Select(x => (JsonNode)x.i).ToArray()),
+                        ["value"] = new JsonArray(values.Select(x => (JsonNode)String(x.n.InputValue!)).ToArray()),
+                    },
+                    ["optionSelected"] = new JsonObject { ["index"] = new JsonArray(nodes.Select((n, i) => (n, i)).Where(x => x.n.Selected).Select(x => (JsonNode)x.i).ToArray()) },
+                    ["inputChecked"] = new JsonObject { ["index"] = new JsonArray(nodes.Select((n, i) => (n, i)).Where(x => x.n.Checked).Select(x => (JsonNode)x.i).ToArray()) },
+                },
                 ["layout"] = new JsonObject
                 {
                     ["nodeIndex"] = new JsonArray(layout.Select(x => (JsonNode)x.i).ToArray()),
@@ -224,7 +264,16 @@ internal sealed class FakeTarget
 
     /// <summary>Accessible names by backend node id.</summary>
     public Dictionary<int, (string? Name, string Role)> Accessibility { get; } = [];
+
+    /// <summary>Extra accessibility states by backend node id (<c>disabled</c>, <c>readonly</c>, <c>focusable</c>, …).</summary>
+    public Dictionary<int, Dictionary<string, bool>> AxStates { get; } = [];
+
+    /// <summary>The out-of-process iframe target whose frame id is <paramref name="frameId"/>, if any.</summary>
+    public FakeTarget? Frame(string? frameId) => Frames.FirstOrDefault(f => f.TargetId == frameId);
 }
+
+/// <summary>Something the page saw from an action command (the fake's "action log").</summary>
+internal sealed record FakePageEvent(string TargetId, string Kind, int Node, string Detail = "");
 
 /// <summary>
 /// A scripted DevTools endpoint (one browser): answers the allowlisted commands the driver uses from <see cref="FakeTarget"/>s
@@ -243,6 +292,30 @@ internal sealed class FakeCdpBrowser : ICdpTransport
 
     public IEnumerable<string> Methods => Requests.Select(r => r["method"]!.GetValue<string>());
 
+    /// <summary>What pages saw (clicks, keys, text, selections) – in order.</summary>
+    public ConcurrentQueue<FakePageEvent> Events { get; } = new();
+
+    /// <summary>The focused element: target and node (one focus per browser, like the focused frame).</summary>
+    public (FakeTarget Target, FakeDom Node)? Focus { get; set; }
+
+    /// <summary>Whether a select-all is active on the focused field (cleared by the next key or text).</summary>
+    public bool AllSelected { get; private set; }
+
+    /// <summary>Called for <c>DOM.scrollIntoViewIfNeeded</c> (e.g. to change the page's scroll offset).</summary>
+    public Action<FakeTarget, FakeDom>? OnScroll { get; set; }
+
+    /// <summary>Called after a click is delivered (e.g. a page that opens <c>alert()</c>: set <see cref="FakeTarget.Hung"/>).</summary>
+    public Action<FakeTarget, FakeDom>? OnClick { get; set; }
+
+    /// <summary>A command that makes its page hang (not answered, like a click that opens <c>alert()</c>).</summary>
+    public Func<string, JsonObject, bool>? HangOn { get; set; }
+
+    /// <summary>Session id → target id of the sessions handed out.</summary>
+    public string? TargetOfSession(string session) => _sessions.TryGetValue(session, out var target) ? target.TargetId : null;
+
+    /// <summary>Action-tier commands seen (the read-only proof checks this is empty).</summary>
+    public IEnumerable<string> ActionMethods => Methods.Where(CdpMethods.ActionAllowed.Contains);
+
     public bool IsClosed { get; private set; }
 
     public Task SendAsync(string message, CancellationToken cancellationToken)
@@ -259,6 +332,11 @@ internal sealed class FakeCdpBrowser : ICdpTransport
         var parameters = request["params"]?.AsObject() ?? [];
         var session = request["sessionId"]?.GetValue<string>();
         var target = session is null ? null : _sessions.GetValueOrDefault(session);
+        if (target is not null && HangOn?.Invoke(method, parameters) == true)
+        {
+            target.Hung = true; // e.g. the click opened alert(): this command and everything after it stay unanswered
+        }
+
         if (target?.Hung == true)
         {
             return Task.CompletedTask;
@@ -384,8 +462,15 @@ internal sealed class FakeCdpBrowser : ICdpTransport
                 return new JsonObject { ["model"] = new JsonObject { ["content"] = new JsonArray(c[0], c[1], c[0] + c[2], c[1], c[0] + c[2], c[1] + c[3], c[0], c[1] + c[3]) } };
             case CdpMethods.AccessibilityGetPartialAXTree:
                 var backend = parameters["backendNodeId"]!.GetValue<int>();
-                Find(target!, backend);
+                var axNode = Find(target!, backend);
                 var ax = target!.Accessibility.TryGetValue(backend, out var entry) ? entry : (null, "generic");
+                var properties = new JsonArray();
+                foreach (var (name, flag) in target.AxStates.GetValueOrDefault(backend) ?? [])
+                {
+                    properties.Add(new JsonObject { ["name"] = name, ["value"] = new JsonObject { ["type"] = "boolean", ["value"] = flag } });
+                }
+
+                properties.Add(new JsonObject { ["name"] = "focused", ["value"] = new JsonObject { ["type"] = "boolean", ["value"] = Focus is { } f && f.Node == axNode } });
                 return new JsonObject
                 {
                     ["nodes"] = new JsonArray(new JsonObject
@@ -393,18 +478,159 @@ internal sealed class FakeCdpBrowser : ICdpTransport
                         ["backendDOMNodeId"] = backend,
                         ["role"] = new JsonObject { ["type"] = "role", ["value"] = ax.Role },
                         ["name"] = new JsonObject { ["type"] = "computedString", ["value"] = ax.Name ?? "" },
+                        ["properties"] = properties,
                     }),
                 };
             case CdpMethods.DomGetNodeForLocation:
-                // Viewport coordinates → document coordinates of the target's own document (its scroll offset).
-                var (x, y) = (parameters["x"]!.GetValue<int>() + (target!.Document.ScrollX / target.DevicePixelRatio), parameters["y"]!.GetValue<int>() + (target.Document.ScrollY / target.DevicePixelRatio));
+                // Document coordinates (like Chromium: probe 2026-12-04); only the visible part of the document can be hit.
+                var (x, y) = (parameters["x"]!.GetValue<int>(), parameters["y"]!.GetValue<int>());
+                var (viewX, viewY) = (x - (target!.Document.ScrollX / target.DevicePixelRatio), y - (target.Document.ScrollY / target.DevicePixelRatio));
+                if (viewX < 0 || viewY < 0 || viewX >= target.InnerWidth || viewY >= target.InnerHeight)
+                {
+                    throw new FakeCdpError("No node found at given location");
+                }
+
                 var hit = target.Document.NodesOfDocument()
                     .Where(n => n.NodeType == 1 && n.Box is { } b && x >= b[0] / target.DevicePixelRatio && y >= b[1] / target.DevicePixelRatio &&
                                 x < (b[0] + b[2]) / target.DevicePixelRatio && y < (b[1] + b[3]) / target.DevicePixelRatio)
                     .LastOrDefault() ?? throw new FakeCdpError("No node found at given location");
+                if (parameters["ignorePointerEventsNone"]?.GetValue<bool>() == false &&
+                    hit.Attributes.Any(a => a.Name == "style" && a.Value.Contains("pointer-events: none", StringComparison.Ordinal)))
+                {
+                    hit = hit.Parent is { NodeType: 1 } parent ? parent : hit;
+                }
+
                 return new JsonObject { ["backendNodeId"] = hit.BackendNodeId };
+
+            // ---- action tier ----
+            case CdpMethods.DomFocus:
+                Focus = (target!, Find(target!, parameters["backendNodeId"]!.GetValue<int>()));
+                AllSelected = false;
+                Events.Enqueue(new FakePageEvent(target!.TargetId, "focus", Focus.Value.Node.BackendNodeId));
+                return [];
+            case CdpMethods.DomScrollIntoViewIfNeeded:
+                var scrolled = Find(target!, parameters["backendNodeId"]!.GetValue<int>());
+                Events.Enqueue(new FakePageEvent(target!.TargetId, "scroll", scrolled.BackendNodeId));
+                OnScroll?.Invoke(target, scrolled);
+                return [];
+            case CdpMethods.InputDispatchMouseEvent:
+                Mouse(target!, parameters);
+                return [];
+            case CdpMethods.InputDispatchKeyEvent:
+                Key(parameters);
+                return [];
+            case CdpMethods.InputInsertText:
+                var text = parameters["text"]!.GetValue<string>();
+                if (Focus is { } focused)
+                {
+                    focused.Node.InputValue = (AllSelected ? "" : focused.Node.InputValue ?? "") + (focused.Node.Name == "input" ? text.Replace("\n", "", StringComparison.Ordinal) : text);
+                    AllSelected = false;
+                    Events.Enqueue(new FakePageEvent(focused.Target.TargetId, "insertText", focused.Node.BackendNodeId, IsSecret(focused.Node) ? $"len={text.Length}" : text));
+                }
+
+                return [];
+            case CdpMethods.DomResolveNode:
+                var resolved = Find(target!, parameters["backendNodeId"]!.GetValue<int>());
+                return new JsonObject { ["object"] = new JsonObject { ["type"] = "object", ["subtype"] = "node", ["objectId"] = $"obj-{resolved.BackendNodeId}" } };
+            case CdpMethods.RuntimeCallFunctionOn:
+                if (parameters["functionDeclaration"]!.GetValue<string>() != CdpActionFunctions.SelectOption)
+                {
+                    throw new FakeCdpError("unexpected function");
+                }
+
+                var option = Find(target!, int.Parse(parameters["objectId"]!.GetValue<string>()["obj-".Length..], System.Globalization.CultureInfo.InvariantCulture));
+                var additive = parameters["arguments"]?[0]?["value"]?.GetValue<bool>() == true;
+                var select = option.Parent;
+                while (select is not null && select.Name != "select")
+                {
+                    select = select.Parent;
+                }
+
+                if (select is null || option.Attributes.Any(a => a.Name == "disabled"))
+                {
+                    return new JsonObject { ["result"] = new JsonObject { ["type"] = "boolean", ["value"] = false } };
+                }
+
+                if (!additive || !select.Attributes.Any(a => a.Name == "multiple"))
+                {
+                    foreach (var other in select.SelfAndDescendants().Where(n => n.Name == "option"))
+                    {
+                        other.Selected = false;
+                    }
+                }
+
+                option.Selected = true;
+                Events.Enqueue(new FakePageEvent(target!.TargetId, "change", select.BackendNodeId, option.SelfAndDescendants().FirstOrDefault(n => n.NodeType == 3)?.Value ?? ""));
+                return new JsonObject { ["result"] = new JsonObject { ["type"] = "boolean", ["value"] = true } };
+            case CdpMethods.RuntimeReleaseObject:
+                return [];
             default:
                 throw new FakeCdpError($"'{method}' wasn't found");
+        }
+    }
+
+    private static bool IsSecret(FakeDom node) => node.Attributes.Any(a => a.Name == "type" && a.Value == "password");
+
+    /// <summary>A mouse event in CSS pixels of the page's viewport, routed into an out-of-process iframe like Chromium does.</summary>
+    private void Mouse(FakeTarget page, JsonObject parameters)
+    {
+        var type = parameters["type"]!.GetValue<string>();
+        var (x, y) = (parameters["x"]!.GetValue<double>(), parameters["y"]!.GetValue<double>());
+        var (target, node) = HitAt(page, x, y);
+        var detail = $"{parameters["button"]?.GetValue<string>()} count={parameters["clickCount"]?.GetValue<int>()} mod={parameters["modifiers"]?.GetValue<int>()}";
+        Events.Enqueue(new FakePageEvent(target.TargetId, type, node?.BackendNodeId ?? 0, detail));
+        if (type == "mouseReleased" && node is not null)
+        {
+            OnClick?.Invoke(target, node);
+        }
+    }
+
+    private static (FakeTarget Target, FakeDom? Node) HitAt(FakeTarget target, double cssX, double cssY)
+    {
+        var x = cssX + (target.Document.ScrollX / target.DevicePixelRatio);
+        var y = cssY + (target.Document.ScrollY / target.DevicePixelRatio);
+        var hit = target.Document.NodesOfDocument()
+            .Where(n => n.NodeType == 1 && n.Box is { } b && x >= b[0] / target.DevicePixelRatio && y >= b[1] / target.DevicePixelRatio &&
+                        x < (b[0] + b[2]) / target.DevicePixelRatio && y < (b[1] + b[3]) / target.DevicePixelRatio)
+            .LastOrDefault();
+        if (hit is { Name: "iframe", ContentBox: { } box } && target.Frame(hit.FrameId) is { } frame)
+        {
+            return HitAt(frame, cssX - box[0], cssY - box[1]);
+        }
+
+        return (target, hit);
+    }
+
+    /// <summary>Key events: <c>selectAll</c>, Delete/Backspace on a selection, typed text into the focused field.</summary>
+    private void Key(JsonObject parameters)
+    {
+        var type = parameters["type"]!.GetValue<string>();
+        var key = parameters["key"]?.GetValue<string>() ?? "";
+        var commands = parameters["commands"]?.AsArray().Select(c => c!.GetValue<string>()).ToArray() ?? [];
+        var focused = Focus;
+        Events.Enqueue(new FakePageEvent(focused?.Target.TargetId ?? "", type, focused?.Node.BackendNodeId ?? 0, $"{key} mod={parameters["modifiers"]?.GetValue<int>()}{(commands.Length > 0 ? " " + string.Join(",", commands) : "")}"));
+        if (type == "keyUp" || focused is not { } f)
+        {
+            return;
+        }
+
+        if (commands.Contains("selectAll"))
+        {
+            AllSelected = true;
+            return;
+        }
+
+        if (key is "Delete" or "Backspace" && AllSelected)
+        {
+            f.Node.InputValue = "";
+            AllSelected = false;
+            return;
+        }
+
+        if (parameters["text"]?.GetValue<string>() is { Length: > 0 } text && text != "\r" && f.Node.Name is "input" or "textarea")
+        {
+            f.Node.InputValue = (AllSelected ? "" : f.Node.InputValue ?? "") + text;
+            AllSelected = false;
         }
     }
 
@@ -465,6 +691,27 @@ internal sealed class FakeCdpHost : ICdpHost
     public NodeBounds? WindowBounds(long window) => Windows.TryGetValue(window, out var b) ? b : null;
 
     public long WindowAt(int x, int y) => WindowAtPoint;
+
+    public long RootWindow(long window)
+    {
+        var current = window;
+        while (Parents.TryGetValue(current, out var parent) && parent != 0)
+        {
+            current = parent;
+        }
+
+        return Windows.ContainsKey(current) || Parents.ContainsKey(current) || window == current ? current : 0;
+    }
+
+    /// <summary>Process of the top-level window at any point (hardware hit tests); 0 = none.</summary>
+    public int RootProcessAtPoint { get; set; }
+
+    public int RootProcessAt(int x, int y) => RootProcessAtPoint;
+
+    /// <summary>Window → owning process.</summary>
+    public Dictionary<long, int> WindowProcesses { get; } = [];
+
+    public int ProcessOfWindow(long window) => WindowProcesses.GetValueOrDefault(window);
 
     public IReadOnlyList<LoopbackListener> LoopbackListeners() => Listeners.ToArray();
 

@@ -30,6 +30,15 @@ public interface ICdpHost
     /// <summary>The deepest window at a physical point (overlays skipped), 0 = none.</summary>
     long WindowAt(int x, int y);
 
+    /// <summary>The top-level window of a window (<c>GA_ROOT</c>), 0 if it is gone (actions: whose process decides, SPEC-PHASE4 §3.5).</summary>
+    long RootWindow(long window);
+
+    /// <summary>Process of the top-level window at a physical point, 0 = none (hardware input: who receives the click).</summary>
+    int RootProcessAt(int x, int y);
+
+    /// <summary>Process that owns a window, 0 if it is gone.</summary>
+    int ProcessOfWindow(long window);
+
     /// <summary>Listening sockets bound to loopback addresses.</summary>
     IReadOnlyList<LoopbackListener> LoopbackListeners();
 
@@ -58,6 +67,12 @@ public sealed class WindowsCdpHost : ICdpHost, IDisposable
     public NodeBounds? WindowBounds(long window) => ChromiumWindows.WindowBounds((nint)window) is { } r ? new NodeBounds(r.X, r.Y, r.Width, r.Height) : null;
 
     public long WindowAt(int x, int y) => WindowProbe.WindowAt(x, y);
+
+    public long RootWindow(long window) => WindowProbe.RootOf((nint)window);
+
+    public int RootProcessAt(int x, int y) => WindowProbe.ProcessIdsAt(x, y).Root;
+
+    public int ProcessOfWindow(long window) => WindowProbe.ProcessIdOf((nint)window);
 
     public IReadOnlyList<LoopbackListener> LoopbackListeners() =>
         TcpListeners.All().Where(l => l.IsLoopback).Select(l => new LoopbackListener(l.Port, l.ProcessId)).Distinct().ToArray();

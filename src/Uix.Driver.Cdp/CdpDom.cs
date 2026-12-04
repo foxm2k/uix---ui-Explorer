@@ -110,6 +110,31 @@ public sealed class DomNode
 
     public bool AxLoaded { get; internal set; }
 
+    /// <summary>
+    /// Current value of a form field (<c>DOMSnapshot</c> <c>inputValue</c>), for checks and verification of actions; never kept for a
+    /// secret field (<see cref="IsSecretField"/>) and never shown in properties or logs.
+    /// </summary>
+    internal string? InputValue { get; set; }
+
+    /// <summary>A document: its scroll offset in CSS pixels at capture time (hit tests take document coordinates).</summary>
+    public (double X, double Y) DocumentScroll { get; internal set; }
+
+    /// <summary><c>option</c>: selected at capture time (<c>optionSelected</c>).</summary>
+    public bool IsSelected { get; internal set; }
+
+    /// <summary>Checkbox or radio button: checked at capture time (<c>inputChecked</c>).</summary>
+    public bool IsChecked { get; internal set; }
+
+    /// <summary>
+    /// A field for secrets (SPEC-PHASE4 §3.6): <c>input[type=password]</c>, or <c>autocomplete</c> with <c>current-password</c>,
+    /// <c>new-password</c> or <c>one-time-code</c>.
+    /// </summary>
+    public bool IsSecretField =>
+        Kind == DomKind.Element &&
+        ((Role == "input" && string.Equals(GetAttribute("type")?.Trim(), "password", StringComparison.OrdinalIgnoreCase)) ||
+         (GetAttribute("autocomplete") is { } autocomplete &&
+          autocomplete.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Any(t => t.ToLowerInvariant() is "current-password" or "new-password" or "one-time-code")));
+
     public string? GetAttribute(string name)
     {
         foreach (var (key, value) in Attributes)
@@ -224,6 +249,7 @@ public static class DomSnapshotBuilder
         {
             node.Order = order++;
             context.ApplyBounds(node);
+            context.ApplyFormState(node);
         }
 
         // DOM.getDocument switched the DOM agent on (it would stream every mutation of the page to Uix); the rest works without it.
@@ -470,6 +496,13 @@ public static class DomSnapshotBuilder
         /// <summary>Elements whose <c>overflow</c> is not <c>visible</c>: they clip their descendants (scroll containers).</summary>
         public HashSet<int> Clips { get; } = [];
 
+        /// <summary>Form state: current values (<c>inputValue</c>), checked inputs and selected options.</summary>
+        public Dictionary<int, string> Values { get; } = [];
+
+        public HashSet<int> Checked { get; } = [];
+
+        public HashSet<int> Selected { get; } = [];
+
         public void ReadLayout(JsonElement snapshot)
         {
             if (!snapshot.TryGetProperty("documents", out var documents))
@@ -486,6 +519,7 @@ public static class DomSnapshotBuilder
                     continue;
                 }
 
+                ReadFormState(this, nodes, ids, strings);
                 var sx = document.TryGetProperty("scrollOffsetX", out var x) ? x.GetDouble() : 0;
                 var sy = document.TryGetProperty("scrollOffsetY", out var y) ? y.GetDouble() : 0;
                 Scroll[ids[0].GetInt32()] = (sx, sy);
@@ -509,6 +543,38 @@ public static class DomSnapshotBuilder
                         styles[i].EnumerateArray().Any(v => v.GetInt32() is var k && k >= 0 && k < strings.GetArrayLength() && strings[k].GetString() is { } o && o != "visible"))
                     {
                         Clips.Add(id);
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>Rare data of one document's node tree (<c>inputValue</c>, <c>inputChecked</c>, <c>optionSelected</c>).</summary>
+    private static void ReadFormState(FrameScope frame, JsonElement nodes, JsonElement ids, JsonElement strings)
+    {
+        int Id(JsonElement index) => index.GetInt32() is var i && i >= 0 && i < ids.GetArrayLength() ? ids[i].GetInt32() : -1;
+        if (nodes.TryGetProperty("inputValue", out var values) && values.TryGetProperty("index", out var valueIndex) &&
+            values.TryGetProperty("value", out var valueStrings) && strings.ValueKind == JsonValueKind.Array)
+        {
+            for (var i = 0; i < valueIndex.GetArrayLength() && i < valueStrings.GetArrayLength(); i++)
+            {
+                var s = valueStrings[i].GetInt32();
+                if (Id(valueIndex[i]) is var id and >= 0 && s >= 0 && s < strings.GetArrayLength())
+                {
+                    frame.Values[id] = strings[s].GetString() ?? "";
+                }
+            }
+        }
+
+        foreach (var (property, set) in new[] { ("inputChecked", frame.Checked), ("optionSelected", frame.Selected) })
+        {
+            if (nodes.TryGetProperty(property, out var flags) && flags.TryGetProperty("index", out var index))
+            {
+                foreach (var entry in index.EnumerateArray())
+                {
+                    if (Id(entry) is var id and >= 0)
+                    {
+                        set.Add(id);
                     }
                 }
             }
@@ -541,6 +607,19 @@ public static class DomSnapshotBuilder
             }
         }
 
+        /// <summary>Form state from the snapshot; the value of a secret field is never kept (SPEC-PHASE4 §3.6).</summary>
+        public void ApplyFormState(DomNode node)
+        {
+            if (node.Kind != DomKind.Element || Frames.FirstOrDefault(f => f.TargetId == node.TargetId) is not { } frame)
+            {
+                return;
+            }
+
+            node.InputValue = !node.IsSecretField && frame.Values.TryGetValue(node.BackendNodeId, out var value) ? value : null;
+            node.IsChecked = frame.Checked.Contains(node.BackendNodeId);
+            node.IsSelected = frame.Selected.Contains(node.BackendNodeId);
+        }
+
         /// <summary>
         /// Physical rectangle and <c>isOffscreen</c>: a hidden page, no layout box (<c>display: none</c>) or nothing visible inside
         /// the clip of the viewport, the enclosing frames and scroll containers (<c>overflow</c> not <c>visible</c>) → offscreen.
@@ -567,6 +646,8 @@ public static class DomSnapshotBuilder
             var scroll = frame.Scroll.GetValueOrDefault(document);
             if (node.Kind == DomKind.Document)
             {
+                var own = frame.Scroll.GetValueOrDefault(node.BackendNodeId);
+                node.DocumentScroll = (own.X / metrics.DevicePixelRatio, own.Y / metrics.DevicePixelRatio);
                 scroll = (0, 0); // a document's own box is its viewport
             }
 

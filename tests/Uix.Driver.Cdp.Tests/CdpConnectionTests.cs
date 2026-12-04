@@ -60,7 +60,7 @@ public sealed class CdpConnectionTests
         Assert.True(sw.Elapsed >= TimeSpan.FromMilliseconds(150));
 
         sw.Restart();
-        await Assert.ThrowsAsync<TimeoutException>(() => connection.SendAsync(CdpMethods.DomGetDocument, null, "HUNG", Ct));
+        await Assert.ThrowsAsync<CdpSessionHungException>(() => connection.SendAsync(CdpMethods.DomGetDocument, null, "HUNG", Ct)); // "not sent"
         Assert.True(sw.Elapsed < TimeSpan.FromMilliseconds(100), $"waited {sw.Elapsed}");
         Assert.Single(transport.Sent, r => r["sessionId"]?.GetValue<string>() == "HUNG"); // the second one was never sent
 

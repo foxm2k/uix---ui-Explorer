@@ -566,3 +566,38 @@ siehe `docs/ARCHITECTURE.md` §15.3). Uix selbst aktiviert im semantischen Modus
   `mode="hardware"` auf `InvokeButton` → trifft exakt (Action-Log), Cursor kehrt an die alte Stelle zurück
 - [ ] S20-06 **Gesperrte Sitzung:** Hardware-Aktion per Python mit Verzögerung starten (`time.sleep(5)`), währenddessen Win+L →
   `ActionFailedError` `desktopLocked`, keine Eingabe landet irgendwo
+
+## S21a – CDP-Aktionen (Phase 4)
+Automatisch abgesichert:
+- Zweistufige Allowlist (`CdpMethodsContractTests`): alle CDP-Methoden im Code ⊂ Lese- ∪ Aktions-Stufe, Aktions-Methoden nur in
+  `Uix.Driver.Cdp/Actions` (und als Literal in `CdpMethods`), ohne Freigabe, für eine fremde Session und nach dem Widerruf abgelehnt;
+  verbotene Methoden (`Page.navigate/reload`, `Target.create/closeTarget`, `Browser.close`, `Overlay.*`, `Emulation.*`, Drag-/Touch-/
+  `synthesize*`-Events, IME) auch mit Freigabe abgelehnt; Parameter begrenzt (kein Wheel/Pen, nur `selectAll`/`moveToEndOfDocument`,
+  `callFunctionOn` nur mit Katalog-Funktion und Werten); der Katalog (`selectOption`) wortgleich, jedes `functionDeclaration` im Code
+  aus dem Katalog.
+- Gegen den Fake-Browser (`CdpActionTests`, `CdpActionDaemonTests`): Zustände (enabled/editable/sensitive inkl. Passwort und
+  `one-time-code`, offscreen + scrollbar, `pageUrl`/`documentUrl`), Klick mit Doppel-/Rechtsklick, Modifiern und Offset in CSS-Pixeln,
+  Klicks in geschlossenen Shadow Roots und OOPIFs über die Session der Seite, Scrollen unter den Falz, Verdeckung (`occluded`, nichts
+  gesendet), `type` (ersetzen/anhängen, verifiziert; Passwort nie zurückgelesen, nie im Snapshot), `sendKeys` (Modifier-Reihenfolge),
+  `select` (Katalog, `notEnabled`, `notFound`, additiv), `focus` (AX `focused`), hängende Seite nach dem Drücken → `dispatched` +
+  `TargetBusy`, Loslassen trotzdem gesendet, kein Retry, andere Tabs lesbar; Navigation → `ElementStale` ohne Senden. Read-only-Daemon:
+  kein einziges Aktions-Kommando, auch nicht bei `dryRun` (AK-G1/AK-C4); `allowedOrigins` (Seite **und** Frame-Dokument),
+  `sensitiveTarget`, `techNotAllowed`, Redaction in Antwort/Audit/Log.
+- Gegen ein privates Edge (`CliCdpActionDesktopTests`, `uix daemon` auf privater Pipe mit `--exit-with`, Policy nur `cdp`/`semantic`/
+  Origins des Testservers): click/invoke/type/select/focus/sendKeys in Hauptdokument, geschlossenem Shadow Root, Same-Origin-Frame und
+  OOPIF, Unicode-Text, Auto-Wait (verzögerter Button), blockierender Click-Handler → `dispatched`, Seite danach wieder bedienbar;
+  **Cursor und Vordergrundfenster exakt unverändert**; Passwort nur mit `--allow-sensitive-input`, Seite loggt nur die Länge.
+
+- [ ] S21a-01 **Echter Browser im Hintergrund:** Edge mit eigenem Profil und `--remote-debugging-port=0` starten
+  (`msedge --user-data-dir=%TEMP%\uix-manual --remote-debugging-port=0 http://localhost:<port>/actions.html` über einen lokalen
+  Webserver auf `tests/TestApps/Web`; der OOPIF-Rahmen bleibt dort leer, weil nur der `WebTestServer` `{{OTHER_ORIGIN}}` ersetzt), ein
+  anderes Fenster davorlegen, `uix daemon --allow-actions --allow-process msedge.exe --policy <Datei mit techs ["cdp"], modes
+  ["semantic"], allowedOrigins ["http://localhost:<port>/"]> --pipe uix-manual --exit-with <PID der Python-Konsole>` (nur dieses
+  Test-Edge, CLAUDE.md), in Python `action_click`/`action_type` auf am Fenster verankerte Elemente (`window[process="msedge.exe", name^="Uix Web Actions"] >>
+  cdp::button[attr.id="go"]`) → die Seite reagiert (Log unten auf der Seite), das Edge-Fenster bleibt **hinten**, der Mauszeiger bewegt
+  sich nicht
+- [ ] S21a-02 **`alert()` aus einem Klick:** auf einer eigenen Testseite einen Button mit `onclick="alert('x')"` per `action_click`
+  auslösen → Ergebnis `dispatched: True` mit `TargetBusy` nach ~1 s; weitere Aktionen auf **dieser** Seite → `Timeout`, andere Tabs/Apps
+  normal; nach dem Schließen des Dialogs von Hand ist die Seite wieder bedienbar
+- [ ] S21a-03 **Hohe Skalierung/Zoom:** Edge mit 150 % Zoom bzw. auf einem Monitor mit 150 % – Klick auf einen Button unter dem Falz
+  (Seite scrollt, Klick trifft), `uix highlight` des Ziels deckt sich danach mit dem Button
