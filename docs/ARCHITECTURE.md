@@ -598,8 +598,9 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   Host-Fenster); Zeilen werden aus den sichtbaren Wörtern neu gebildet. (d) OCR-Aktionen: `click`/`focus` → `sendInput.click`, alles
   andere `noSemanticEquivalent` (auch `mode: semantic`), ohne Hardware in der Policy `modeNotAllowed`; Zielprozess = Prozess des
   Host-Fensters. (e) „Inspect with ocr“ für jeden UIA-Knoten mit Rechteck unterhalb des Desktops, nur wenn `ocr` bereit ist.
-- **Offen:** AK-O4 live (`UIX_TEST_INPUT=1`, Hände weg) steht aus, bis der User zustimmt; manuelle Prüfungen S25-01…06 im gesammelten
-  Endtest. Lokal nur `de-DE` – andere Sprachen ungetestet.
+- **AK-O4 live** (`UIX_TEST_INPUT=1`, mit Freigabe des Users, 2026-12-05): grün – Hardware-Klick trifft „Speichern“ auf der Canvas,
+  keine Taste gedrückt, Cursor zurück. Die Probe-Ausnahme zu SPEC §4.2 ist mit dem User abgestimmt und dort nachgetragen.
+- **Offen:** manuelle Prüfungen S25-01…06 im gesammelten Endtest. Lokal nur `de-DE` – andere Sprachen ungetestet.
 - **Übergabe an S26 (LLM-Snapshot und Set-of-Mark):** `docs/SPEC-PHASE5.md` §5. `includeOcr` nutzt `OcrDriver.AttachAsync` +
   `FindAsync` (Wörter haben keine semantischen Aktionen, also nur Hardware-Klick); IDs `e:N` aus der Registry. Snapshots lesen Werte
   sensibler Felder nie (Invariante 19). MCP bekommt zwei Lese-Tools (14), die ersten 12 byte-gleich (`*.phase5.json`).

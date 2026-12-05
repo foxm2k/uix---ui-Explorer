@@ -129,7 +129,9 @@ TreeChangeKind     = "children" | "updated" | "removed"
 - **Kein Claim, kein Stitching:** OCR erscheint nicht von selbst im Baum, im Picker-Hover oder in `element.fromPoint` ohne `tech`
   (`CanClaimPrimary = false`, Claim `none`). Explizit: `ocr::` in Selektoren, `element.fromPoint { tech: "ocr" }`,
   `picker.start { tech: "ocr" }`, „Inspect with OCR“ (nur für Knoten mit Rechteck), `includeOcr` in S26.
-- Der Treiber lädt erst beim ersten expliziten Gebrauch; vorher keine Mehrlast.
+- Der Treiber lädt erst beim ersten expliziten Gebrauch; vorher keine Mehrlast. Einzige Ausnahme (mit dem User abgestimmt, S25):
+  eine einmalige Sprach-Probe beim Daemon-Start auf einem kurzlebigen Thread für `driverStatus`/`uix status` (ohne konfigurierte
+  Sprache einmal `TryCreateFromUserProfileLanguages`, Engine sofort freigegeben); Worker, Aufnahmen und Erkennung erst bei Bedarf.
 
 ### 4.3 Vokabular und Identität
 - Rollen: `region` (Einstiegswurzel, Name leer), `line` (Name = Zeilentext), `word` (Name = Wort). `word`-Knoten sind Kinder ihrer

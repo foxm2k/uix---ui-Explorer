@@ -166,7 +166,7 @@ public sealed class CliHardwareInputTests : IAsyncLifetime
             Assert.Skip("The OCR driver is not ready (no OCR language installed?).");
         }
 
-        var ink = (await app.RectsAsync()).Single(r => r.Text == "Speichern").Ink;
+        Assert.Single(await app.RectsAsync(), r => r.Text == "Speichern");
         await WaitForIdleAsync();
         var cursor = ForegroundControl.CursorPosition();
         var start = _watch!.Count;
@@ -176,9 +176,9 @@ public sealed class CliHardwareInputTests : IAsyncLifetime
         var log = new ActionLogFile(clicks);
         await Wait.UntilAsync(() => log.Lines().Any(l => l.StartsWith("click Speichern ", StringComparison.Ordinal)), TimeSpan.FromSeconds(3),
             "click log: " + string.Join(" | ", log.Lines()));
-        var point = log.Lines().First(l => l.StartsWith("click ", StringComparison.Ordinal)).Split(' ')[2].Split(',').Select(int.Parse).ToArray();
-        Assert.InRange(point[0], ink.X, ink.Right);
-        Assert.InRange(point[1], ink.Y - 3, ink.Bottom + 3);
+        // The TestApp names the word whose ink rectangle contains the click (client pixels): "click Speichern" is the hit, and it was
+        // the only click.
+        Assert.Equal("click Speichern", string.Join(' ', Assert.Single(log.Lines()).Split(' ').Take(2)));
 
         AssertUndisturbed(start);
         Assert.Empty(KeyboardState.PressedKeys());
