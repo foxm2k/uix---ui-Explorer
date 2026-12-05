@@ -78,4 +78,10 @@ public static class ProtocolLimits
     /// <summary>Default and range of <c>page.annotatedScreenshot</c> <c>maxMarks</c> (SPEC-PHASE5 §5.4).</summary>
     public const int DefaultScreenshotMarks = 50;
     public const int MaxScreenshotMarks = 200;
+
+    /// <summary>Budget of generating the selector of one recorded step (SPEC-PHASE5 §6.3).</summary>
+    public const int RecorderGenerateTimeoutMs = 3000;
+
+    /// <summary>Most steps of one recording (further input is ignored with a warning) and of one <c>code.export</c>.</summary>
+    public const int MaxRecordedSteps = 2000;
 }

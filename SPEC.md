@@ -245,10 +245,16 @@ TreeView        = "control" | "raw" | "content"                                 
 | `tree.unwatch` (ab S24) | `{}` | `{}` (leert das Watch-Set der Verbindung) |
 | `page.snapshot` (ab S26) | `{ elementId?, selector?, maxNodes? = 300 (1–2000), maxChars? = 12000 (1000–100000), includeOffscreen?, includeOcr? }` (genau eins von `elementId`/`selector`; ein Selektor muss genau ein Element treffen, sonst `InvalidParams` mit der Trefferzahl) | `{ text, nodes: SnapshotNode[], total, truncated, durationMs, diagnostics }` – `SnapshotNode { elementId?, depth, tech, role, name?, value?, states?, rect? }`; `elementId` nur für interaktive Knoten und die Wurzel, sofort in `action.*`/`dryRun` nutzbar; Werte sensibler Felder nie; Budget 5 s (`Timeout`), hängende Teile → Warnung `PartialResult` (Details: `docs/SPEC-PHASE5.md` §5) |
 | `page.annotatedScreenshot` (ab S26) | `{ elementId?, selector?, padding?, maxDimension?, maxMarks? = 50 (1–200), includeOcr? }` | wie `element.screenshot` plus `marks: ScreenshotMark[] { label, elementId, tech, role, name?, rect, imageRect }` und `truncated`; Marke `N` = Element `e:N`, nur sichtbare, nicht verdeckte interaktive Elemente, größte zuerst (Fehler wie `element.screenshot`, u. a. `NotCapturable`) |
+| `recorder.start` (ab S27) | `{ preferTech? }` | `{}` – Aufnahme für diese Verbindung (globale Hooks, die nichts schlucken und injizierte Eingaben ignorieren; Overlay `● REC`); `PickerBusy` (-32005) während eines Picks, einer ausgeführten Aktion oder einer anderen Aufnahme; `UnsupportedTech` bei unbekanntem `preferTech` (Details: `docs/SPEC-PHASE5.md` §6) |
+| `recorder.pause` / `recorder.resume` (ab S27) | `{}` | `{}` – Hooks aus bzw. wieder ein; das Feld, in das getippt wurde, wird vorher abgeschlossen; nur die startende Verbindung (sonst `InvalidParams`) |
+| `recorder.stop` (ab S27) | `{}` | `{ steps: RecordedStep[] }` – `RecordedStep { id, kind: "click" \| "doubleClick" \| "rightClick" \| "type" \| "sendKeys", selector?, unique?, unverified?, alternatives?, elementId?, target?: NodeSummary, text?, replace?, redacted?, redactedReason?, incomplete?, keys?, button?, modifiers?, offset?, warnings: string[] }`; wartet höchstens 5 s auf offene Selektoren; nur die startende Verbindung |
+| `code.export` (ab S27) | `{ steps: RecordedStep[] (≤ 2000), language: "python" \| "csharp" \| "cli", timeoutMs? (0–60000) }` | `{ code, warnings: string[] }` – zustandslos; redigierte Schritte lesen ihr Geheimnis aus `UIX_SECRET_n`; der Text der Schritte erscheint nie im Log |
 
 **Notifications (Server → Client, nur an den Client, der `picker.start` aufgerufen hat):** `picker.hover { node }`, `picker.picked { node, ancestors: NodeSummary[], selector?, unique?, model? }` (`ancestors` = Control-View-Pfad wie `tree.ancestors`, leer, wenn er nicht ermittelbar war; `selector`/`unique`/`model` wie `selector.generate`, fehlen, wenn die Generierung scheitert; Pfad und Selektor teilen sich ein Budget von 3 s, danach kommt der Pick ohne sie – er gilt trotzdem), `picker.cancelled { reason: "user" | "request" | "shutdown" }`, `picker.paused { durationMs: int }` (ab S8: `F2`, §3; danach folgt wieder `picker.hover`, sobald ein Element unter der Maus liegt)
 
 **Notification `tree.changed` (ab S24, nur an die Verbindung, die beobachtet):** `{ changes: { elementId, kind: "children" | "updated" | "removed", node? }[], resync? }` – `children` = Kinderliste geändert, `updated` = eigene Zusammenfassung (in `node`), `removed` = Element weg, `resync: true` = alle beobachteten Knoten neu laden. Pro Verbindung ist höchstens eine Notification unterwegs; was währenddessen anfällt, kommt zusammengefasst in der nächsten (ein Rückstau über 1000 Änderungen wird zu `resync`). Das Verbindungsende leert das Watch-Set.
+
+**Notifications des Recorders (ab S27, nur an die Verbindung, die `recorder.start` aufgerufen hat, in Reihenfolge):** `recorder.step { step }` (neuer Schritt, der Selektor folgt meist erst), `recorder.stepUpdated { step }` (ersetzt den Schritt gleicher `id`: Selektor fertig, Doppelklick, Warnung), `recorder.state { state: "recording" \| "paused" \| "stopped", reason? }`. Getippter Text steht nur in diesen Notifications und in `recorder.stop`; sensible, geschützte, höher privilegierte und nicht einstufbare Ziele ergeben `type { redacted: true, redactedReason }` ohne Text. Das Verbindungsende beendet die Aufnahme sofort (Hooks aus, ohne weitere Notifications).
 
 Parameterlose Methoden akzeptieren `{}` oder fehlende `params`. `picker.cancel` darf jeder Client aufrufen.
 
@@ -281,7 +287,8 @@ ab S8 `pause` (`picker.paused`), ab S10 `screenshot` (`element.screenshot`), ab 
 `spatial` (Anker-Pseudos, `labeledby`, `selector.anchor`), ab S14 `multitech` (`tech::`-Wechsel, `attr.*`, `[key]`, Stitching, `driverStatus`;
 `docs/SPEC-PHASE3.md`), ab S19 `actions` (`action.*`; `dryRun` immer, Ausführen nur mit `actionPolicy.enabled`,
 `docs/SPEC-PHASE4.md`), ab S24 `treeWatch` (`tree.watch`/`tree.unwatch`/`tree.changed`, `docs/SPEC-PHASE5.md` §3), ab S26 `snapshot`
-(`page.snapshot`/`page.annotatedScreenshot`, `docs/SPEC-PHASE5.md` §5) und mit
+(`page.snapshot`/`page.annotatedScreenshot`, `docs/SPEC-PHASE5.md` §5), ab S27 `recorder` (`recorder.*`, `code.export`,
+`docs/SPEC-PHASE5.md` §6) und mit
 `--automation uia2` außerdem `uia2`.
 
 ## 7. Phase 1.5 – MCP-Server (umgesetzt in S9)
@@ -385,7 +392,7 @@ Uix.TestApp.Wpf, Uix.TestApp.WinForms, Notepad, Rechner (UWP), Datei-Explorer, E
 - **Phase 3:** Weitere Treiber (MSAA/IA2, Java Access Bridge, Chromium/CDP, SAP GUI Scripting), Technologie-Wechsel per `tech::` (§5.3)
 - **Phase 4 (umgesetzt, verbindlich spezifiziert in `docs/SPEC-PHASE4.md`):** Aktions-API (click/type/sendKeys/invoke/select/focus) mit
   Auto-Waiting und Default-Deny-Sicherheitsmodell (S19–S23)
-- **Phase 5 (geplant, verbindlich spezifiziert in `docs/SPEC-PHASE5.md`):** UIA-Events und Live-Refresh (S24), lokaler OCR-Treiber `ocr::`
+- **Phase 5 (umgesetzt, verbindlich spezifiziert in `docs/SPEC-PHASE5.md`; Übernahme in dieses Dokument in S31):** UIA-Events und Live-Refresh (S24), lokaler OCR-Treiber `ocr::`
   (S25), LLM-Snapshot und Set-of-Mark-Screenshot (S26), Aktions-Recorder mit Code-Export (S27)
 - **Phase 6 (später):** Chrome-/Edge-Extension (Manifest V3 + Native Messaging) und SAP GUI Scripting (`sap::`) (S28–S30)
 - **Abschluss (S31, später):** Übernahme von `docs/SPEC-PHASE2..6.md` in dieses Dokument, Open-Source-`README.md`, Befunde aus dem

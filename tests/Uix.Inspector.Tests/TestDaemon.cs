@@ -11,12 +11,14 @@ internal sealed class TestDaemon : IAsyncDisposable
     private readonly StringWriter _log = new();
 
     /// <param name="screenshots">Report the <c>screenshot</c> capability and capture from <see cref="Screen"/> (S10).</param>
-    public TestDaemon(string? pipeName = null, bool screenshots = false)
+    /// <param name="recorder">Report the <c>recorder</c> capability; input comes from <see cref="Hooks"/> (S27).</param>
+    public TestDaemon(string? pipeName = null, bool screenshots = false, bool recorder = false)
     {
         PipeName = pipeName ?? $"uix.test.{Guid.NewGuid():N}";
+        string[] capabilities = ["picker", "tree", "fuzzy", "spatial", .. screenshots ? new[] { "screenshot" } : [], .. recorder ? new[] { "recorder" } : []];
         Server = new DaemonServer(
-            new DaemonServerOptions(PipeName, "9.9.9-test", screenshots ? ["picker", "tree", "fuzzy", "spatial", "screenshot"] : ["picker", "tree", "fuzzy", "spatial"]),
-            Platform, Elements, new TextWriterLog(TextWriter.Synchronized(_log)), capture: screenshots ? Screen : null);
+            new DaemonServerOptions(PipeName, "9.9.9-test", capabilities),
+            Platform, Elements, new TextWriterLog(TextWriter.Synchronized(_log)), capture: screenshots ? Screen : null, recorder: recorder ? Hooks : null);
         _run = Server.RunAsync(CancellationToken.None);
     }
 
@@ -30,6 +32,9 @@ internal sealed class TestDaemon : IAsyncDisposable
     public FakeElementService Elements { get; } = new();
 
     public FakeScreenCapturePlatform Screen { get; } = new();
+
+    /// <summary>Fake recorder hooks (S27): the test plays the user's clicks and keys.</summary>
+    public FakeRecorderPlatform Hooks { get; } = new();
 
     public DaemonServer Server { get; }
 

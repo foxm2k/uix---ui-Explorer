@@ -98,6 +98,16 @@ public static class PythonClientGenerator
             "    length = len(self.text) if isinstance(self.text, str) else \"?\"",
             "    return f\"TypeParams(text=<redacted {length} chars>, {fields})\"",
         ],
+
+        // S27: recorded text (steps in notifications, recorder.stop, code.export) never shows up in a repr either.
+        ["RecordedStep"] =
+        [
+            "def __repr__(self) -> str:",
+            "    \"\"\"Like the dataclass repr, but the text redacted to its length (invariant 19).\"\"\"",
+            "    fields = \", \".join(f\"{name}={getattr(self, name)!r}\" for name in self.__dataclass_fields__ if name != \"text\")",
+            "    length = len(self.text) if isinstance(self.text, str) else 0",
+            "    return f\"RecordedStep(text=<redacted {length} chars>, {fields})\"",
+        ],
     };
 
     private static string[] Lines(string text) => text.ReplaceLineEndings("\n").Split('\n');

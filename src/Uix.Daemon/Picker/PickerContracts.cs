@@ -40,4 +40,8 @@ public interface IPickerClient
     Task NotifyPausedAsync(int durationMs);
 }
 
-public sealed class PickerBusyException(string message) : Exception(message);
+/// <param name="reason">Short reason for the audit: <c>pickerActive</c> or (S27) <c>recorderActive</c>.</param>
+public sealed class PickerBusyException(string message, string reason = "pickerActive") : Exception(message)
+{
+    public string Reason { get; } = reason;
+}

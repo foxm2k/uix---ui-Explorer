@@ -1185,3 +1185,66 @@ div.anchor-outcome.error-text {
 .action-outcome > .icon-button {
   align-self: flex-start;
 }
+
+/* Recorder (S27) */
+.recorder-steps {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 320px;
+  overflow: auto;
+}
+
+.recorder-step {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.recorder-step-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.recorder-step-buttons {
+  display: flex;
+  gap: 4px;
+}
+
+.recorder-selector,
+.recorder-text {
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: 12px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.recorder-warnings {
+  margin: 0;
+  padding-left: 16px;
+}
+
+.recorder-export {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.recorder-code {
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: 12px;
+  max-height: 260px;
+  overflow: auto;
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  white-space: pre;
+}

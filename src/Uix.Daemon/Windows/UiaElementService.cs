@@ -57,6 +57,9 @@ public sealed class UiaInspectionDriver(UiaDriver driver, TimeSpan? hoverTimeout
     public async Task<InspectedNode?> FromPointAsync(int x, int y, CancellationToken cancellationToken) =>
         await driver.ElementFromPointAsync(x, y, _hoverTimeout, cancellationToken).ConfigureAwait(false) is { } located ? Inspected(located) : null;
 
+    public async Task<InspectedNode?> FocusedAsync(CancellationToken cancellationToken) =>
+        await driver.FocusedElementAsync(_hoverTimeout, cancellationToken).ConfigureAwait(false) is { } located ? Inspected(located) : null;
+
     public InspectedNode FromSelectorNode(INode node) =>
         node is UiaNode uia ? Inspected(uia.Element) : throw new ArgumentException($"Not a UIA node: {node?.GetType().Name ?? "null"}.", nameof(node));
 

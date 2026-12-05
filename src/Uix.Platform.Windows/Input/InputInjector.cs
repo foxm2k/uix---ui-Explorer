@@ -14,7 +14,13 @@ public sealed class InputInjector : IInputInjector
     /// <summary><c>sizeof(INPUT)</c>: 40 bytes on x64 (probe P3).</summary>
     public static int InputSize => Marshal.SizeOf<INPUT>();
 
-    public int Inject(IReadOnlyList<NativeInput> batch)
+    public int Inject(IReadOnlyList<NativeInput> batch) => Inject(batch, extraInfo: 0);
+
+    /// <summary>
+    /// Tests only (S27, AK-R1 with real hooks): input carrying <paramref name="extraInfo"/> in <c>dwExtraInfo</c>, e.g.
+    /// <see cref="RecorderInputHooks.TestMarker"/>. The daemon never sends a marker.
+    /// </summary>
+    internal int Inject(IReadOnlyList<NativeInput> batch, nuint extraInfo)
     {
         ArgumentNullException.ThrowIfNull(batch);
         if (batch.Count == 0)
@@ -25,13 +31,13 @@ public sealed class InputInjector : IInputInjector
         var inputs = new INPUT[batch.Count];
         for (var i = 0; i < batch.Count; i++)
         {
-            inputs[i] = ToNative(batch[i]);
+            inputs[i] = ToNative(batch[i], extraInfo);
         }
 
         return (int)PInvoke.SendInput(inputs, InputSize);
     }
 
-    internal static INPUT ToNative(NativeInput input)
+    internal static INPUT ToNative(NativeInput input, nuint extraInfo = 0)
     {
         var native = new INPUT();
         if (input.Type == NativeInputType.Mouse)
@@ -40,6 +46,7 @@ public sealed class InputInjector : IInputInjector
             native.Anonymous.mi.dx = input.Dx;
             native.Anonymous.mi.dy = input.Dy;
             native.Anonymous.mi.dwFlags = (MOUSE_EVENT_FLAGS)(uint)input.MouseFlags;
+            native.Anonymous.mi.dwExtraInfo = extraInfo;
         }
         else
         {
@@ -49,6 +56,7 @@ public sealed class InputInjector : IInputInjector
                 ? input.Scan
                 : (ushort)PInvoke.MapVirtualKey(input.VirtualKey, MAP_VIRTUAL_KEY_TYPE.MAPVK_VK_TO_VSC);
             native.Anonymous.ki.dwFlags = (KEYBD_EVENT_FLAGS)(uint)input.KeyFlags;
+            native.Anonymous.ki.dwExtraInfo = extraInfo;
         }
 
         return native;

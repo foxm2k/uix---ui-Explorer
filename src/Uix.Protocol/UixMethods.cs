@@ -39,10 +39,19 @@ public static class UixMethods
     public const string ActionSelect = "action.select";
     public const string ActionFocus = "action.focus";
 
+    public const string RecorderStart = "recorder.start";
+    public const string RecorderPause = "recorder.pause";
+    public const string RecorderResume = "recorder.resume";
+    public const string RecorderStop = "recorder.stop";
+    public const string CodeExport = "code.export";
+
     // Notifications (server -> client)
     public const string PickerHover = "picker.hover";
     public const string PickerPicked = "picker.picked";
     public const string PickerCancelled = "picker.cancelled";
     public const string PickerPaused = "picker.paused";
     public const string TreeChanged = "tree.changed";
+    public const string RecorderStep = "recorder.step";
+    public const string RecorderStepUpdated = "recorder.stepUpdated";
+    public const string RecorderStateChanged = "recorder.state";
 }

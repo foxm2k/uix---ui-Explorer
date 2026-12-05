@@ -100,6 +100,10 @@ public partial class RoutedElementService : IElementService
 
     public Task<LocatedNode?> FromPointAsync(int x, int y, CancellationToken cancellationToken) => FromPointAsync(x, y, null, false, cancellationToken);
 
+    /// <summary>The focus as the host driver (UIA) sees it; foreign content is reached through clicks (recorder, S27).</summary>
+    public async Task<LocatedNode?> FocusedAsync(CancellationToken cancellationToken) =>
+        await LocateAsync(_host, await _host.FocusedAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+
     public async Task<LocatedNode?> FromPointAsync(int x, int y, string? tech, bool strict, CancellationToken cancellationToken)
     {
         if (tech is not null)

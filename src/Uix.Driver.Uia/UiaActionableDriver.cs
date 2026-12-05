@@ -37,6 +37,9 @@ public sealed class UiaActionableDriver(UiaDriver driver, TimeSpan? callTimeout 
         return await driver.HitTestContainsAsync(Native(node), point.X, point.Y, callTimeout, cancellationToken).ConfigureAwait(false);
     }
 
+    public async ValueTask<FieldValue> ReadValueAsync(INode node, CancellationToken cancellationToken) =>
+        await driver.ReadFieldValueAsync(Native(node), callTimeout, cancellationToken).ConfigureAwait(false);
+
     /// <summary>Maps the facts to the driver-neutral state and the semantic method (pure, unit-tested).</summary>
     public static ActionTargetState StateFor(UiaActionFacts facts, ActionRequest request)
     {

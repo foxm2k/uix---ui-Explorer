@@ -3,16 +3,18 @@ import { nodeLabel, type ElementError } from '../inspector/requests.ts';
 import type { Workspace } from '../inspector/workspace.ts';
 import { ActionPanel } from './ActionPanel.tsx';
 import { AttributePanel } from './AttributePanel.tsx';
+import { RecorderPanel } from './RecorderPanel.tsx';
 import { SelectorPanel } from './SelectorPanel.tsx';
 import { useStoreState, useStoreVersion } from './useStore.ts';
 
-/** Right-hand side: selector editor (F6), test action (S23), attribute panel (F8) and property panel (F4). */
+/** Right-hand side: selector editor (F6), test action (S23), recorder (S27), attribute panel (F8) and property panel (F4). */
 export function DetailsPane({ workspace }: { workspace: Workspace }) {
   useStoreVersion(workspace.tree);
   return (
     <div className="details">
       <SelectorPanel workspace={workspace} />
       <ActionPanel workspace={workspace} />
+      <RecorderPanel workspace={workspace} />
       <AttributePanel workspace={workspace} />
       {workspace.screenshotSupported && <ScreenshotView workspace={workspace} />}
       <PropertiesView workspace={workspace} />

@@ -1,6 +1,6 @@
 # Architektur – Uix
-Status: v2.0 · 2026-12-04 · Phase 2, 3 und 4 (S19–S23) automatisiert umgesetzt, offen ist der gesammelte manuelle Endtest; Phase 5
-(S24–S27) läuft, S24 umgesetzt · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`, `docs/SPEC-PHASE3.md`, `docs/SPEC-PHASE4.md` und `docs/SPEC-PHASE5.md`
+Status: v2.1 · 2026-12-05 · Phase 2, 3, 4 (S19–S23) und 5 (S24–S27) automatisiert umgesetzt, offen ist der gesammelte manuelle
+Endtest (Phase 1–5) · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`, `docs/SPEC-PHASE3.md`, `docs/SPEC-PHASE4.md` und `docs/SPEC-PHASE5.md`
 (das *Was*) um das *Wie*
 
 ## 1. Überblick
@@ -548,7 +548,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S24 Tree-Events & Live-Refresh (Phase 5)** | `tree.watch/unwatch`, `tree.changed`, UIA-Handler (`UiaDriver.Watch.cs`, Lane, `keepAlive`), Polling, Debouncer/Diff/Storm-Schutz, Pins, Cleanup; Capability `treeWatch`; Schema-Export TS + Python, `UixClient.TreeChanged`; Inspector „Live refresh“ | Daemon-Tests mit Fake-Quelle und manueller Uhr, Desktop gegen dynamische TestApp-Bereiche, Vitest, Inspector-Desktop; AK-E1…E4 |
 | ✅ | **S25 OCR-Treiber** | `Uix.Driver.Ocr` mit WinRT-ABI-Interop, `IOcrEngine`/`FakeOcrEngine`, Attach an UIA-Elemente mit Rechteck, `region/line/word`, Cache, Kacheln, Sichtbarkeit, Generator-Profil, Hardware-Aktionen, `guarded` RDP/VM-Clients; Canvas-Fläche in der TestApp | Fake-Tests, IID-Contract-Test, Desktop gegen die Canvas-Fläche, `Category=Input`-Klick; AK-O1…O5 |
 | ✅ | **S26 LLM-Snapshot & Set-of-Mark** | `page.snapshot`, `page.annotatedScreenshot`, interaktive Rollen pro Treiber, Verdichtung, Textformat, Ziffernschrift, CLI `uix snapshot`/`screenshot --annotate`, Python, MCP-Tools 13/14 mit Phase-5-Baseline | Core-/Daemon-Tests, Pixeltests, MCP-Snapshot- und Präfix-Test, Desktop multi-tech; AK-V1…V4 |
-| ⬜ | **S27 Recorder & Code-Export** | `recorder.*`, `code.export`, Recorder-Hooks, Bündelung, Zielauflösung, Datenschutz, `● REC`, `Uix.Core/Codegen` (Python/C#/PowerShell), ergonomische Überladungen in `Uix.Client`, Recorder-Ansicht im Inspector; Probe P-R1 vorab | Fake-Hooks, Codegen-Snapshots + Ausführung, Inspector, `Category=Input` mit markierter Eingabe; AK-R1…R5, AK-T4 |
+| ✅ | **S27 Recorder & Code-Export** | `recorder.*`, `code.export`, Recorder-Hooks, Bündelung, Zielauflösung, Datenschutz, `● REC`, `Uix.Core/Codegen` (Python/C#/PowerShell), ergonomische Überladungen in `Uix.Client`, Recorder-Ansicht im Inspector; Probe P-R1 vorab | Fake-Hooks, Codegen-Snapshots + Ausführung, Inspector, `Category=Input` mit markierter Eingabe; AK-R1…R5, AK-T4 |
 
 ### Plan Phase 2 (Stand 2026-11-29)
 - **Was:** `docs/SPEC-PHASE2.md` (verbindlich). Reihenfolge S10 → S11 → S12a → S12b → S13; das Python-Paket kommt zuletzt, damit die
@@ -581,6 +581,26 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   explizit (`ocr::`, `tech: "ocr"`). Recorder nur Aufnahme + Code-Export, Text aus dem Feldwert, nie in Logs. MCP: 14 Lese-Tools, die
   ersten 12 byte-gleich zu Phase 3; kein Recorder/Watch über MCP. Lokal ist nur die OCR-Sprache `de-DE` installiert (Tests mit
   lateinischer Schrift, ohne Sprache übersprungen).
+
+### Übergabe (Stand nach S27 · Phase 5 automatisiert fertig · 2026-12-05)
+- **Stand:** S24–S27 sind fertig (SPEC-PHASE5 §11 „automatisiert erfüllt“). S27 (Aktions-Recorder mit Code-Export, SPEC-PHASE5 §6,
+  AK-R1…R5) – Details, Entscheidungen und Review in §16.5. Protokoll: `recorder.start/pause/resume/stop`, `code.export`, Notifications
+  `recorder.step/stepUpdated/state`, Capability `recorder` (`protocolVersion` 1), `SPEC.md` §6 ergänzt. MCP unverändert (14 Lese-Tools,
+  Snapshots unberührt; Invariante 21). `Uix.Client` hat ergonomische Aktions-Überladungen und `UixClientOptions.FromEnvironment()`.
+- **Tests (nach den Review-Fixes):** Clean-Build ohne Warnungen; `SchemaExport --check` aktuell; Web lint/test (323)/build grün;
+  Unit/Contract 1656 grün (bekannte Last-Wackler im Parallellauf: `PngEncoderTests.Full_hd_*`, `PickerServiceTests.Slow_hit_test_*`,
+  einzeln stabil); Python + ruff grün; Desktop/CLI nacheinander ohne `UIX_TEST_INPUT`: 315 Tests, 309 grün, 6 `Category=Input`
+  übersprungen (ein Wackler in `Fuzzy_operator_and_threshold_in_the_attribute_panel`: Chromium verlor gelegentlich die UIA-Auswahl
+  eines `<select>` – `SelectOption` prüft jetzt den Wert und wählt erneut; danach 5× und das Inspector-Projekt komplett grün). `RecorderHookInputTests` (AK-R1 mit echten
+  Hooks, `Category=Input`) ist geschrieben, aber noch nicht live gelaufen – nur nach Rücksprache mit dem User (30 s „Hände weg“).
+- **Offen:** gesammelter manueller Endtest Phase 1–5 (`docs/manual-tests.md`, Schnelldurchläufe, neu S27-01…08 und „Schnelldurchlauf
+  Phase 5“); AK-R1 live; danach Phase 6.
+- **Ausblick Phase 6 (S28–S30, `SPEC.md` §11):** Chrome-/Edge-Extension (Manifest V3 + Native Messaging) als zweiter Web-Weg neben CDP
+  (ohne Debug-Port, im Profil des Users – braucht ein eigenes Sicherheitsmodell analog Invariante 13, eine Freigabe pro Origin und
+  einen Native-Messaging-Host, der nur mit dem Daemon spricht) und SAP GUI Scripting (`sap::`, COM, nur mit aktiviertem Scripting
+  auf Server und Client; STA-Lanes wie MSAA). Davor eine eigene `docs/SPEC-PHASE6.md` mit dem User abstimmen und Probes (MV3-Service-
+  Worker-Lebensdauer, Native Messaging aus dem Paket, SAP-Scripting-Verfügbarkeit). Der Recorder kann dann Web-Schritte über die
+  Extension statt CDP aufnehmen (`preferTech`). **S31:** `SPEC-PHASE2..6` in `SPEC.md` übernehmen, README, Befunde des Endtests.
 
 ### Übergabe (Stand nach S26 · 2026-12-05)
 - **Stand:** S26 (LLM-Snapshot und Set-of-Mark, `docs/SPEC-PHASE5.md` §5, AK-V1…V4) ist fertig; Details und Review-Befunde in §16.4.
@@ -2387,3 +2407,72 @@ P/Invokes und FlaUI 5 im Scratchpad, gegen das Aktionsfenster der WPF-TestApp; d
   Phase 3 + Phase-5-Snapshots), `McpServerTests`, `ScreenshotLegendTests`, Python `test_fake_daemon`/`test_types`, Desktop
   `CliSnapshotDesktopTests` (AK-V1, AK-V2, NFR), `CliSnapshotMultiTechDesktopTests` (AK-V4: CDP mit `snapshot.html`, MSAA, Java, OCR),
   `McpDesktopTests`.
+
+### 16.5 Umsetzung S27 (Aktions-Recorder mit Code-Export)
+- **Protokoll:** `recorder.start { preferTech? }`, `recorder.pause`, `recorder.resume`, `recorder.stop` (→ `{ steps }`, wartet ≤ 5 s
+  auf offene Selektoren), `code.export { steps, language: python|csharp|cli, timeoutMs? }` (zustandslos, auch für bearbeitete
+  Schritte), Notifications `recorder.step`/`recorder.stepUpdated`/`recorder.state` nur an die startende Verbindung, Capability
+  `recorder`; DTOs in `Uix.Protocol/Dtos/RecorderDtos.cs`, C#-Events `UixClient.RecorderStep/RecorderStepUpdated/RecorderStateChanged`.
+  Andere Verbindungen: `PickerBusy` beim Start, `InvalidParams` bei pause/resume/stop. Nie über MCP (Invariante 21).
+- **Ausschluss (D13):** `Recorder/InputExclusion` hält Picker, Aufnahme und **ausgeführte** Aktionen gegenseitig aus (`PickerBusy`
+  mit Grund; eine Aktion während einer Aufnahme steht im Audit mit `recorderActive`); `dryRun` ist nie betroffen. Die bestehende
+  Phase-4-Beziehung Picker ↔ Hardware-Aktion bleibt.
+- **Hooks (`Uix.Platform.Windows/Input/RecorderInputHooks`):** eigene Klasse neben `PickerInputFilter`, Maus- und Tastatur-Hook auf dem
+  Win32-UI-Thread; Callbacks filtern nur (`Accept`: `LLMHF_INJECTED`/`LLKHF_INJECTED` → verworfen) und schreiben in Channels,
+  `CallNextHookEx` immer, nichts wird geschluckt. Pause = Hooks aus. Testmodus `acceptTestMarker` lässt injizierte Eingaben mit
+  `dwExtraInfo` = `TestMarker` durch – nur der In-Process-Test-Daemon schaltet ihn ein (`RecorderTestMarkerSourceTests` prüft, dass
+  kein Produktcode es tut); `InputInjector.Inject(batch, extraInfo)` ist intern. Overlay `● REC` bzw. `❚❚ REC paused` über
+  `HighlightOverlay` (Badge, `WS_DISABLED`, `WDA_EXCLUDEFROMCAPTURE`), `IRecorderPlatform` = Hooks + Badge + `Translate`
+  (`KeyTranslator`: `ToUnicodeEx(…, 0x4)` mit Layout des Vordergrund-Threads, Tottasten per eigenem `DeadKeyComposer`).
+- **Ablauf (`RecorderService`, `RecorderService.Input.cs`, `RecorderSession`):** eine Ereignisschleife pro Aufnahme, ein sequenzieller
+  Notification-Kanal (Reihenfolge Schritt → Update). Hover-Verfolgung (16 ms, Latest-wins); beim Mouse-Down der Hover-Treffer, wenn
+  ≤ 150 ms alt und ≤ 4 px entfernt, sonst Hit-Test über den Router (`preferTech`). Danach sofort Vorfahrenkette sichern und Einstufung
+  anstoßen; Selektor über die Generator-Queue (3 s, CDP-`data-testid`-Alternative bevorzugt, wenn eindeutig), sonst aus der Kette
+  (`RecorderTargets.FromChain`, `unverified`). Doppelklick nach Doppelklickzeit/-abstand (`InputMetrics`), Rechtsklick, Modifikatoren;
+  Mitteltaste, Rad, Drag nicht (Drag → Warnung `DragNotRecorded`). Klicks auf `blocked`-Prozesse (Uix, Inspector samt WebView2-Kind)
+  werden verworfen. Pause schließt das offene Feld ab und wartet, bis seine Notification zugestellt ist (`DeliveredAsync`); Stop hängt
+  zuerst die Hooks aus und lässt dann die Schleifen ≤ 3 s leerlaufen (`DrainBudget`), außer der Besitzer ist weg.
+- **Text (D14):** Tastenanschläge in ein Feld werden nur gezählt. Beim Verlassen des Felds (Klick woanders, Tab mit Fokuswechsel,
+  Pause, Stop) liest der Recorder den Wert über die Aktionstreiber (`IActionableDriver`-Lesepfad, `FakeActionDriver.ReadValueAsync` in
+  Tests) und erzeugt `type { text, replace: true }`. Felder ohne `Value` nutzen die Übersetzung erst nach der Einstufung „nicht
+  sensibel“ (`incomplete` bei Cursorbewegung, Entf, Zwischenablage oder offener Tottaste). Benannte Tasten/Chords werden `sendKeys`
+  (gleichartige zusammengefasst, z. B. `Down*3`), Tab nur ohne Fokuswechsel, Leertaste auf Buttons zählt nicht als Text; Win-Chords
+  werden nie aufgezeichnet. Nach einem Feld gehen Enter/Pfeile an dieses Feld (`LastClickTarget`).
+- **Datenschutz (Invariante 19, D14):** `RecorderTargets.ClassifyAsync` nutzt dieselben Regeln wie `ActionGuard` (sensible Felder,
+  `blocked`/`guarded`, Ziel-IL > Daemon-IL), aber keine Allowlist – die Aufnahme läuft auf einem read-only-Daemon. Nicht rechtzeitig
+  (1 s) einstufbar = redigiert. Redigierte Schritte tragen nie Text (`redactedReason`); `RecordedStep.ToString` und alle Logs nennen
+  nur Längen. Der Daemon schreibt keine Aufnahme.
+- **Codegen (`Uix.Core/Codegen`, D16):** `CodeExporter` für Python (`uix.connect(autostart=False)`, `client.click/type_text/…`),
+  C# (`UixClientOptions.FromEnvironment()` + ergonomische Überladungen `ClickAsync(target, …)`, `TypeTextAsync`, `SendKeysAsync`,
+  `InvokeAsync`, `SelectAsync`, `FocusAsync` in `UixClient.Recorder.cs`; Selektoren als Raw-Strings, wo möglich) und PowerShell
+  (`Invoke-Uix` um `UIX_EXE`/`uix`, Texte immer per `--text-stdin`, `'` und typografische einfache Anführungszeichen verdoppelt).
+  `CodeLiterals` escaped Steuer-, Format- (Bidi, Nullbreite) und Trennzeichen in jeder Sprache (kein „Trojan Source“); Kommentare
+  aus App-Inhalt werden entschärft. Redigierte Schritte lesen `UIX_SECRET_n` aus der Umgebung (fehlt sie → Abbruch mit Meldung).
+  Jeder Export beginnt mit dem nötigen `uix daemon --allow-actions --allow-process …` (Prozesse aus den Zielen). `CodeExportMapper`
+  bildet DTOs auf `CodeStep` ab (Core ohne Protokoll).
+- **Inspector:** `src/recorder/recorderStore.ts` (React-frei; Status, bearbeitete Felder bleiben bei `stepUpdated`, gelöschte Schritte
+  kommen nicht zurück, Export pro Änderung gebündelt mit Generationszähler, Validate/Highlight über `selector.validate`, „Editor“ über
+  `SelectorEditor.setText` + Validate) und `src/ui/RecorderPanel.tsx`; Pick, Anker-Pick und „Execute“ sind während der Aufnahme
+  gesperrt (`ActionSandbox.isRecording`). Chromium fasst die Texte eines `<li>` im UIA-Namen des Listeneintrags zusammen (ein
+  `aria-label` am `<li>` versteckt sie ganz) – Desktop-Tests suchen Prüfergebnisse per Teilstring.
+- **Review (Sub-Agent gegen Invarianten 1–23 und SPEC-PHASE5, alle Befunde mit Regressionstest behoben):** (1) Tasten wurden nicht
+  gegen ihr tatsächliches Ziel geprüft – jetzt: Tasten, deren Vordergrundfenster einem `blocked`-Prozess gehört (Inspector), werden
+  ganz ignoriert; ein anderes Vordergrundfenster als das der letzten Eingabe (`InputWindow`, beim Klick `RootWindowAt`), Alt+Tab/
+  Win-Chords und Klicks auf `blocked`-Prozesse beenden Feld und Klick-Kontext; Pause/Resume vergessen ihn; nach einem Feld, das eine
+  benannte Taste beendet hat, entscheidet der Fokus (`ClickTargetConfirmed` = false, `StillFocused` mit Rechteck-Enthaltensein für
+  Fremdinhalt), direkt nach einem Klick weiterhin der Klick (`RecorderServiceContextTests`). (2) Verbindungsende während
+  `recorder.start` ließ Hooks und Badge stehen – Start hält `Transitions`. (3) Leere Feldwerte: nach Backspace/Entf kein alter Text,
+  sonst Sample mit Tastenzahl (`incomplete`, wenn danach getippt wurde). (4) Leertaste auf per Tastatur fokussiertem Button wartet die
+  Einstufung ab. (5) Notifications werden unter dem Schritte-Lock eingereiht. (6) Unsichtbare Zeichen außerhalb der BMP
+  (Tag-Zeichen, Private Use) werden pro Codepunkt escaped. (7) Export-Kopf nur mit exportierten Zielen, `guarded` mit `!`, Namen mit
+  Leerzeichen gequotet. (8) Fehlstart schließt die Queues; der Ausschluss endet erst nach dem letzten Feldwert (`ReleaseExclusion`
+  einmal pro Aufnahme). (9) `RecordedStep.ToString()`/`__repr__` zeigen nur die Textlänge. (10) Inspector-Export beim Tippen in
+  Schrittfeldern 150 ms entprellt. (11) Fokusabfrage auf der Lane des Prozesses, dem das Fokusfenster gehört
+  (`ForegroundControl.FocusProcessId`, `GetGUIThreadInfo`).
+- **Tests:** `RecorderServiceTests` (42 inkl. `RecorderServiceContextTests`, Fake-Hooks), `RecorderRpcTests` (AK-R2 über die rohe Pipe, AK-R3), `RecorderKeysTests`,
+  `RecorderTestMarkerSourceTests`, `CodegenTests` (Snapshots, feindliche Strings, Python-`compile`), `RecorderInputTests`/
+  `RecorderBadgeDesktopTests` (Plattform), `RecorderDesktopTests` (AK-R1: echter UIA-Treiber gegen die WPF-Aktions-TestApp, alle
+  Selektoren eindeutig, Passwort redigiert), `RecorderHookInputTests` (AK-R1 mit echten Hooks und markierter Eingabe, `Category=Input`),
+  `RecorderExportDesktopTests` (AK-R4: Python, C# per temporärem Projekt, PowerShell gegen einen privaten Aktions-Daemon mit
+  `--no-hardware --allow-sensitive-input`; gleiches Action-Log, Textwert = feindlicher String), Python `test_fake_daemon`, Vitest
+  `recorderStore.test.ts`/`recorderViews.test.tsx`, `InspectorDesktopTests.Recorder_records_steps_live_and_exports_code` (AK-R5).

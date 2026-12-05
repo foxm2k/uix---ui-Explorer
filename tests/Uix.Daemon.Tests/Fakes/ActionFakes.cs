@@ -66,7 +66,7 @@ internal sealed class ActionHarness : IAsyncDisposable
     private readonly TextWriterLog _log;
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "uix-action-tests", Guid.NewGuid().ToString("N"));
 
-    public ActionHarness(ActionPolicy policy, Action<FakeActionPlatform>? setup = null, bool withExecutors = true)
+    public ActionHarness(ActionPolicy policy, Action<FakeActionPlatform>? setup = null, bool withExecutors = true, Recorder.IRecorderPlatform? recorder = null)
     {
         Directory.CreateDirectory(_directory);
         AuditPath = Path.Combine(_directory, "actions.log");
@@ -83,7 +83,7 @@ internal sealed class ActionHarness : IAsyncDisposable
                     return new FakeExecutors(Driver);
                 }
                 : null);
-        Server = new DaemonServer(new DaemonServerOptions(Pipe, "9.9.9-test", ["actions"]), new FakePickerPlatform(), Elements, _log, actions: composition);
+        Server = new DaemonServer(new DaemonServerOptions(Pipe, "9.9.9-test", ["actions"]), Picker, Elements, _log, actions: composition, recorder: recorder);
         _run = Server.RunAsync(CancellationToken.None);
     }
 
@@ -92,6 +92,8 @@ internal sealed class ActionHarness : IAsyncDisposable
     public string Pipe { get; } = $"uix.test.{Guid.NewGuid():N}";
 
     public FakeElementService Elements { get; } = new();
+
+    public FakePickerPlatform Picker { get; } = new();
 
     public FakeActionDriver Driver { get; } = new();
 

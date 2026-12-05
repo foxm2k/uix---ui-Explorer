@@ -39,6 +39,9 @@ public sealed class FakeActionState
 
     /// <summary>Thrown by the next state reads (e.g. <see cref="ElementStaleException"/>, <see cref="TimeoutException"/>).</summary>
     public Exception? Failure { get; set; }
+
+    /// <summary>The field's value for <see cref="IActionableDriver.ReadValueAsync"/> (recorder, S27); <c>null</c> = no readable value.</summary>
+    public string? Value { get; set; }
 }
 
 /// <summary>
@@ -116,13 +119,52 @@ public sealed class FakeActionDriver(string tech = "uia") : IActionableDriver, I
         };
     }
 
+    /// <summary>Value reads (a sensitive field is never read: it answers <see cref="FieldValue.Secret"/> without counting).</summary>
+    public int ValueReads => Volatile.Read(ref _valueReads);
+
+    private int _valueReads;
+
+    /// <summary>Runs before every value read (e.g. a slow final read while a recording stops).</summary>
+    public Func<CancellationToken, Task>? BeforeValueRead { get; set; }
+
+    public async ValueTask<FieldValue> ReadValueAsync(INode node, CancellationToken cancellationToken)
+    {
+        if (BeforeValueRead is { } before)
+        {
+            await before(cancellationToken);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var state = State(node);
+        if (state.Failure is { } failure)
+        {
+            throw failure;
+        }
+
+        if (state.Sensitive)
+        {
+            return FieldValue.Secret;
+        }
+
+        Interlocked.Increment(ref _valueReads);
+        return state.Value is { } value ? FieldValue.Of(value) : FieldValue.Unsupported;
+    }
+
     public ValueTask<bool> ReceivesEventsAsync(INode node, ActionTargetState state, ActionPoint point, ActionMode mode, CancellationToken cancellationToken) =>
         ValueTask.FromResult(!State(node).Occluded && node.Bounds is { } b && point.X >= b.Left && point.X < b.Right && point.Y >= b.Top && point.Y < b.Bottom);
 
-    public ValueTask<ActionExecution> ExecuteAsync(INode node, ActionRequest request, ActionPlan plan, CancellationToken cancellationToken)
+    /// <summary>Runs inside every execution before it is recorded (e.g. hold an action "in progress").</summary>
+    public Func<CancellationToken, Task>? BeforeExecute { get; set; }
+
+    public async ValueTask<ActionExecution> ExecuteAsync(INode node, ActionRequest request, ActionPlan plan, CancellationToken cancellationToken)
     {
+        if (BeforeExecute is { } before)
+        {
+            await before(cancellationToken);
+        }
+
         Executed.Enqueue((node, request, plan));
-        return ValueTask.FromResult(Execution);
+        return Execution;
     }
 }
 

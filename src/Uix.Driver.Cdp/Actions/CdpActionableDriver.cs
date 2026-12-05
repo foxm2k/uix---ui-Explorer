@@ -53,6 +53,27 @@ public sealed class CdpActionableDriver(CdpDriver driver) : IActionableDriver
         return StateFor(snapshot, dom, ax, request, handle.IsEntryRoot, driver.Host);
     }
 
+    /// <summary>
+    /// The value of a form field from a fresh snapshot for the recorder; secret fields (<c>type=password</c>, <c>autocomplete</c>
+    /// <c>*-password</c>/<c>one-time-code</c>) are never read (CLAUDE.md invariant 19). <c>contenteditable</c> has no value.
+    /// </summary>
+    public async ValueTask<FieldValue> ReadValueAsync(INode node, CancellationToken cancellationToken)
+    {
+        var handle = Handle(node);
+        if (handle.IsDriverRoot || handle.IsEntryRoot)
+        {
+            return FieldValue.Unsupported;
+        }
+
+        var (_, _, dom) = await driver.ResolveAsync(handle, TimeSpan.Zero, cancellationToken).ConfigureAwait(false);
+        if (dom.IsSecretField)
+        {
+            return FieldValue.Secret;
+        }
+
+        return dom.Role is "input" or "textarea" ? FieldValue.Of(dom.InputValue) : FieldValue.Unsupported;
+    }
+
     public async ValueTask<bool> ReceivesEventsAsync(INode node, ActionTargetState state, ActionPoint point, ActionMode mode, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(state);

@@ -33,6 +33,9 @@ public static class KeyboardMap
     public const ushort RightWindows = 0x5C;
 
     private static readonly Dictionary<string, VirtualKey> s_keys = Build();
+    private static readonly Dictionary<int, string> s_names = s_keys
+        .GroupBy(k => (int)k.Value.Code)
+        .ToDictionary(g => g.Key, g => g.First().Key);
 
     /// <summary>Every name this map knows (for a contract test against the parser's names).</summary>
     public static IReadOnlyCollection<string> Names => s_keys.Keys;
@@ -47,6 +50,15 @@ public static class KeyboardMap
     }
 
     public static bool TryKeyOf(string canonicalName, out VirtualKey key) => s_keys.TryGetValue(canonicalName, out key);
+
+    /// <summary>
+    /// The grammar's name of a virtual key (the recorder's reverse mapping, S27); <c>null</c> for keys the grammar cannot send
+    /// (modifiers, Windows keys, numpad, media keys). Letters and digits map to their layout-independent <c>VK_A…</c>/<c>VK_0…</c>.
+    /// </summary>
+    public static string? NameOf(int virtualKey) => s_names.GetValueOrDefault(virtualKey);
+
+    /// <summary>Whether the virtual key is a modifier (Shift, Ctrl, Alt with their left/right variants) or a Windows key.</summary>
+    public static bool IsModifier(int virtualKey) => virtualKey is Shift or Control or Menu or >= 0xA0 and <= 0xA5 or LeftWindows or RightWindows;
 
     /// <summary>The modifier keys in press order (Ctrl, Shift, Alt); released in reverse.</summary>
     public static IReadOnlyList<ushort> ModifierKeys(InputModifiers modifiers)

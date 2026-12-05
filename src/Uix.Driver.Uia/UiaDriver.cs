@@ -88,6 +88,37 @@ public sealed partial class UiaDriver : IDisposable
         }, timeout, cancellationToken);
 
     /// <summary>
+    /// The element with the keyboard focus (recorder, S27), read on the lane of the process that owns the focus window (an embedded
+    /// child process, not its host, so a hung child never blocks the host's lane; probe P-R1: focus and <c>IsPassword</c> are ready a
+    /// few milliseconds after the input), normalised to the Control View; <c>null</c> if nothing has the focus or it belongs to an
+    /// excluded process. The handle gets the lane of its own process (<c>Describe</c>).
+    /// </summary>
+    public Task<LocatedElement?> FocusedElementAsync(TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        var pid = Uix.Platform.Windows.Input.ForegroundControl.FocusProcessId();
+        if (pid != 0 && _options.ExcludedProcessIds.Contains(pid))
+        {
+            return Task.FromResult<LocatedElement?>(null);
+        }
+
+        return RunAsync(pid == 0 ? WorkerLane.Desktop : WorkerLane.ForProcess(pid), ctx =>
+        {
+            using (ctx.ElementCache.Activate())
+            {
+                var element = ctx.Automation.FocusedElement();
+                element = element is null ? null : NormalizeToControlView(ctx, element);
+                if (element is null)
+                {
+                    return null;
+                }
+
+                var located = Describe(ctx, element);
+                return IsExcluded(located) ? null : located;
+            }
+        }, timeout, cancellationToken);
+    }
+
+    /// <summary>
     /// The Control-View element of a window handle (<c>ElementFromHandle</c> on the lane of the window's process; a raw-only
     /// element is normalised to its nearest control-view ancestor), or <c>null</c> if the window is gone or belongs to an
     /// excluded process. S14: the attach point of a foreign

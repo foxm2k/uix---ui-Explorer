@@ -6,7 +6,7 @@ using Uix.Protocol.Dtos;
 namespace Uix.Client;
 
 /// <summary>.NET client for the Uix daemon: connect (with auto-start), call methods, receive notifications.</summary>
-public sealed class UixClient : IAsyncDisposable
+public sealed partial class UixClient : IAsyncDisposable
 {
     private readonly NamedPipeClientStream _stream;
     private readonly JsonRpc _rpc;
@@ -33,6 +33,15 @@ public sealed class UixClient : IAsyncDisposable
 
     /// <summary><c>tree.changed</c>: changes of the elements this connection watches (<see cref="TreeWatchAsync"/>, capability <c>treeWatch</c>).</summary>
     public event Action<TreeChangedNotification>? TreeChanged;
+
+    /// <summary><c>recorder.step</c>: a new recorded step (only on the connection that started the recording, capability <c>recorder</c>).</summary>
+    public event Action<RecorderStepNotification>? RecorderStep;
+
+    /// <summary><c>recorder.stepUpdated</c>: a step changed (selector ready, double click); replaces the step with the same id.</summary>
+    public event Action<RecorderStepUpdatedNotification>? RecorderStepUpdated;
+
+    /// <summary><c>recorder.state</c>: recording, paused or stopped.</summary>
+    public event Action<RecorderStateNotification>? RecorderStateChanged;
 
     public HelloResult Server { get; private set; } = null!;
 
@@ -206,5 +215,14 @@ public sealed class UixClient : IAsyncDisposable
 
         [JsonRpcMethod(UixMethods.TreeChanged, UseSingleObjectParameterDeserialization = true)]
         public void OnTreeChanged(TreeChangedNotification notification) => owner.TreeChanged?.Invoke(notification);
+
+        [JsonRpcMethod(UixMethods.RecorderStep, UseSingleObjectParameterDeserialization = true)]
+        public void OnRecorderStep(RecorderStepNotification notification) => owner.RecorderStep?.Invoke(notification);
+
+        [JsonRpcMethod(UixMethods.RecorderStepUpdated, UseSingleObjectParameterDeserialization = true)]
+        public void OnRecorderStepUpdated(RecorderStepUpdatedNotification notification) => owner.RecorderStepUpdated?.Invoke(notification);
+
+        [JsonRpcMethod(UixMethods.RecorderStateChanged, UseSingleObjectParameterDeserialization = true)]
+        public void OnRecorderState(RecorderStateNotification notification) => owner.RecorderStateChanged?.Invoke(notification);
     }
 }

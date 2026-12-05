@@ -383,6 +383,58 @@
         }
       }
     },
+    "CodeExportParams": {
+      "title": "CodeExportParams",
+      "type": "object",
+      "properties": {
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RecordedStep"
+          }
+        },
+        "language": {
+          "$ref": "#/$defs/CodeLanguage"
+        },
+        "timeoutMs": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "steps",
+        "language"
+      ]
+    },
+    "CodeExportResult": {
+      "title": "CodeExportResult",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "code",
+        "warnings"
+      ]
+    },
+    "CodeLanguage": {
+      "title": "CodeLanguage",
+      "enum": [
+        "python",
+        "csharp",
+        "cli"
+      ]
+    },
     "Diagnostic": {
       "title": "Diagnostic",
       "type": "object",
@@ -1285,6 +1337,240 @@
         "rect",
         "enum",
         "other"
+      ]
+    },
+    "RecordedStep": {
+      "title": "RecordedStep",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/$defs/RecordedStepKind"
+        },
+        "selector": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unique": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "unverified": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "alternatives": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "elementId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NodeSummary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "replace": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "redacted": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "redactedReason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "incomplete": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "keys": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "button": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MouseButton"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "modifiers": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "offset": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Point"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "warnings"
+      ]
+    },
+    "RecordedStepKind": {
+      "title": "RecordedStepKind",
+      "enum": [
+        "click",
+        "doubleClick",
+        "rightClick",
+        "type",
+        "sendKeys"
+      ]
+    },
+    "RecorderPauseParams": {
+      "title": "RecorderPauseParams",
+      "type": "object"
+    },
+    "RecorderResumeParams": {
+      "title": "RecorderResumeParams",
+      "type": "object"
+    },
+    "RecorderStartParams": {
+      "title": "RecorderStartParams",
+      "type": "object",
+      "properties": {
+        "preferTech": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "RecorderStartResult": {
+      "title": "RecorderStartResult",
+      "type": "object"
+    },
+    "RecorderState": {
+      "title": "RecorderState",
+      "enum": [
+        "recording",
+        "paused",
+        "stopped"
+      ]
+    },
+    "RecorderStateNotification": {
+      "title": "RecorderStateNotification",
+      "type": "object",
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/RecorderState"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "state"
+      ]
+    },
+    "RecorderStepNotification": {
+      "title": "RecorderStepNotification",
+      "type": "object",
+      "properties": {
+        "step": {
+          "$ref": "#/$defs/RecordedStep"
+        }
+      },
+      "required": [
+        "step"
+      ]
+    },
+    "RecorderStepUpdatedNotification": {
+      "title": "RecorderStepUpdatedNotification",
+      "type": "object",
+      "properties": {
+        "step": {
+          "$ref": "#/$defs/RecordedStep"
+        }
+      },
+      "required": [
+        "step"
+      ]
+    },
+    "RecorderStopParams": {
+      "title": "RecorderStopParams",
+      "type": "object"
+    },
+    "RecorderStopResult": {
+      "title": "RecorderStopResult",
+      "type": "object",
+      "properties": {
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RecordedStep"
+          }
+        }
+      },
+      "required": [
+        "steps"
       ]
     },
     "Rect": {

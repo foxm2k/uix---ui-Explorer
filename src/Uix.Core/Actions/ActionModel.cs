@@ -219,6 +219,29 @@ public interface IActionableDriver
     /// </summary>
     /// <param name="mode">The planned mode (never <see cref="ActionMode.Auto"/>).</param>
     ValueTask<bool> ReceivesEventsAsync(INode node, ActionTargetState state, ActionPoint point, ActionMode mode, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The current value of a text field for the recorder (SPEC-PHASE5 §6.2: the text comes from the field's value when the focus
+    /// leaves it). Never reads a sensitive field (CLAUDE.md invariant 19): such a field answers <see cref="FieldValue.Secret"/>.
+    /// Default: the driver has no readable value (the recorder then translates keystrokes of non-sensitive fields).
+    /// </summary>
+    /// <exception cref="ElementStaleException">The element is gone.</exception>
+    ValueTask<FieldValue> ReadValueAsync(INode node, CancellationToken cancellationToken) => ValueTask.FromResult(FieldValue.Unsupported);
+}
+
+/// <summary>A field's value as <see cref="IActionableDriver.ReadValueAsync"/> reports it. <see cref="ToString"/> never shows it.</summary>
+/// <param name="Supported">The driver could read a value (it may be empty).</param>
+/// <param name="Value">The text; <c>null</c> unless <paramref name="Supported"/>.</param>
+/// <param name="Sensitive">The field turned out to be sensitive; nothing was read.</param>
+public sealed record FieldValue(bool Supported, string? Value, bool Sensitive = false)
+{
+    public static FieldValue Unsupported { get; } = new(false, null);
+
+    public static FieldValue Secret { get; } = new(false, null, Sensitive: true);
+
+    public static FieldValue Of(string? value) => new(true, value ?? "");
+
+    public override string ToString() => Supported ? $"value <redacted {Value?.Length ?? 0} chars>" : Sensitive ? "sensitive" : "unsupported";
 }
 
 /// <summary>Carries out a planned action (semantic: the driver's thread model; hardware: the input thread). S20+.</summary>

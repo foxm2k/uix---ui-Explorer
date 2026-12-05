@@ -83,6 +83,50 @@ public sealed class HighlightOverlay : IAsyncDisposable
 
     public Task HideAsync() => _ui.InvokeAsync(HideCore);
 
+    /// <summary>
+    /// Shows only the label as a badge at the top centre of the primary monitor's work area (no frame), e.g. the recorder's
+    /// <c>● REC</c> (S27). Like every overlay it is click-through and excluded from screen captures.
+    /// </summary>
+    public Task ShowBadgeAsync(string text, uint? colorRgb = null) => _ui.InvokeAsync(() => ShowBadgeCore(text, colorRgb));
+
+    /// <summary>See <see cref="ShowBadgeAsync"/>. Must run on the UI thread.</summary>
+    internal void ShowBadgeCore(string text, uint? colorRgb = null)
+    {
+        RequireUiThread(_ui);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        if (_frame is null || _label is null)
+        {
+            return;
+        }
+
+        if (colorRgb is { } rgb)
+        {
+            SetColor(rgb);
+        }
+
+        PInvoke.ShowWindow(_frame.Hwnd, SHOW_WINDOW_CMD.SW_HIDE);
+        var monitor = PInvoke.MonitorFromPoint(default, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTOPRIMARY);
+        var dpi = 96u;
+        if (PInvoke.GetDpiForMonitor(monitor, MONITOR_DPI_TYPE.MDT_EFFECTIVE_DPI, out var dpiX, out _).Succeeded)
+        {
+            dpi = dpiX;
+        }
+
+        var workArea = GetWorkArea(monitor);
+        EnsureFont(dpi);
+        _label.Text = text;
+        var padX = Scale(10, dpi);
+        var padY = Scale(4, dpi);
+        var textSize = _label.Measure(text, Scale(LabelMaxWidthDip, dpi));
+        var width = textSize.Width + (2 * padX);
+        var height = textSize.Height + (2 * padY);
+        _label.Padding = new System.Drawing.Size(padX, padY);
+        _label.Size = new System.Drawing.Size(width, height);
+        var x = workArea.left + ((workArea.right - workArea.left - width) / 2);
+        PlaceTopmost(_label.Hwnd, x, workArea.top + Scale(6, dpi), width, height);
+    }
+
     public async ValueTask DisposeAsync()
     {
         try

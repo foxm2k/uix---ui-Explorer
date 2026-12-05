@@ -385,6 +385,44 @@ class FakeDaemonTests(unittest.TestCase):
             self.client.wait_for(f'{WINDOW} >> button[name="Element 42"]', timeout=10, cancel=cancel)
         self.assertLess(time.monotonic() - began, 0.6)
 
+    # ------------------------------------------------------------------ recorder (S27)
+
+    def test_recorder_session_and_code_export(self) -> None:
+        states: list[str] = []
+        self.client.on_notification(
+            lambda n: states.append(str(n.params.state)) if n.method == "recorder.state" else None
+        )
+        self.assertIn("recorder", self.client.capabilities)
+        self.client.recorder_start()
+        with uix.connect(pipe=PIPE, timeout=5) as other:
+            with self.assertRaises(uix.PickerBusyError):
+                other.recorder_start()
+            with self.assertRaises(uix.InvalidParamsError):
+                other.recorder_stop()
+        self.client.recorder_pause()
+        self.client.recorder_resume()
+        self.assertEqual(self.client.recorder_stop().steps, ())
+        deadline = time.monotonic() + 2
+        while len(states) < 4 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(
+            [s.rsplit(".", 1)[-1].lower() for s in states], ["recording", "paused", "recording", "stopped"]
+        )
+
+        steps = [
+            uix.RecordedStep(
+                id=1, kind=uix.RecordedStepKind.CLICK, warnings=(), selector=WINDOW + ' >> button[name="O\'K"]'
+            ),
+            uix.RecordedStep(id=2, kind="type", warnings=(), selector=f"{WINDOW} >> edit", redacted=True),
+        ]
+        exported = self.client.code_export(steps, uix.CodeLanguage.PYTHON, timeout_ms=1500)
+        compile(exported.code, "<export>", "exec")  # valid Python
+        self.assertIn("client.click(", exported.code)
+        self.assertIn("UIX_SECRET_1", exported.code)
+        self.assertIn("timeout=1.5", exported.code)
+        for language in ("csharp", "cli"):
+            self.assertIn("UIX_SECRET_1", self.client.code_export(steps, language).code)
+
 
 if __name__ == "__main__":
     unittest.main()

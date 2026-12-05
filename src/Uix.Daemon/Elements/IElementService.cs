@@ -15,6 +15,9 @@ public interface IElementService
     /// <returns><c>null</c> if there is no (non-excluded) element at that point.</returns>
     Task<LocatedNode?> FromPointAsync(int x, int y, CancellationToken cancellationToken);
 
+    /// <summary>The element with the keyboard focus, registered (recorder, S27); default: unknown.</summary>
+    Task<LocatedNode?> FocusedAsync(CancellationToken cancellationToken) => Task.FromResult<LocatedNode?>(null);
+
     /// <summary>
     /// Hit test with a driver choice (SPEC-PHASE3 §3.5): <paramref name="tech"/> <c>null</c> = the router decides; otherwise
     /// <paramref name="strict"/> returns only that driver's element (<c>element.fromPoint</c>), else it is a preference with the

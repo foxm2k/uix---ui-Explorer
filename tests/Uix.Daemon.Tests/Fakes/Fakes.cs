@@ -131,6 +131,14 @@ internal sealed class FakeElementService : IElementService
         IsOffscreen = false,
     };
 
+    /// <summary>The element with the keyboard focus (recorder, S27); <c>null</c> = none.</summary>
+    public Func<LocatedNode?>? Focused { get; set; }
+
+    public Task<LocatedNode?> FocusedAsync(CancellationToken cancellationToken) => Task.FromResult(Focused?.Invoke());
+
+    /// <summary>The located node of button <paramref name="index"/>, as a hit test returns it.</summary>
+    public static LocatedNode Located(int index) => new(NodeFor(index), $"fake:{index}");
+
     public Task<LocatedNode?> FromPointAsync(int x, int y, CancellationToken cancellationToken)
     {
         if (OverrideWithToken is not null)

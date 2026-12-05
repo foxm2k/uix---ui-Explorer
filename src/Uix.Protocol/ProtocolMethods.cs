@@ -44,6 +44,11 @@ public static class ProtocolMethods
         new(UixMethods.TreeUnwatch, typeof(TreeUnwatchParams), typeof(EmptyResult)),
         new(UixMethods.PageSnapshot, typeof(PageSnapshotParams), typeof(PageSnapshotResult)),
         new(UixMethods.PageAnnotatedScreenshot, typeof(AnnotatedScreenshotParams), typeof(AnnotatedScreenshotResult)),
+        new(UixMethods.RecorderStart, typeof(RecorderStartParams), typeof(RecorderStartResult)),
+        new(UixMethods.RecorderPause, typeof(RecorderPauseParams), typeof(EmptyResult)),
+        new(UixMethods.RecorderResume, typeof(RecorderResumeParams), typeof(EmptyResult)),
+        new(UixMethods.RecorderStop, typeof(RecorderStopParams), typeof(RecorderStopResult)),
+        new(UixMethods.CodeExport, typeof(CodeExportParams), typeof(CodeExportResult)),
     ];
 
     public static IReadOnlyList<ProtocolNotification> Notifications { get; } =
@@ -53,6 +58,9 @@ public static class ProtocolMethods
         new(UixMethods.PickerCancelled, typeof(PickerCancelledNotification)),
         new(UixMethods.PickerPaused, typeof(PickerPausedNotification)),
         new(UixMethods.TreeChanged, typeof(TreeChangedNotification)),
+        new(UixMethods.RecorderStep, typeof(RecorderStepNotification)),
+        new(UixMethods.RecorderStepUpdated, typeof(RecorderStepUpdatedNotification)),
+        new(UixMethods.RecorderStateChanged, typeof(RecorderStateNotification)),
     ];
 
     /// <summary>

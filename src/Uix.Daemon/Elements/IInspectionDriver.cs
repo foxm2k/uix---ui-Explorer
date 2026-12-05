@@ -90,6 +90,9 @@ public interface IInspectionDriver
     /// <summary>The driver's element at a physical screen point, or <c>null</c>.</summary>
     Task<InspectedNode?> FromPointAsync(int x, int y, CancellationToken cancellationToken);
 
+    /// <summary>The element with the keyboard focus (recorder, S27); default: the driver cannot tell.</summary>
+    Task<InspectedNode?> FocusedAsync(CancellationToken cancellationToken) => Task.FromResult<InspectedNode?>(null);
+
     /// <summary>A node found by <see cref="SelectorDriver"/> as registrable element.</summary>
     InspectedNode FromSelectorNode(INode node);
 

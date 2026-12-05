@@ -6,6 +6,7 @@ using Uix.Daemon.Actions;
 using Uix.Daemon.Elements;
 using Uix.Daemon.Highlight;
 using Uix.Daemon.Picker;
+using Uix.Daemon.Recorder;
 using Uix.Daemon.Screenshots;
 using Uix.Daemon.Selectors;
 using Uix.Daemon.Snapshots;
@@ -254,6 +255,83 @@ internal sealed class DaemonRpcTarget(ClientSession session, DaemonServer server
         {
             throw new LocalRpcException(ex.Message) { ErrorCode = UixErrorCodes.UnsupportedTech };
         }
+    }
+
+    [JsonRpcMethod(UixMethods.RecorderStart, UseSingleObjectParameterDeserialization = true)]
+    public async Task<RecorderStartResult> RecorderStartAsync(RecorderStartParams? request = null)
+    {
+        try
+        {
+            await server.Recorder.StartAsync(session, request?.PreferTech).ConfigureAwait(false);
+            return new RecorderStartResult();
+        }
+        catch (PickerBusyException ex)
+        {
+            throw new LocalRpcException(ex.Message) { ErrorCode = UixErrorCodes.PickerBusy };
+        }
+        catch (UnsupportedTechException ex)
+        {
+            throw new LocalRpcException(ex.Message) { ErrorCode = UixErrorCodes.UnsupportedTech };
+        }
+    }
+
+    [JsonRpcMethod(UixMethods.RecorderPause, UseSingleObjectParameterDeserialization = true)]
+    public Task<EmptyResult> RecorderPauseAsync(RecorderPauseParams? request = null) =>
+        RecorderCallAsync(async () =>
+        {
+            await server.Recorder.PauseAsync(session).ConfigureAwait(false);
+            return EmptyResult.Instance;
+        });
+
+    [JsonRpcMethod(UixMethods.RecorderResume, UseSingleObjectParameterDeserialization = true)]
+    public Task<EmptyResult> RecorderResumeAsync(RecorderResumeParams? request = null) =>
+        RecorderCallAsync(async () =>
+        {
+            await server.Recorder.ResumeAsync(session).ConfigureAwait(false);
+            return EmptyResult.Instance;
+        });
+
+    [JsonRpcMethod(UixMethods.RecorderStop, UseSingleObjectParameterDeserialization = true)]
+    public Task<RecorderStopResult> RecorderStopAsync(RecorderStopParams? request = null) =>
+        RecorderCallAsync(async () => new RecorderStopResult { Steps = await server.Recorder.StopAsync(session).ConfigureAwait(false) });
+
+    private static async Task<T> RecorderCallAsync<T>(Func<Task<T>> call)
+    {
+        try
+        {
+            return await call().ConfigureAwait(false);
+        }
+        catch (RecorderNotActiveException ex)
+        {
+            throw InvalidParams(ex.Message);
+        }
+    }
+
+    /// <summary><c>code.export</c> (SPEC-PHASE5 §6.6): stateless; the steps (and their texts) are never logged.</summary>
+    [JsonRpcMethod(UixMethods.CodeExport, UseSingleObjectParameterDeserialization = true)]
+    public CodeExportResult CodeExport(CodeExportParams request)
+    {
+        if (request?.Steps is null)
+        {
+            throw InvalidParams("steps is required.");
+        }
+
+        if (request.Steps.Count > ProtocolLimits.MaxRecordedSteps)
+        {
+            throw InvalidParams($"At most {ProtocolLimits.MaxRecordedSteps} steps can be exported.");
+        }
+
+        if (request.TimeoutMs is < 0 or > ProtocolLimits.MaxActionTimeoutMs)
+        {
+            throw InvalidParams($"timeoutMs must be 0–{ProtocolLimits.MaxActionTimeoutMs}.");
+        }
+
+        if (request.Steps.Any(s => s is null || s.Warnings is null) || !Enum.IsDefined(request.Language))
+        {
+            throw InvalidParams("Every step needs id, kind and warnings; language must be python, csharp or cli.");
+        }
+
+        return CodeExportMapper.Export(request);
     }
 
     [JsonRpcMethod(UixMethods.PickerCancel, UseSingleObjectParameterDeserialization = true)]

@@ -1,5 +1,5 @@
 // Test double of the daemon for the inspector logic (tree, properties, picker, selectors). Only imported by tests.
-import type { ActionCheck, ActionPolicyInfo, ActionResult, NodeSummary, SelectorGenerateResult, UixMethodMap, UixNotificationMap } from '../generated/protocol.ts';
+import type { ActionCheck, ActionPolicyInfo, ActionResult, NodeSummary, RecordedStep, SelectorGenerateResult, UixMethodMap, UixNotificationMap } from '../generated/protocol.ts';
 import type { UixRequest } from '../inspector/requests.ts';
 import { RpcError } from '../rpc/errors.ts';
 import type { RequestOptions } from '../rpc/jsonRpcClient.ts';
@@ -87,6 +87,10 @@ export class FakeDaemon {
   watchedView: string | undefined;
   /** `tree.watch` rejects these ids with `limit` (as the daemon at its limits). */
   readonly rejectWatch = new Set<string>();
+  /** The fake recording (S27): `undefined` = none. */
+  recording: 'recording' | 'paused' | undefined;
+  /** Steps `recorder.stop` returns (tests add them with `recordStep`). */
+  readonly recordedSteps: RecordedStep[] = [];
   private readonly byId = new Map<string, { element: FakeElement; parent: FakeElement | undefined }>();
   private readonly handlers = new Map<string, Set<AnyHandler>>();
   private holding = false;
@@ -201,6 +205,21 @@ export class FakeDaemon {
       set.delete(wrapped);
     };
   };
+
+  /** The user did something while recording: a new step (`recorder.step`), as the daemon reports it. */
+  recordStep(step: RecordedStep): void {
+    this.recordedSteps.push(step);
+    this.notify('recorder.step', { step });
+  }
+
+  /** The daemon updated a step (`recorder.stepUpdated`, e.g. its selector is ready). */
+  updateStep(step: RecordedStep): void {
+    const index = this.recordedSteps.findIndex((s) => s.id === step.id);
+    if (index >= 0) {
+      this.recordedSteps[index] = step;
+    }
+    this.notify('recorder.stepUpdated', { step });
+  }
 
   notify<K extends keyof UixNotificationMap>(method: K, params: UixNotificationMap[K]): void {
     for (const handler of [...(this.handlers.get(method) ?? [])]) {
@@ -453,6 +472,36 @@ export class FakeDaemon {
       case 'action.select':
         result = this.act(method, p);
         break;
+      case 'recorder.start':
+        if (this.recording !== undefined) {
+          throw new RpcError(-32005, 'A recording is already running.');
+        }
+        this.recording = 'recording';
+        this.recordedSteps.length = 0;
+        result = {};
+        break;
+      case 'recorder.pause':
+      case 'recorder.resume':
+        if (this.recording === undefined) {
+          throw new RpcError(-32602, 'This connection has no recording.');
+        }
+        this.recording = method === 'recorder.pause' ? 'paused' : 'recording';
+        result = {};
+        break;
+      case 'recorder.stop':
+        if (this.recording === undefined) {
+          throw new RpcError(-32602, 'This connection has no recording.');
+        }
+        this.recording = undefined;
+        result = { steps: [...this.recordedSteps] };
+        break;
+      case 'code.export': {
+        // Deterministic stand-in for Uix.Core/Codegen: one line per step, the language as header.
+        const exported = params as UixMethodMap['code.export']['params'];
+        const lines = exported.steps.map((s) => `${s.kind} ${s.selector ?? '?'}${s.redacted === true ? ' <secret>' : s.text !== undefined ? ` "${s.text}"` : ''}${s.keys !== undefined ? ` [${s.keys}]` : ''}`);
+        result = { code: [`# ${exported.language}`, ...lines].join('\n'), warnings: exported.steps.filter((s) => s.selector === undefined).map((s) => `step ${String(s.id)}: no selector`) };
+        break;
+      }
       default:
         throw new RpcError(-32601, `fake daemon does not implement ${method}`);
     }

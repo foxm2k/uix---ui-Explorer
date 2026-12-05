@@ -7,6 +7,7 @@ import { PropertyLoader } from '../properties/propertyLoader.ts';
 import { ScreenshotLoader } from '../screenshot/screenshotLoader.ts';
 import { SelectorEditor, shownValidation } from '../selector/selectorEditor.ts';
 import { LiveRefresh } from '../tree/liveRefresh.ts';
+import { RecorderStore } from '../recorder/recorderStore.ts';
 import { TreeStore, type TreeNode } from '../tree/treeStore.ts';
 import { driverStatusesOf } from './drivers.ts';
 import { describeElementError, nodeLabel, type ElementError, type UixRequest } from './requests.ts';
@@ -49,6 +50,8 @@ export class Workspace {
   readonly actions: ActionSandbox;
   /** "Live refresh" of the tree (S24); only active when the daemon reports the `treeWatch` capability. */
   readonly live: LiveRefresh;
+  /** "Recorder" (S27); only shown when the daemon reports the `recorder` capability. Locks pick and Execute while it records. */
+  readonly recorder: RecorderStore;
   private readonly connection: WorkspaceConnection;
   private readonly listeners = new Set<Listener>();
   private notice: Notice;
@@ -83,7 +86,19 @@ export class Workspace {
       request: connection.request,
       policy: () => connection.actionPolicy?.(),
       isPicking: () => this.pick.isActive,
+      isRecording: () => this.recorder.isActive,
       target: (source) => this.actionTarget(source),
+    });
+    this.recorder = new RecorderStore({
+      request: connection.request,
+      onNotification: connection.onNotification,
+      supported: () => this.recorderSupported,
+      isPicking: () => this.pick.isActive,
+      isActing: () => this.actions.running,
+      openInEditor: (selector) => {
+        this.editor.setText(selector);
+        void this.editor.validate();
+      },
     });
     this.live = new LiveRefresh({
       request: connection.request,
@@ -140,6 +155,11 @@ export class Workspace {
   /** The daemon reports changes of watched elements (`tree.watch`, capability `treeWatch`, S24). */
   get treeWatchSupported(): boolean {
     return this.connection.capabilities?.().includes('treeWatch') ?? false;
+  }
+
+  /** The daemon records user input as steps and exports code (`recorder.*`, `code.export`, capability `recorder`, S27). */
+  get recorderSupported(): boolean {
+    return this.connection.capabilities?.().includes('recorder') ?? false;
   }
 
   /** The daemon's action policy (`system.hello.actionPolicy`); `undefined` or `enabled: false` = read-only. */
@@ -312,7 +332,7 @@ export class Workspace {
    */
   async startAnchorPick(index: number): Promise<void> {
     const segment = this.editor.getState().model?.model.segments[index];
-    if (!segment || !this.editor.canPickAnchor(index) || this.pick.isActive) {
+    if (!segment || !this.editor.canPickAnchor(index) || this.pick.isActive || this.recorder.isActive) {
       return;
     }
     this.setNotice(undefined);
@@ -337,6 +357,7 @@ export class Workspace {
     this.properties.clear();
     this.screenshot.clear();
     this.actions.reset();
+    this.recorder.onConnected();
     this.editor.onConnected();
     this.live.onConnected();
     this.changed();
@@ -345,6 +366,7 @@ export class Workspace {
 
   onDisconnected(): void {
     this.live.onDisconnected();
+    this.recorder.onDisconnected();
     this.pick.reset();
     this.properties.clear();
     this.screenshot.clear();
@@ -399,6 +421,10 @@ export class Workspace {
 
   /** Pick button: a new pick replaces any older notice, so the status line shows the pick's own outcome. */
   async startPick(): Promise<void> {
+    if (this.recorder.isActive) {
+      this.setNotice({ level: 'info', text: 'Pick is locked while a recording runs.', hint: 'Stop the recording first.' });
+      return;
+    }
     this.setNotice(undefined);
     // A choice whose driver is not ready (any more, e.g. after a reconnect) falls back to Auto.
     const tech = this.multitechSupported && this.pickTechChoice !== undefined && this.readyTechs.includes(this.pickTechChoice) ? this.pickTechChoice : undefined;

@@ -282,6 +282,10 @@ Capability `snapshot`.
 - Sensibel (dann **kein** Text, sondern ein redigierter Platzhalter-Schritt `type { redacted: true, redactedReason }`): sensible Felder
   (SPEC-PHASE4 §3.6), Ziele in `blocked`- oder `guarded`-Prozessen, Ziele mit höherer Integritätsstufe als der Daemon und Felder, deren
   Einstufung nicht rechtzeitig gelingt. Die Einstufung startet schon beim Klick (Hit-Test) bzw. beim Fokuswechsel.
+- Tasten gehören nur zum Feld, solange sie dort ankommen: Tasten in ein Vordergrundfenster eines `blocked`-Prozesses (Inspector,
+  Anmelde-UI) werden ignoriert; ein Wechsel des Vordergrundfensters, Alt+Tab/Win-Chords, Klicks auf `blocked`-Prozesse und
+  Pause/Resume beenden das Feld. Nach einem Feld, das Enter/Tab beendet hat, bestimmt der Fokus das nächste Feld (z. B. ein
+  Passwortfeld, in das die App den Fokus setzt).
 - Aufgezeichneter Text steht nur in den Notifications an den startenden Client und in `code.export`; nie in Logs, Audit, Fehlern oder
   Dateien des Daemons. Der Daemon speichert keine Aufnahme.
 - Export: redigierte Schritte werden zu Code, der das Geheimnis aus einer Umgebungsvariablen liest (`UIX_SECRET_1`, …) bzw. per
@@ -310,8 +314,13 @@ CodeExportResult      { code, warnings: string[] }
 - Jeder Export beginnt mit einem Kommentar, dass ein Daemon mit `--allow-actions --allow-process …` nötig ist (Liste aus den Zielen).
 
 ### 6.7 Inspector
-- Ansicht „Recorder“: Start/Pause/Stop, Schritt-Liste (bearbeitbar: Selektor, Text, löschen, verschieben), pro Schritt Validate und
-  Highlight, Live-Code-Export (Sprache wählbar) mit Kopieren. Während der Aufnahme sind Pick und „Execute“ gesperrt.
+- Ansicht „Recorder“: Start/Pause/Resume/Stop, Schritt-Liste (bearbeitbar: Selektor, Text, Tasten, löschen, verschieben), pro Schritt
+  „Editor“ (Selektor in den Selektor-Editor), Validate und Highlight, Live-Code-Export (Python/C#/PowerShell) mit Kopieren. Während der
+  Aufnahme sind Pick, Anker-Pick und „Execute“ gesperrt („Dry run“ bleibt). Redigierte Schritte haben kein Textfeld. Vom Nutzer
+  bearbeitete Felder bleiben bei späteren `recorder.stepUpdated` erhalten; ein Verbindungsabbruch beendet die Aufnahme, die Schritte
+  bleiben zum Bearbeiten und Exportieren.
+- Umgesetzt (S27): `src/inspector-web/src/recorder/recorderStore.ts` (React-frei) und `src/ui/RecorderPanel.tsx`; nur mit Capability
+  `recorder` sichtbar.
 
 ## 7. Protokoll-Delta (Überblick)
 | Änderung | Slice |
@@ -352,6 +361,13 @@ C#-Events in `UixClient` werden von Hand ergänzt.
 - **AK-R4 (S27):** Der exportierte Python-, C#- und PowerShell-Code reproduziert die Aufnahme gegen einen Daemon mit Aktionen (gleiches
   Action-Log der TestApp).
 - **AK-R5 (S27):** Recorder-Ansicht im Inspector (Vitest und Inspector-Desktop).
+
+Umsetzung der Recorder-AKs (S27): AK-R1 `RecorderDesktopTests` (echter UIA-Treiber, Fake-Hooks) und `RecorderHookInputTests`
+(echte Hooks, markierte Eingabe, `Category=Input`, nur mit `UIX_TEST_INPUT=1`); AK-R2 `RecorderServiceTests`/`RecorderRpcTests`
+(Volltextsuche über Notifications, rohe Pipe, Daemon-Log, Audit, Export); AK-R3 `RecorderRpcTests`/`RecorderServiceTests`; AK-R4
+`RecorderExportDesktopTests` (`tests/Uix.Cli.Tests`: Klick, Text mit feindlichen Zeichen, redigiertes Passwort über `UIX_SECRET_1`,
+Checkbox – `sendKeys` braucht Hardware und ist dort nicht Teil des Ablaufs, der Export von `sendKeys` ist per Codegen-Snapshot
+abgesichert); AK-R5 `recorderStore.test.ts`, `recorderViews.test.tsx` und `InspectorDesktopTests.Recorder_records_steps_live_and_exports_code`.
 - **AK-T4 (S27):** alle Tests aus Phase 1–4 unverändert grün, NFRs unverändert.
 
 ## 9. Nicht-funktionale Anforderungen
@@ -374,6 +390,12 @@ C#-Events in `UixClient` werden von Hand ergänzt.
 Alle Slices S24–S27 umgesetzt, AK-E1 … AK-T4 automatisiert abgesichert, soweit möglich; Unit-, Contract-, Web-, Desktop- und
 CLI-Tests grün; rein visuelle Prüfungen in `docs/manual-tests.md`; SPEC-PHASE5, ARCHITECTURE, CLAUDE.md und die Protokoll-Tabelle in
 `SPEC.md` entsprechen dem Code.
+
+**Stand (2026-12-05): automatisiert erfüllt.** S24–S27 sind umgesetzt; Build ohne Warnungen, `SchemaExport --check`, Web
+(`lint`/`test`/`build`), Unit-/Contract-, Python- und die sequenzielle Desktop-/CLI-Suite sind grün (ohne `UIX_TEST_INPUT`). Offen
+sind nur die `Category=Input`-Läufe mit `UIX_TEST_INPUT=1` (AK-O4 wurde in S25 live ausgeführt; AK-R1 mit echten Hooks steht nach
+Rücksprache mit dem User aus), der gesammelte manuelle Endtest (`docs/manual-tests.md`, Schnelldurchläufe Phase 1–5) und die
+Übernahme von `docs/SPEC-PHASE2.md` … `-PHASE5.md` in `SPEC.md` (Abschluss-Slice S31).
 
 ## 12. Offene Fragen
 - ~~Genauer Storm-Schwellwert und Scope der Registrierung~~ – P-E1: > 300 Events/s pro Fenster, `Element | Children` (§3.2/§3.3).

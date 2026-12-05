@@ -26,6 +26,19 @@ public sealed record UixClientOptions
 
     /// <summary>Optional progress messages (e.g. "starting daemon…").</summary>
     public Action<string>? Status { get; init; }
+
+    /// <summary>Environment variable with the daemon's pipe name (like the Python client and exported code, S27).</summary>
+    public const string PipeVariable = "UIX_PIPE";
+
+    /// <summary>
+    /// The defaults with the pipe from <c>UIX_PIPE</c> if it is set. An explicit pipe never auto-starts a daemon (a started daemon
+    /// listens on the session pipe), as in the Python client.
+    /// </summary>
+    public static UixClientOptions FromEnvironment()
+    {
+        var pipe = Environment.GetEnvironmentVariable(PipeVariable);
+        return string.IsNullOrWhiteSpace(pipe) ? new UixClientOptions() : new UixClientOptions { PipeName = pipe.Trim(), AutoStart = false };
+    }
 }
 
 public sealed class DaemonNotRunningException(string message) : Exception(message);

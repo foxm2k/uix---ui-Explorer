@@ -97,6 +97,8 @@ export interface ActionSandboxHost {
   policy: () => ActionPolicyInfo | undefined;
   /** A pick is running (starting or picking): no execution then (invariant 20, SPEC-PHASE4 §5.9). */
   isPicking: () => boolean;
+  /** A recording runs (S27): executed actions are excluded then (`PickerBusy`); dry runs stay possible. Absent = never. */
+  isRecording?: () => boolean;
   /** The current target of a source, `undefined` if there is none (no selection, empty editor). */
   target: (source: TargetSource) => ActionTarget | undefined;
 }
@@ -200,6 +202,9 @@ export class ActionSandbox {
     }
     if (this.host.isPicking()) {
       return 'Execute waits until the pick has ended.';
+    }
+    if (this.host.isRecording?.() === true) {
+      return 'Execute is locked while a recording runs (Dry run works).';
     }
     return this.dryRunBlocked();
   }

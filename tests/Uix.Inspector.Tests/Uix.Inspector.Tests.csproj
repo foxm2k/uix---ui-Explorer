@@ -22,5 +22,6 @@
     <Using Include="System.IO" />
     <Compile Include="..\Shared\**\*.cs" Link="Shared\%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Include="..\Uix.Daemon.Tests\Fakes\Fakes.cs" Link="Fakes\Fakes.cs" />
+    <Compile Include="..\Uix.Daemon.Tests\Fakes\RecorderFakes.cs" Link="Fakes\RecorderFakes.cs" />
   </ItemGroup>
 </Project>

@@ -140,6 +140,31 @@
       "name": "page.annotatedScreenshot",
       "params": "AnnotatedScreenshotParams",
       "result": "AnnotatedScreenshotResult"
+    },
+    {
+      "name": "recorder.start",
+      "params": "RecorderStartParams",
+      "result": "RecorderStartResult"
+    },
+    {
+      "name": "recorder.pause",
+      "params": "RecorderPauseParams",
+      "result": "EmptyResult"
+    },
+    {
+      "name": "recorder.resume",
+      "params": "RecorderResumeParams",
+      "result": "EmptyResult"
+    },
+    {
+      "name": "recorder.stop",
+      "params": "RecorderStopParams",
+      "result": "RecorderStopResult"
+    },
+    {
+      "name": "code.export",
+      "params": "CodeExportParams",
+      "result": "CodeExportResult"
     }
   ],
   "notifications": [
@@ -162,6 +187,18 @@
     {
       "name": "tree.changed",
       "params": "TreeChangedNotification"
+    },
+    {
+      "name": "recorder.step",
+      "params": "RecorderStepNotification"
+    },
+    {
+      "name": "recorder.stepUpdated",
+      "params": "RecorderStepUpdatedNotification"
+    },
+    {
+      "name": "recorder.state",
+      "params": "RecorderStateNotification"
     }
   ],
   "errorCodes": {

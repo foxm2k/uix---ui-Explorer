@@ -61,10 +61,11 @@ public static class DaemonHost
     /// <summary>
     /// Feature flags reported by <c>system.hello</c> (S8: <c>pause</c> = F2 pause with <c>picker.paused</c>; S10: <c>screenshot</c> =
     /// <c>element.screenshot</c>; S11 <c>fuzzy</c>; S12a <c>spatial</c>; S14 <c>multitech</c> = <c>tech::</c> switches, namespaces, <c>[key]</c>,
-    /// stitching and <c>driverStatus</c>; S19 <c>actions</c>; S24 <c>treeWatch</c> = <c>tree.watch</c>/<c>tree.unwatch</c>/<c>tree.changed</c>).
+    /// stitching and <c>driverStatus</c>; S19 <c>actions</c>; S24 <c>treeWatch</c> = <c>tree.watch</c>/<c>tree.unwatch</c>/<c>tree.changed</c>;
+    /// S26 <c>snapshot</c>; S27 <c>recorder</c> = <c>recorder.*</c> and <c>code.export</c>).
     /// </summary>
     public static IReadOnlyList<string> Capabilities { get; } =
-        ["picker", "tree", "properties", "selectors", "highlight", "generator", "pause", "screenshot", "fuzzy", "spatial", "multitech", "actions", "treeWatch", "snapshot"];
+        ["picker", "tree", "properties", "selectors", "highlight", "generator", "pause", "screenshot", "fuzzy", "spatial", "multitech", "actions", "treeWatch", "snapshot", "recorder"];
 
     /// <summary>Capabilities of a daemon with the given backend: UIA2 adds <c>uia2</c>.</summary>
     public static IReadOnlyList<string> CapabilitiesFor(UiaAutomationKind automation) =>
@@ -180,6 +181,7 @@ public static class DaemonHost
 
         // S20: executors exist only with --allow-actions (the factory is called only then, invariant 8); the flash overlay is lazy.
         await using var flash = new WindowsActionFlash(ui, log);
+        await using var recorder = new WindowsRecorderPlatform(ui);
         var serverOptions = new DaemonServerOptions(pipeName, ServerVersion, CapabilitiesFor(options.Automation));
         await using var server = new DaemonServer(
             serverOptions, new WindowsPickerPlatform(ui, overlay),
@@ -189,7 +191,8 @@ public static class DaemonHost
                 options.Actions ?? ActionPolicy.Disabled, new WindowsActionPlatform(),
                 [new UiaActionableDriver(driver), new CdpActionableDriver(cdp), new MsaaActionableDriver(msaa), new JavaActionableDriver(java), new OcrActionableDriver(ocr)],
                 ExecutorFactory: runtime => new WindowsActionExecutors(driver, cdp, msaa, java, ui, runtime),
-                Flash: flash));
+                Flash: flash),
+            recorder);
 
         var run = server.RunAsync(cancellationToken);
         await server.Listening.ConfigureAwait(false);

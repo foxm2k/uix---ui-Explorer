@@ -111,6 +111,39 @@ public sealed partial class UiaDriver
         }, timeout, cancellationToken);
     }
 
+    /// <summary>Longest field text the recorder reads (as <c>action.type</c> takes at most).</summary>
+    public const int MaxFieldText = 65536;
+
+    /// <summary>
+    /// The live value of a field for the recorder (SPEC-PHASE5 §6.2): <c>Value</c>, else the document text of the <c>Text</c> pattern.
+    /// A password field (<c>IsPassword</c>, read live) is never read (CLAUDE.md invariant 19).
+    /// </summary>
+    /// <exception cref="Uix.Core.Drivers.ElementStaleException">The element no longer exists.</exception>
+    public Task<Uix.Core.Actions.FieldValue> ReadFieldValueAsync(object element, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        var handle = Unwrap(element);
+        return RunAsync(handle.Lane, _ =>
+        {
+            using var live = FlaUI.Core.CacheRequest.ForceNoCache();
+            var target = handle.Element;
+            if (target.Properties.IsPassword.TryGetValue(out var secret) && secret)
+            {
+                return Uix.Core.Actions.FieldValue.Secret;
+            }
+
+            if (target.Patterns.Value.TryGetPattern(out var value))
+            {
+                return Uix.Core.Actions.FieldValue.Of(Limit(value.Value.ValueOrDefault));
+            }
+
+            return target.Patterns.Text.TryGetPattern(out var text)
+                ? Uix.Core.Actions.FieldValue.Of(Limit(text.DocumentRange.GetText(MaxFieldText)))
+                : Uix.Core.Actions.FieldValue.Unsupported;
+        }, timeout, cancellationToken);
+
+        static string? Limit(string? text) => text is { Length: > MaxFieldText } ? text[..MaxFieldText] : text;
+    }
+
     /// <summary>
     /// UIA hit test at a point: whether the element there is <paramref name="element"/> or lies inside it (raw view, so a
     /// button's text block counts as the button). Runs on the lane of the process whose window is under the point.

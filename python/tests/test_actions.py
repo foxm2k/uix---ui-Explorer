@@ -46,6 +46,15 @@ class TargetTests(unittest.TestCase):
         broken = uix.TypeParams(text=None, selector=BUTTON)  # type: ignore[arg-type]
         self.assertIn("text=<redacted ? chars>", repr(broken))  # a repr never raises
 
+    def test_recorded_step_repr_never_shows_the_text(self) -> None:
+        step = uix.RecordedStep(id=1, kind=uix.RecordedStepKind.TYPE, warnings=[], text=SECRET, selector=BUTTON)
+        export = uix.CodeExportParams(steps=[step], language=uix.CodeLanguage.PYTHON)
+        for text in (repr(step), str(step), repr(export), repr(uix.RecorderStopResult(steps=[step]))):
+            self.assertNotIn(SECRET, text)
+        self.assertIn(f"text=<redacted {len(SECRET)} chars>", repr(step))
+        self.assertIn("kind=", repr(step))
+        self.assertEqual(step.to_dict()["text"], SECRET)  # the wire form still carries it
+
     def test_action_errors_expose_the_error_data(self) -> None:
         error = uix.NotActionableError(
             "The selector is ambiguous.",

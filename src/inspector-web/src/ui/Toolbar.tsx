@@ -26,6 +26,8 @@ export function Toolbar({ workspace, filter, onFilterChange }: ToolbarProps) {
   useStoreVersion(workspace.tree);
   useStoreVersion(workspace);
   useStoreVersion(workspace.live);
+  useStoreState(workspace.recorder);
+  const recording = workspace.recorder.isActive;
   const tree = workspace.tree;
   const picking = pick.status !== 'idle';
   const matches = filter.trim() === '' ? undefined : tree.countMatches(filter);
@@ -47,7 +49,13 @@ export function Toolbar({ workspace, filter, onFilterChange }: ToolbarProps) {
           <X size={16} /> Cancel pick
         </button>
       ) : (
-        <button type="button" className="icon-button primary" onClick={() => void workspace.startPick()} title="Pick an element on screen">
+        <button
+          type="button"
+          className="icon-button primary"
+          onClick={() => void workspace.startPick()}
+          disabled={recording}
+          title={recording ? 'Pick is locked while a recording runs' : 'Pick an element on screen'}
+        >
           <Crosshair size={16} /> Pick
         </button>
       )}

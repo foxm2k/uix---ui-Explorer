@@ -5,6 +5,7 @@ using Uix.Daemon.Elements;
 using Uix.Daemon.Events;
 using Uix.Daemon.Highlight;
 using Uix.Daemon.Picker;
+using Uix.Daemon.Recorder;
 using Uix.Daemon.Rpc;
 using Uix.Daemon.Screenshots;
 using Uix.Daemon.Selectors;
@@ -41,19 +42,22 @@ public sealed class DaemonServer : IAsyncDisposable
     /// <param name="actions">Action policy and its parts (SPEC-PHASE4); <c>null</c> = read-only, the default.</param>
     public DaemonServer(
         DaemonServerOptions options, IPickerPlatform platform, IElementService elements, IDaemonLog? log = null, IHighlightPlatform? highlight = null,
-        IScreenCapturePlatform? capture = null, ActionComposition? actions = null)
+        IScreenCapturePlatform? capture = null, ActionComposition? actions = null, IRecorderPlatform? recorder = null)
     {
         Options = options ?? throw new ArgumentNullException(nameof(options));
         Elements = elements ?? throw new ArgumentNullException(nameof(elements));
         Log = log ?? NullLog.Instance;
         Highlights = new HighlightService(highlight ?? NullHighlightPlatform.Instance, Log);
         Selectors = new SelectorService(elements, Highlights);
-        Picker = new PickerService(platform, elements, Log, Selectors);
+        Exclusion = new InputExclusion();
+        Picker = new PickerService(platform, elements, Log, Selectors) { Exclusion = Exclusion };
         Screenshots = new ScreenshotService(elements, capture ?? NullScreenCapturePlatform.Instance);
         Snapshots = new SnapshotService(elements, Selectors, Screenshots);
         var composition = actions ?? ActionComposition.ReadOnly;
         ActionPlatform = composition.Platform;
-        Actions = new ActionService(composition, elements, Log, pickerActive: () => Picker.IsActive);
+        Actions = new ActionService(composition, elements, Log, pickerActive: () => Picker.IsActive) { Exclusion = Exclusion };
+        Recorder = new RecorderService(
+            recorder ?? NullRecorderPlatform.Instance, elements, new RecorderTargets(elements, composition.Platform, composition.Drivers), Exclusion, Log, Selectors);
         Watches = new TreeWatchService(elements, Log, pickerActive: () => Picker.IsActive, options.Watch);
         if (Actions.Policy.Enabled)
         {
@@ -66,6 +70,12 @@ public sealed class DaemonServer : IAsyncDisposable
 
     /// <summary><c>tree.watch</c> (SPEC-PHASE5 §3).</summary>
     public TreeWatchService Watches { get; }
+
+    /// <summary><c>recorder.*</c> (SPEC-PHASE5 §6).</summary>
+    public RecorderService Recorder { get; }
+
+    /// <summary>Picker, recorder and executed actions exclude each other (SPEC-PHASE5 §6.1).</summary>
+    public InputExclusion Exclusion { get; }
 
     /// <summary><c>action.*</c> (SPEC-PHASE4).</summary>
     public ActionService Actions { get; }
@@ -200,6 +210,8 @@ public sealed class DaemonServer : IAsyncDisposable
         // Picker first: removes hooks/overlay and tells the owner it was cancelled (shutdown).
         Log.Info("shutdown: stopping picker");
         await Picker.DisposeAsync().ConfigureAwait(false);
+        Log.Info("shutdown: stopping recorder");
+        await Recorder.DisposeAsync().ConfigureAwait(false);
         await Highlights.DisposeAsync().ConfigureAwait(false);
         Log.Info("shutdown: removing tree watches");
         await Watches.DisposeAsync().ConfigureAwait(false);
@@ -228,6 +240,7 @@ public sealed class DaemonServer : IAsyncDisposable
         try
         {
             await Picker.OnClientDisconnectedAsync(session).ConfigureAwait(false);
+            await Recorder.OnClientDisconnectedAsync(session).ConfigureAwait(false);
             await Watches.OnClientDisconnectedAsync(session).ConfigureAwait(false);
         }
         catch (Exception ex)

@@ -28,6 +28,19 @@ public sealed class JavaActionableDriver(JavaDriver driver) : IActionableDriver
         return StateFor(facts, request);
     }
 
+    /// <summary>The text of a Java text component for the recorder; password text is never read (CLAUDE.md invariant 19).</summary>
+    public async ValueTask<FieldValue> ReadValueAsync(INode node, CancellationToken cancellationToken)
+    {
+        var handle = Handle(node);
+        var facts = await driver.ReadActionFactsAsync(handle, cancellationToken).ConfigureAwait(false);
+        if (JavaDriver.IsPasswordText(facts.Role))
+        {
+            return FieldValue.Secret;
+        }
+
+        return await driver.ReadTextAsync(handle, cancellationToken).ConfigureAwait(false) is { } text ? FieldValue.Of(text) : FieldValue.Unsupported;
+    }
+
     public async ValueTask<bool> ReceivesEventsAsync(INode node, ActionTargetState state, ActionPoint point, ActionMode mode, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(state);

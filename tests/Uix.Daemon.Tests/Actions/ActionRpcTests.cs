@@ -453,6 +453,12 @@ public sealed class ActionRpcTests
         AssertNowhere(daemon);
         AssertNowhere(denied, dry);
         Assert.DoesNotContain(Secret, new TypeParams { ElementId = "e:1", Text = Secret }.ToString(), StringComparison.Ordinal);
+        // S27: recorded steps (and everything that prints them) only show the text's length.
+        var step = new RecordedStep { Id = 1, Kind = RecordedStepKind.Type, Text = Secret, Warnings = [] };
+        Assert.DoesNotContain(Secret, step.ToString(), StringComparison.Ordinal);
+        Assert.Contains($"<redacted {Secret.Length} chars>", step.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(Secret, new CodeExportParams { Steps = [step], Language = CodeLanguage.Python }.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(Secret, new RecorderStopResult { Steps = [step] }.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

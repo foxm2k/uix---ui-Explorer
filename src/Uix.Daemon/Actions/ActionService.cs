@@ -126,6 +126,9 @@ public sealed class ActionService : IDisposable
 
     public ActionPolicy Policy { get; }
 
+    /// <summary>Exclusion with the recorder (S27); <c>null</c> = none (tests of actions alone).</summary>
+    public Recorder.InputExclusion? Exclusion { get; init; }
+
     public ActionAudit Audit { get; }
 
     /// <summary>Executors exist (only with <c>--allow-actions</c>).</summary>
@@ -171,6 +174,15 @@ public sealed class ActionService : IDisposable
                 throw new ActionRejectedException(early);
             }
 
+            // S27 (SPEC-PHASE5 §6.1): no executed action while a recording runs; dry runs stay possible.
+            if (!call.DryRun && Exclusion?.IsRecording == true)
+            {
+                using (Exclusion.EnterAction())
+                {
+                    // throws PickerBusy while recording
+                }
+            }
+
             var (resolve, resolveAll) = Resolver(call);
             var timeout = TimeSpan.FromMilliseconds(call.TimeoutMs ?? Policy.DefaultTimeoutMs);
             var wait = await ActionWaiter.WaitAsync(
@@ -205,6 +217,7 @@ public sealed class ActionService : IDisposable
                 };
             }
 
+            using var running = Exclusion?.EnterAction();
             var executor = planned.Mode == CoreActionMode.Hardware ? _executors?.Hardware : _executors?.Semantic(wait.Node.Tech);
             if (executor is null)
             {
@@ -266,9 +279,9 @@ public sealed class ActionService : IDisposable
             final = new Outcome("failed", UixErrorCodes.ActionFailed, ex.Reason, null, null);
             throw;
         }
-        catch (PickerBusyException)
+        catch (PickerBusyException ex)
         {
-            final = new Outcome("failed", UixErrorCodes.PickerBusy, "pickerActive", null, null);
+            final = new Outcome("failed", UixErrorCodes.PickerBusy, ex.Reason, null, null);
             throw;
         }
         catch (OperationCanceledException)

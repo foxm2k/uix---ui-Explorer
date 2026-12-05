@@ -2,13 +2,14 @@ using System.IO.Pipes;
 using StreamJsonRpc;
 using Uix.Daemon.Events;
 using Uix.Daemon.Picker;
+using Uix.Daemon.Recorder;
 using Uix.Protocol;
 using Uix.Protocol.Dtos;
 
 namespace Uix.Daemon.Rpc;
 
 /// <summary>One connected client (one pipe connection, one <see cref="JsonRpc"/>).</summary>
-internal sealed class ClientSession : IPickerClient, IWatchClient, IAsyncDisposable
+internal sealed class ClientSession : IPickerClient, IWatchClient, IRecorderClient, IAsyncDisposable
 {
     private readonly Stream _stream;
     private readonly JsonRpc _rpc;
@@ -57,6 +58,15 @@ internal sealed class ClientSession : IPickerClient, IWatchClient, IAsyncDisposa
 
     public Task NotifyTreeChangedAsync(TreeChangedNotification notification) =>
         _rpc.NotifyWithParameterObjectAsync(UixMethods.TreeChanged, notification);
+
+    public Task NotifyStepAsync(RecordedStep step) =>
+        _rpc.NotifyWithParameterObjectAsync(UixMethods.RecorderStep, new RecorderStepNotification { Step = step });
+
+    public Task NotifyStepUpdatedAsync(RecordedStep step) =>
+        _rpc.NotifyWithParameterObjectAsync(UixMethods.RecorderStepUpdated, new RecorderStepUpdatedNotification { Step = step });
+
+    public Task NotifyStateAsync(RecorderStateNotification state) =>
+        _rpc.NotifyWithParameterObjectAsync(UixMethods.RecorderStateChanged, state);
 
     /// <summary>Upper bound for letting the client read what was sent last (e.g. <c>picker.cancelled</c> on shutdown).</summary>
     internal static readonly TimeSpan DrainTimeout = TimeSpan.FromMilliseconds(500);

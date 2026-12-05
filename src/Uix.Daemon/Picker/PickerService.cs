@@ -29,6 +29,9 @@ public sealed class PickerService(IPickerPlatform platform, IElementService elem
     internal TimeSpan PauseDuration { get; init; } = PickerInputFilter.PauseDuration;
     private bool _shutDown;
 
+    /// <summary>Exclusion with the recorder (S27, SPEC-PHASE5 §6.1); <c>null</c> = none (tests of the picker alone).</summary>
+    internal Recorder.InputExclusion? Exclusion { get; init; }
+
     public bool IsActive
     {
         get
@@ -86,6 +89,7 @@ public sealed class PickerService(IPickerPlatform platform, IElementService elem
                     : "The picker is already in use by another client.");
             }
 
+            Exclusion?.EnterPicker(); // S27: no pick while a recording runs
             session = _active = new Session(owner) { Tech = tech };
         }
 
@@ -102,6 +106,7 @@ public sealed class PickerService(IPickerPlatform platform, IElementService elem
                 if (_active == session)
                 {
                     _active = null;
+                    Exclusion?.ExitPicker();
                 }
             }
 
@@ -496,6 +501,7 @@ public sealed class PickerService(IPickerPlatform platform, IElementService elem
             if (_active == session)
             {
                 _active = null;
+                Exclusion?.ExitPicker();
             }
         }
 

@@ -25,6 +25,33 @@ public static class ForegroundControl
     }
 
     /// <summary>
+    /// Process of the window with the keyboard focus in the foreground thread (<c>GetGUIThreadInfo().hwndFocus</c>): an embedded
+    /// child process (e.g. a WebView or a plug-in window) instead of its host; the foreground window's process if no focus window is
+    /// known (0 = none).
+    /// </summary>
+    public static unsafe int FocusProcessId()
+    {
+        var foreground = PInvoke.GetForegroundWindow();
+        if (foreground.IsNull)
+        {
+            return 0;
+        }
+
+        var thread = PInvoke.GetWindowThreadProcessId(foreground, null);
+        var info = new GUITHREADINFO { cbSize = (uint)sizeof(GUITHREADINFO) };
+        if (thread != 0 && PInvoke.GetGUIThreadInfo(thread, ref info) && !info.hwndFocus.IsNull)
+        {
+            var focusProcess = WindowProbe.ProcessIdOf(info.hwndFocus);
+            if (focusProcess != 0)
+            {
+                return focusProcess;
+            }
+        }
+
+        return WindowProbe.ProcessIdOf(foreground);
+    }
+
+    /// <summary>
     /// <c>SetForegroundWindow</c> on a top-level window and whether it is in front afterwards. From a background process this
     /// normally fails (probe P1): Windows only flashes the taskbar button.
     /// </summary>

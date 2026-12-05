@@ -549,12 +549,46 @@ public sealed partial class InspectorDesktopTests
     private static void SelectOperator(Window window, string key, string symbol) => SelectOption(window, $"Operator for {key}", symbol);
 
     /// <summary>Selects an option of a <c>&lt;select&gt;</c> (by its accessible name) through UIA.</summary>
+    /// <remarks>
+    /// Chromium occasionally drops a UIA selection of a <c>&lt;select&gt;</c> (no <c>change</c> in the page, the value stays): the
+    /// helper checks the combo's value and selects again (up to three attempts), so the caller's wait sees the effect.
+    /// </remarks>
     private static void SelectOption(Window window, string name, string option)
     {
-        var combo = (window.FindFirstDescendant(cf => cf.ByControlType(FlaUI.Core.Definitions.ControlType.ComboBox).And(cf.ByName(name)))
-                     ?? throw new InvalidOperationException($"select '{name}' not found")).AsComboBox();
-        combo.Select(option);
-        combo.Collapse();
+        for (var attempt = 1; ; attempt++)
+        {
+            var combo = (window.FindFirstDescendant(cf => cf.ByControlType(FlaUI.Core.Definitions.ControlType.ComboBox).And(cf.ByName(name)))
+                         ?? throw new InvalidOperationException($"select '{name}' not found")).AsComboBox();
+            combo.Select(option);
+            combo.Collapse();
+            var deadline = DateTime.UtcNow.AddSeconds(3);
+            while (DateTime.UtcNow < deadline)
+            {
+                if (SelectedOption(window, name) == option)
+                {
+                    return;
+                }
+
+                Thread.Sleep(100);
+            }
+
+            if (attempt == 3)
+            {
+                return; // the caller's own wait reports what is missing
+            }
+        }
+    }
+
+    private static string? SelectedOption(Window window, string name)
+    {
+        var combo = window.FindFirstDescendant(cf => cf.ByControlType(FlaUI.Core.Definitions.ControlType.ComboBox).And(cf.ByName(name)));
+        if (combo is null)
+        {
+            return null;
+        }
+
+        return combo.Patterns.Value.PatternOrDefault?.Value.ValueOrDefault
+               ?? combo.AsComboBox().SelectedItem?.Name;
     }
 
     /// <summary>Sets an <c>&lt;input type="number"&gt;</c> through UIA (Value pattern, else RangeValue).</summary>

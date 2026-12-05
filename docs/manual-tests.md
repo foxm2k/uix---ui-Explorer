@@ -82,6 +82,26 @@ Vorbereitung: `dotnet build Uix.slnx`, `uix stop` (läuft `uix mcp` aus Claude C
 8. **Aufräumen:** Konsole des Daemons mit `Strg+C` beenden bzw. `uix stop`; der nächste Autostart (`uix tree`) ist wieder read-only.
    Mit Ankündigung und Zeit: UIPI (S19-01), Hardware-Abbruch (S20-02/S20-03), MCP-Opt-in (S22-02).
 
+## Schnelldurchlauf Phase 5 (≈ 15 min)
+Vorbereitung: `dotnet build Uix.slnx`, `uix stop`; WPF-TestApp mit `--live`, WinForms-TestApp mit `--ocr` und die WPF-TestApp ein
+zweites Mal mit `--actions --action-log %TEMP%\wpf-actions.log` starten, dann `Inspector`.
+
+1. **Live refresh:** im Inspector das Fenster „Uix Live TestApp“ aufklappen, in der TestApp `add Neu` / `remove Eintrag 2` (stdin) →
+   der Baum folgt ohne „Refresh“, die Auswahl bleibt; `storm 5000` → Inspector bleibt bedienbar (S24-01…03, S24-06).
+2. **OCR:** Pane `OcrCanvas` auswählen → „Inspect with ocr“ zeigt Zeilen und Wörter; Treiberwahl „ocr“ + Pick über ein Wort →
+   Rahmen sitzt um das Wort; `cover on` → verdeckter Text verschwindet nach „Refresh“ (S25-01, S25-02, S25-04).
+3. **Snapshot und Set-of-Mark:** `uix snapshot "window[process=\\"Uix.TestApp.Wpf.exe\\"]"` → lesbare Gliederung mit `e:N`;
+   `uix screenshot … --annotate --out %TEMP%\marks.png` → Marken passen zur Legende (S26-01, S26-02).
+4. **Recorder aufnehmen:** im Inspector „Start recording“ → `● REC` am Bildschirmrand, „Pick“ und „Execute“ ausgegraut; im
+   Aktionsfenster der WPF-TestApp „Click me“, ins Textfeld „Grüße“ tippen, ins Passwortfeld etwas tippen, Checkbox anklicken →
+   Schritte erscheinen live mit Selektoren, der Passwortschritt ist „redacted“ ohne Text (S27-01…03).
+5. **Bearbeiten und Export:** einen Schritt verschieben, einen löschen, „Validate“ und „Highlight“ an einem Schritt; Tabs Python/C#/
+   PowerShell → Code folgt jeder Änderung, „Copy“ legt ihn in die Zwischenablage (S27-05, S27-06).
+6. **Stop und Wiedergabe:** „Stop“ → `● REC` verschwindet, Pick wieder frei; den PowerShell-Export als `rec.ps1` speichern, in einer
+   eigenen Konsole `uix daemon --allow-actions --allow-process Uix.TestApp.Wpf.exe --allow-sensitive-input --pipe uix.rec --replace`,
+   dann `$env:UIX_PIPE="uix.rec"; $env:UIX_SECRET_1="…"; pwsh -File rec.ps1` → das Action-Log zeigt dieselben Aktionen (S27-07).
+7. **Aufräumen:** Daemon-Konsole mit `Strg+C` beenden, `uix stop`.
+
 ## Automatisiert abgedeckt (in S8 aus der Liste entfernt)
 | Eintrag | abgesichert durch |
 |---|---|
@@ -831,3 +851,42 @@ Vorbereitung: WPF-TestApp starten (`artifacts/bin/Uix.TestApp.Wpf/debug/Uix.Test
   `uix_page_snapshot` bzw. `uix_annotated_screenshot` auf, nennt Elemente mit `e:N` und kann sie danach mit `uix_highlight` zeigen
 - [ ] S26-06 **Browser:** privates Edge mit Debug-Port (siehe S15) und einer Seite mit Login-Formular → `uix snapshot` des Fensters zeigt
   `cdp:`-Zeilen, das Passwortfeld nur als `password` ohne Wert
+
+## S27 – Aktions-Recorder mit Code-Export (Phase 5)
+Automatisch abgesichert:
+- Daemon gegen Fake-Hooks (`RecorderServiceTests`, `RecorderRpcTests`, `RecorderKeysTests`): Klick/Doppelklick/Rechtsklick/
+  Modifikatoren, Drag-Warnung, Mitteltaste ignoriert, `blocked`-Prozesse (Inspector samt WebView2) ignoriert, Text aus dem Feldwert,
+  Übersetzungs-Fallback mit Tottaste nur nach Einstufung, benannte Tasten und Chords (`Down*3`, Win-Chord nie), Tab-Navigation,
+  redigierte Passwort-/`guarded`-/höher privilegierte Ziele, Ketten-Fallback `unverified`, Hover-Wiederverwendung, Pause/Resume, nur
+  der Besitzer steuert, Verbindungsende beendet die Hooks, Ausschluss mit Picker und ausgeführten Aktionen (Audit `recorderActive`),
+  `dryRun` erlaubt; AK-R2 als Volltextsuche über rohe Pipe, Daemon-Log, Audit und Export.
+- Plattform (`RecorderInputTests`, `RecorderBadgeDesktopTests`): injizierte Eingaben verworfen, Übersetzung, Systemmetriken; Badge
+  sichtbar, Rahmen verborgen, `WDA_EXCLUDEFROMCAPTURE`, durchklickbar, nicht aktivierend, topmost.
+- Codegen (`CodegenTests`): Snapshots für Python/C#/PowerShell, feindliche Zeichen (Anführungszeichen, `$`, Backtick, `{0}`,
+  typografische Quotes, Bidi/Nullbreite, Zeilenumbrüche), Geheimnisse aus `UIX_SECRET_n`, Kopfkommentar mit Daemon-Befehl.
+- Echt: `RecorderDesktopTests` (AK-R1, echter UIA-Treiber, eindeutige Selektoren), `RecorderExportDesktopTests` (AK-R4: Python, C# und
+  PowerShell gegen einen privaten Aktions-Daemon, gleiches Action-Log), Inspector `Recorder_records_steps_live_and_exports_code`
+  (AK-R5) und Vitest. `RecorderHookInputTests` (AK-R1 mit echten Hooks, markierte Eingabe) nur mit `UIX_TEST_INPUT=1`.
+
+Vorbereitung: WPF-TestApp mit `--actions --action-log %TEMP%\wpf-actions.log`, dann `Inspector`.
+
+- [ ] S27-01 **REC-Overlay:** „Start recording“ → `● REC` gut sichtbar am Bildschirmrand, ohne Fokus zu stehlen, klickt man durch;
+  „Pause“ → `❚❚ REC paused`; in einem Screenshot (Snipping Tool) fehlt das Overlay
+- [ ] S27-02 **Keine Eingabeverzögerung:** während der Aufnahme normal tippen und die Maus schnell bewegen (auch in anderen Apps) →
+  kein spürbares Ruckeln, keine verschluckten Tasten oder Klicks
+- [ ] S27-03 **Passwort:** ins Passwortfeld der TestApp tippen, Fokus wechseln → Schritt „redacted (sensitive)“ ohne Text; weder im
+  Inspector noch in `%LOCALAPPDATA%\Uix\logs\daemon.log` steht das Passwort
+- [ ] S27-04 **IME/Einfügen/Autokorrektur:** in ein Textfeld per Zwischenablage einfügen und (falls vorhanden) per IME/Emoji-Panel
+  (`Win+.`) Zeichen eingeben → der `type`-Schritt enthält den tatsächlichen Feldinhalt
+- [ ] S27-05 **Schrittliste:** Schritt verschieben (↑/↓), löschen, Selektor ändern, „Editor“ → Selektor steht im Editor und ist
+  validiert; „Highlight“ → Rahmen um das Element; spätere Selektor-Updates überschreiben die eigene Änderung nicht
+- [ ] S27-06 **Export-Optik:** Tabs Python/C#/PowerShell, „Copy“ → Code in der Zwischenablage, gut lesbar, Kopfkommentar mit dem
+  Daemon-Befehl; ein redigierter Schritt liest `UIX_SECRET_1`
+- [ ] S27-07 **Wiedergabe:** den exportierten Code gegen einen Daemon mit `--allow-actions --allow-process Uix.TestApp.Wpf.exe` (eigene
+  Pipe) ausführen → dieselben Aktionen im Action-Log der TestApp (siehe Schnelldurchlauf Phase 5, Schritt 6)
+- [ ] S27-09 **Tasten am richtigen Ort:** während der Aufnahme ins Textfeld der TestApp tippen, mit Alt+Tab in ein anderes Fenster
+  wechseln und dort tippen, dann in den Inspector (z. B. ein Schrittfeld) tippen → nur der Text der TestApp erscheint als Schritt; nach
+  Enter in einem Login-Formular, das den Fokus ins Passwortfeld setzt, ist der Passwortschritt redigiert
+- [ ] S27-08 **Erhöhtes Fenster und Web (mit Zeit):** eine als Administrator gestartete App anklicken und darin tippen → Schritt
+  redigiert (`elevated`), kein Text; im privaten Test-Edge (S15) auf einen Button mit `data-testid` klicken → Selektor bevorzugt die
+  `cdp::`-Variante mit `attr.data-testid`

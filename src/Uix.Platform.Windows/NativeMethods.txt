@@ -143,6 +143,8 @@ MapVirtualKey
 MAP_VIRTUAL_KEY_TYPE
 GetCursorPos
 GetForegroundWindow
+GetGUIThreadInfo
+GUITHREADINFO
 SetForegroundWindow
 GetAsyncKeyState
 OpenInputDesktop
@@ -160,3 +162,9 @@ WM_XBUTTONDOWN
 WM_XBUTTONUP
 WM_MOUSEHWHEEL
 LLMHF_LOWER_IL_INJECTED
+
+// Recorder (Phase 5, S27): keyboard layout of the foreground thread, key translation without changing the kernel state (flag 0x4)
+GetKeyboardLayout
+ToUnicodeEx
+GetKeyState
+GetDoubleClickTime
