@@ -392,9 +392,10 @@ CLI-Tests grün; rein visuelle Prüfungen in `docs/manual-tests.md`; SPEC-PHASE5
 `SPEC.md` entsprechen dem Code.
 
 **Stand (2026-12-05): automatisiert erfüllt.** S24–S27 sind umgesetzt; Build ohne Warnungen, `SchemaExport --check`, Web
-(`lint`/`test`/`build`), Unit-/Contract-, Python- und die sequenzielle Desktop-/CLI-Suite sind grün (ohne `UIX_TEST_INPUT`). Offen
-sind nur die `Category=Input`-Läufe mit `UIX_TEST_INPUT=1` (AK-O4 wurde in S25 live ausgeführt; AK-R1 mit echten Hooks steht nach
-Rücksprache mit dem User aus), der gesammelte manuelle Endtest (`docs/manual-tests.md`, Schnelldurchläufe Phase 1–5) und die
+(`lint`/`test`/`build`), Unit-/Contract-, Python- und die sequenzielle Desktop-/CLI-Suite sind grün (ohne `UIX_TEST_INPUT`); die
+`Category=Input`-Läufe mit `UIX_TEST_INPUT=1` liefen live nach Rücksprache mit dem User (AK-O4 in S25, AK-R1 mit echten Hooks am
+2026-12-05, grün in ~11 s). Offen
+sind nur der gesammelte manuelle Endtest (`docs/manual-tests.md`, Schnelldurchläufe Phase 1–5) und die
 Übernahme von `docs/SPEC-PHASE2.md` … `-PHASE5.md` in `SPEC.md` (Abschluss-Slice S31).
 
 ## 12. Offene Fragen

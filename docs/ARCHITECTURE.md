@@ -592,9 +592,9 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   einzeln stabil); Python + ruff grün; Desktop/CLI nacheinander ohne `UIX_TEST_INPUT`: 315 Tests, 309 grün, 6 `Category=Input`
   übersprungen (ein Wackler in `Fuzzy_operator_and_threshold_in_the_attribute_panel`: Chromium verlor gelegentlich die UIA-Auswahl
   eines `<select>` – `SelectOption` prüft jetzt den Wert und wählt erneut; danach 5× und das Inspector-Projekt komplett grün). `RecorderHookInputTests` (AK-R1 mit echten
-  Hooks, `Category=Input`) ist geschrieben, aber noch nicht live gelaufen – nur nach Rücksprache mit dem User (30 s „Hände weg“).
-- **Offen:** gesammelter manueller Endtest Phase 1–5 (`docs/manual-tests.md`, Schnelldurchläufe, neu S27-01…08 und „Schnelldurchlauf
-  Phase 5“); AK-R1 live; danach Phase 6.
+  Hooks, `Category=Input`) lief nach Rücksprache mit dem User live mit `UIX_TEST_INPUT=1`: grün (~11 s, 2026-12-05).
+- **Offen:** gesammelter manueller Endtest Phase 1–5 (`docs/manual-tests.md`, Schnelldurchläufe, neu S27-01…09 und „Schnelldurchlauf
+  Phase 5“); S31 (Übernahme der Phase-Specs in `SPEC.md`); danach Phase 6.
 - **Ausblick Phase 6 (S28–S30, `SPEC.md` §11):** Chrome-/Edge-Extension (Manifest V3 + Native Messaging) als zweiter Web-Weg neben CDP
   (ohne Debug-Port, im Profil des Users – braucht ein eigenes Sicherheitsmodell analog Invariante 13, eine Freigabe pro Origin und
   einen Native-Messaging-Host, der nur mit dem Daemon spricht) und SAP GUI Scripting (`sap::`, COM, nur mit aktiviertem Scripting
@@ -2472,7 +2472,7 @@ P/Invokes und FlaUI 5 im Scratchpad, gegen das Aktionsfenster der WPF-TestApp; d
 - **Tests:** `RecorderServiceTests` (42 inkl. `RecorderServiceContextTests`, Fake-Hooks), `RecorderRpcTests` (AK-R2 über die rohe Pipe, AK-R3), `RecorderKeysTests`,
   `RecorderTestMarkerSourceTests`, `CodegenTests` (Snapshots, feindliche Strings, Python-`compile`), `RecorderInputTests`/
   `RecorderBadgeDesktopTests` (Plattform), `RecorderDesktopTests` (AK-R1: echter UIA-Treiber gegen die WPF-Aktions-TestApp, alle
-  Selektoren eindeutig, Passwort redigiert), `RecorderHookInputTests` (AK-R1 mit echten Hooks und markierter Eingabe, `Category=Input`),
+  Selektoren eindeutig, Passwort redigiert), `RecorderHookInputTests` (AK-R1 mit echten Hooks und markierter Eingabe, `Category=Input`; live grün am 2026-12-05),
   `RecorderExportDesktopTests` (AK-R4: Python, C# per temporärem Projekt, PowerShell gegen einen privaten Aktions-Daemon mit
   `--no-hardware --allow-sensitive-input`; gleiches Action-Log, Textwert = feindlicher String), Python `test_fake_daemon`, Vitest
   `recorderStore.test.ts`/`recorderViews.test.tsx`, `InspectorDesktopTests.Recorder_records_steps_live_and_exports_code` (AK-R5).
