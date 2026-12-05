@@ -378,4 +378,6 @@ CLI-Tests grün; rein visuelle Prüfungen in `docs/manual-tests.md`; SPEC-PHASE5
 ## 12. Offene Fragen
 - ~~Genauer Storm-Schwellwert und Scope der Registrierung~~ – P-E1: > 300 Events/s pro Fenster, `Element | Children` (§3.2/§3.3).
 - ~~Interop-Details und `upscale`-Default für OCR~~ – P-O1: Option B trägt, `upscale: auto` (§4.1/§4.4).
-- Latenz Klick → Fokus-Event → Einstufung, Hooks bei elevated Fenstern, `ToUnicodeEx` und Tottasten (P-R1, vor S27).
+- ~~Latenz Klick → Fokus-Event → Einstufung, Hooks bei elevated Fenstern, `ToUnicodeEx` und Tottasten~~ – P-R1: Einstufung beim
+  Klick in ≈ 2 ms, `ToUnicodeEx` nur mit `0x4` plus eigener Tottasten-Komposition, Hooks koexistieren; erhöhte Fenster nur manuell
+  prüfbar, Ziele höherer IL werden ohnehin redigiert (`docs/ARCHITECTURE.md` §16.1).

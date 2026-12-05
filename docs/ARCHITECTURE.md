@@ -2141,7 +2141,7 @@ Hardware-Teile nur gegen eigene Testfenster, mit Idle-Prüfung und Low-Level-Hoo
   wenn das Inspector-Fenster wieder den Fokus hat (`window.Focus()` vor dem Edit).
 
 ## 16. Phase 5 (Tree-Events, OCR, KI-Vision, Recorder; ab S24)
-### 16.1 Ergebnisse der Probes (vor S24/S25, 2026-12-04; Wegwerf-Code im Scratchpad, danach gelöscht)
+### 16.1 Ergebnisse der Probes (P-E1/P-O1 vor S24/S25, 2026-12-04; P-R1 vor S27, 2026-12-05; Wegwerf-Code im Scratchpad, danach gelöscht)
 **P-E1 – UIA-Events mit FlaUI 5** (eigene WPF- und WinForms-Zielfenster in einem zweiten Prozess, Client mit einer Lane-artigen
 MTA-Thread-Queue und eigener `UIA3Automation`):
 - **API:** FlaUI 5 hat alles Nötige: `AutomationElement.RegisterStructureChangedEvent/RegisterPropertyChangedEvent(TreeScope, …)`,
@@ -2190,6 +2190,33 @@ MTA-Thread-Queue und eigener `UIA3Automation`):
 - **Lecks:** 1000 Erkennungen (15,4 ms je Lauf): Handles konstant (338 → 338), privater Speicher 92 → 96 MB (GC-Rauschen) → keine Lecks.
 - **Folgen für S25:** `drivers.ocr.upscale` Default `auto` = 2× für Hosts bis 1 Megapixel, sonst 1×; Generator-Profil bevorzugt
   `line` mit `~=` bzw. bei `word` `~=`; Fristen 5 s pro Lauf reichen (4K ~1,6 s).
+
+**P-R1 – Recorder: Fokus-Latenz, Hooks und erhöhte Fenster, `ToUnicodeEx`, Koexistenz der Hooks** (2026-12-05, vor S27; eigene
+P/Invokes und FlaUI 5 im Scratchpad, gegen das Aktionsfenster der WPF-TestApp; deutsches Layout `00000407`):
+- **(a) Latenz:** Hit-Test am `PasswordBox` plus `IsPassword` (der Weg beim Klick): Median 1,9 ms, p95 4,6 ms, max 7,9 ms.
+  UIA-`SetFocus` → `FocusChanged`-Callback: Median 3,2 ms, p95 8,2 ms, max 13,2 ms; `IsPassword` und `ProcessId` kommen über den Cache
+  des Handlers korrekt mit (true/false), ein Live-Lesen kostet danach 0,5 ms. → Die Einstufung ist beim Klick praktisch sofort da (lange
+  vor dem ersten Tastendruck eines Menschen); D14 trägt.
+- **(b) Erhöhte Fenster:** Die Sitzung hat kein sichtbares Fenster höherer Integrität, der Probe lief mit Medium-IL (`0x2000`). Ein
+  echter Test braucht eine UAC-Bestätigung bzw. physische Eingabe in ein erhöhtes Fenster und ist **nicht automatisierbar** (manuelle
+  Prüfung S27). Nach dem bekannten UIPI-Verhalten werden Low-Level-Hooks eines Prozesses mit niedrigerer Integrität für Eingaben an
+  ein erhöhtes Vordergrundfenster nicht aufgerufen. Der Recorder hängt davon nicht ab: Ziele mit höherer IL als der Daemon werden pro
+  Ziel geprüft und ergeben nur redigierte Platzhalter (Text) bzw. Klicks ohne Wert; UIA-Hit-Tests dort enden mit `AccessDenied`. →
+  D13–D15 unverändert.
+- **(c) `ToUnicodeEx` und Tottasten:** Der Tottasten-Zustand ist **nicht** pro Thread: Ein `ToUnicodeEx` ohne Flag in einem anderen
+  Thread verbrauchte das anstehende `^` des „Ziel“-Threads (`^`, dann `e` ergab dort `e` statt `ê`), ein solcher Zustand überdauerte im
+  Probe sogar das Prozessende. Mit Flag `0x4` (Zustand nicht ändern) blieb er im Ziel unberührt (`ê`, `é`). Der übersetzende Thread
+  speichert dabei selbst keine Tottaste (`´`, dann `e` → `-1`, `e`), sieht aber eine noch anstehende des Ziels (`e` → `ê`). → Der
+  Fallback ruft `ToUnicodeEx` nur mit `0x4` auf und setzt Tottasten selbst zusammen (Kombinationszeichen + NFC); ein schon
+  zusammengesetztes Ergebnis wird übernommen.
+- **(d) Koexistenz mit `UserInputWatch`:** Zwei `WH_MOUSE_LL`-Hooks auf einem Thread sehen jedes Ereignis (der zuletzt installierte
+  zuerst); ein injiziertes Ereignis trägt `LLMHF_INJECTED` und den `dwExtraInfo`-Marker; Aushängen des einen lässt den anderen
+  unberührt; `SendInput` → Hook ≈ 2 ms. Eine relative 0-px-Bewegung erzeugt kein Hook-Ereignis (Windows verwirft sie), eine absolute
+  auf die aktuelle Position schon (Cursor unverändert). → Recorder-Hooks und `UserInputWatch` stören sich nicht; der
+  `dwExtraInfo`-Marker für den `Category=Input`-Test (D17) funktioniert.
+- **Folgen für S27:** Klassifizierung beim Mouse-Down über den Hit-Test, beim Tippen ohne Klick über eine Fokus-Abfrage auf der Lane
+  des Vordergrundprozesses (statt eines Event-Abos; P-R1 zeigt, dass beides im einstelligen ms-Bereich liegt); `ToUnicodeEx` nur mit
+  `0x4` und eigener Tottasten-Komposition; Recorder-Hooks als eigene Klasse neben `PickerInputHooks`/`UserInputWatch`.
 
 ### 16.2 Umsetzung S24 (Tree-Events und „Live refresh“)
 - **Protokoll:** `TreeWatchParams { add?, remove?, view? }` → `TreeWatchResult { watched, rejected? }` (`stale`/`limit`/`unsupported`),
