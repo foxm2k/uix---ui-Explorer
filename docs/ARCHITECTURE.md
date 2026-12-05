@@ -2514,4 +2514,43 @@ P/Invokes und FlaUI 5 im Scratchpad, gegen das Aktionsfenster der WPF-TestApp; d
 
 ## 17. Phase 6 (Browser-Extension `web::`, SAP `sap::`; ab S28)
 ### 17.1 Ergebnisse der Probes (P-W1…P-W5 vor S28, P-S1 vor S30; Wegwerf-Code im Scratchpad, danach gelöscht)
-- (folgt)
+Durchgeführt am 2026-12-05 mit privaten Temp-Profilen (`--user-data-dir`, `--remote-debugging-port=0`), einer Wegwerf-MV3-Extension
+(fester `key`) und einer Probe-Seite mit offenem/geschlossenem Shadow-DOM, same-origin-iFrame, cross-site-OOPIF (`localhost` vs.
+`127.0.0.1`) und einem iFrame **im** Shadow-DOM. Keine Kernentscheidung kippt; zwei Mechanismen werden angepasst (Frame-Verknüpfung,
+Tab-Zuordnung), AK-W4 präzisiert.
+- **P-W1 Extension-Laden:** `--load-extension` + `--disable-extensions-except` lädt die Extension in **Playwright-Chromium 149 und 153**
+  und in **Edge 139** (auch ohne `--disable-features=DisableLoadExtensionCommandLineSwitch`); **Chrome 158 lädt sie nicht** (wie
+  erwartet). Die ID aus dem `key` ist fest. `chrome.dom.openOrClosedShadowRoot` liefert offene und geschlossene Shadow-Roots;
+  `scripting.executeScript({ allFrames: true })` erreicht Hauptframe, same-origin-Frame, OOPIF und den iFrame im Shadow-DOM, jeweils
+  mit `frameId` und `documentId` (gleich wie `webNavigation.getAllFrames`). **`chrome.runtime.getFrameId` gibt es in Chromium/Edge
+  nicht** (nur Firefox). Ersatz, geprüft in Chromium 153 und Edge 139: Der Eltern-Frame lauscht auf `message`, der Kind-Frame schickt
+  `parent.postMessage({ nonce, frameId })`, das Eltern-Content-Script ordnet das `iframe` über `contentWindow === event.source` zu (auch
+  cross-site und im Shadow-DOM; die Hauptwelt sieht die Variablen der isolierten Welt nicht). Playwright-Chromium 153 ignoriert die
+  Start-URL auf der Kommandozeile (bleibt `about:blank`); Test-Harnesse navigieren per CDP (`Page.navigate`).
+- **P-W2 Native Messaging** (ein Eintrag `uix.test.<16 hex>` unter `HKCU\Software\Chromium\NativeMessagingHosts`, im `finally`
+  gelöscht, ebenso der leere Elternschlüssel, den `reg add` angelegt hatte): Chromium **und Edge 139** finden Hosts unter
+  `HKCU\Software\Chromium\NativeMessagingHosts`. Der Browser startet den Host über **`cmd.exe`** (Kette `host ← cmd.exe ← Browser`),
+  Argumente `chrome-extension://<id>/ --parent-window=0` (aus dem Service Worker immer 0). Die Umgebung des Browsers wird vererbt
+  (`UIX_PIPE` kam an). Extension → Host: 2 MB und 20 MB in einer Nachricht problemlos (1,7 s bzw. 3,6 s). Host → Extension:
+  1 048 535 Byte gehen, ab ~1 048 640 Byte trennt der Browser den Port („Error when communicating with the native messaging host“).
+  Port zu → Host sieht stdin-EOF nach ≤ 1 ms.
+- **P-W3 Lebensdauer:** Mit offenem Native-Port blieb der Service Worker **6 min ohne jede Aktivität** am Leben (kein EOF, Port offen).
+  Ein erzwungener Stopp (`Target.closeTarget`) beendet den Host sofort; der Service Worker startet **nur durch ein Ereignis** neu:
+  `tabs.onCreated`/`tabs.onUpdated` (Navigation, mit registriertem Listener) nach ~60 ms, `chrome.alarms` mit der kleinsten Periode
+  0,5 min nach ≤ 30 s; Navigation ohne Listener weckt ihn nicht. → Listener für Tab-/Navigations-Ereignisse plus Alarm 0,5 min;
+  AK-W4: Reconnect ≤ 5 s nach dem nächsten Tab-Ereignis, ohne Ereignis ≤ 35 s.
+- **P-W4 Koordinaten:** Content-Script-Rechtecke (CSS, relativ zum Frame-Viewport) + Frame-Versatz (Rechteck + Rahmen + Padding des
+  `iframe`) · `devicePixelRatio` + Ursprung des UIA-Dokuments gegen UIA-Rechtecke: Abweichung **≤ 1,5 px** bei Skalierung 1.0/100 %,
+  1.5/125 % und 1.25/90 %, auch gescrollt, im geschlossenen Shadow-DOM und im OOPIF (inkl. Shadow-DOM darin). Das UIA-Dokument
+  (`aid=RootWebArea`) trägt `Name` = Titel und `Value` = URL. `chrome.tabs.Tab.width/height` und `chrome.windows` (`left/top/width/
+  height`) sind DIP: Fenster 1000×800 DIP = 1500×1200 physisch bei Faktor 1.5, Tab 986×650 DIP = Render-Widget. → Tab-Zuordnung wie
+  CDP über Render-Widgets (`PageWindowMapper`): Skalierung pro Chromium-Fenster aus physischer zu DIP-Breite, Viewport =
+  `Tab.width/height · Skalierung`; kein UIA-Aufruf im Web-Treiber nötig.
+- **P-W5 Aktionen** (Content-Script, isolierte Welt, Browser nicht im Vordergrund): `document.execCommand('insertText')` nach Fokus und
+  Auswahl funktioniert in `input` und `contenteditable` und erzeugt ein `input`-Event mit **`isTrusted: true`** und `inputType`
+  `insertText` – auch ohne Fensterfokus (`document.hasFocus()` false). Ein React-artiger Wert-Tracker auf der Instanz (Hauptwelt)
+  bemerkt die Änderung bei `insertText`, beim nativen Setter **und** beim einfachen `el.value = …` aus der isolierten Welt (die
+  Instanz-Property der Hauptwelt ist dort unsichtbar). Synthetische Pointer-/Maus-Events sind `isTrusted: false` ohne User-Aktivierung,
+  lösen aber Default-Aktionen aus (Label-Klick schaltet die Checkbox mit einem `change` `isTrusted: true`, Link-Klick navigiert zum
+  Anker, Klick im geschlossenen Shadow-DOM kommt an); `focus()` feuert ohne Fensterfokus kein `focus`-Event. `select`: `selected` +
+  `input`/`change` (synthetisch). → Plan E6 bestätigt (`insertText` zuerst, Fallback nativer Setter, Warnung `SyntheticEvents`).

@@ -1,6 +1,6 @@
 # SPEC – Uix Phase 6 (Browser-Extension `web::` und SAP GUI Scripting `sap::`)
-Status: v0.1 · 2026-12-05 · Planung mit dem User abgestimmt (Entscheidungen E1–E12, §17), Probes P-W1…P-W5 (vor S28) und P-S1
-(vor S30) folgen (`docs/ARCHITECTURE.md` §17.1) · verbindlich für Phase 6, ergänzt `SPEC.md` und `docs/SPEC-PHASE2.md` …
+Status: v0.2 · 2026-12-05 · Planung mit dem User abgestimmt (Entscheidungen E1–E12, §17), Probes P-W1…P-W5 ausgewertet
+(`docs/ARCHITECTURE.md` §17.1: Frame-Verknüpfung per `postMessage`, Tab-Zuordnung über Render-Widgets, AK-W4 präzisiert), P-S1 vor S30 · verbindlich für Phase 6, ergänzt `SPEC.md` und `docs/SPEC-PHASE2.md` …
 `docs/SPEC-PHASE5.md`. Bei Widerspruch gilt für Phase-6-Themen dieses Dokument; alles, was hier nicht geändert wird, gilt
 unverändert aus den anderen.
 
@@ -96,7 +96,7 @@ uix ext status    [--json]
 
 ## 5. Extension (Manifest V3)
 ### 5.1 Manifest und Berechtigungen
-- `manifest_version: 3`, `minimum_chrome_version` gemäß P-W1, Service Worker als ES-Modul.
+- `manifest_version: 3`, `minimum_chrome_version` 120 (P-W1: Playwright-Chromium 149/153, Edge 139), Service Worker als ES-Modul.
 - `permissions`: `nativeMessaging`, `scripting`, `tabs`, `webNavigation`, `storage`, `alarms`. **Nicht:** `debugger`, `management`,
   `cookies`, `downloads`, `webRequest`, `history`, `clipboard*`, `<all_urls>` als feste Host-Berechtigung.
 - **Host-Berechtigungen (E5):** `optional_host_permissions: ["<all_urls>"]`. Der User gewährt im Popup der Extension „diese Site“ oder
@@ -106,7 +106,9 @@ uix ext status    [--json]
 
 ### 5.2 Service Worker und Lebensdauer
 - Beim Start (`onStartup`, `onInstalled`, jedem Aufwachen) und bei einem Disconnect: `connectNative` mit Backoff (0,5 s … 30 s);
-  `chrome.alarms` (1 min) als Sicherheitsnetz. Ein offener Native-Port hält den Service Worker am Leben (Probe P-W3).
+  `chrome.alarms` (0,5 min, die kleinste Periode) als Sicherheitsnetz. Ein offener Native-Port hält den Service Worker am Leben
+  (P-W3: 6 min ohne Aktivität). Ein gestoppter Service Worker startet nur durch ein Ereignis neu; deshalb registriert er Listener für
+  `tabs.onCreated/onUpdated/onActivated/onRemoved` und `webNavigation.onCommitted` (Aufwachen nach ~60 ms), sonst weckt ihn der Alarm.
 - Der Service Worker hält keinen Zustand, der einen Neustart nicht übersteht, außer `profileId` (zufällig, `storage.local`).
   Element-Tabellen liegen in den Content-Scripts; nach einem Neustart des Service Workers bleiben sie gültig, solange das Dokument lebt.
 
@@ -115,8 +117,11 @@ uix ext status    [--json]
   statisch in jede Seite; Frames, die später erscheinen, werden beim nächsten Befehl nachinjiziert (`webNavigation.getAllFrames`).
 - DOM-Zugriff nur lesend (S28): Baum, Attribute, Texte, Rechtecke (`getBoundingClientRect`, Client-Rects), Viewport-Metriken
   (`devicePixelRatio`, `visualViewport`, Scroll), `elementFromPoint`. Shadow-DOM über `chrome.dom.openOrClosedShadowRoot` (offen und
-  geschlossen gleich; User-Agent-Shadow ausgeblendet wie bei CDP). Frames: `runtime.getFrameId(iframe)` verbindet das `iframe`-Element
-  mit dem Frame des Kind-Dokuments (auch OOPIF).
+  geschlossen gleich; User-Agent-Shadow ausgeblendet wie bei CDP). Frames: `runtime.getFrameId` gibt es in Chromium nicht (P-W1); das
+  `iframe`-Element wird per Handshake mit dem Frame des Kind-Dokuments verbunden: Der Service Worker schickt dem Eltern-Frame eine Nonce,
+  der Kind-Frame `parent.postMessage({ nonce, frameId })`, das Eltern-Content-Script nimmt das `iframe` mit `contentWindow ===
+  event.source` (auch OOPIF und `iframe`s im Shadow-DOM). Eine Seite kann die Nachricht sehen, aber weder `event.source` fälschen noch
+  mehr als die Geometrie ihrer eigenen Frames verfälschen.
 - **Identität:** `(sessionId, tabId, frameId, documentId, nodeIndex)`; `nodeIndex` aus einer `WeakRef`-Tabelle pro Dokument. Ein neues
   Dokument (Navigation, `documentId` aus `webNavigation`) macht alle Elemente des alten veraltet (`ElementStale`), ebenso ein
   verworfener Tab.
@@ -169,10 +174,11 @@ uix ext status    [--json]
   UIA-Dokument (`aid=RootWebArea`), wiederverwendet aus S15.
 - `physisch = Viewport-Ursprung + (CSS-Rechteck + Frame-Versatz − visualViewport-Offset) · visualViewport.scale · devicePixelRatio`,
   nach außen gerundet; `devicePixelRatio` (DPI × Zoom) pro Aufnahme frisch. Frame-Versatz: Content-Box des besitzenden `iframe` im
-  Eltern-Frame, rekursiv (auch OOPIF über `runtime.getFrameId`).
-- **Tab ↔ Viewport:** die sichtbaren Tabs eines Fensters (`tabs.query`, `active`) werden den UIA-Dokumenten des Browser-Fensters
-  zugeordnet (UIA `Name` = Titel, `Value` = URL; P-W4), Gleichstände über die Viewport-Größe (`innerWidth · dpr` gegen das Rechteck).
-  Nicht sichtbare Tabs docken am Fenster an, sind `isOffscreen` ohne Rechteck.
+  Eltern-Frame, rekursiv (auch OOPIF, Verknüpfung per Handshake, §5.3).
+- **Tab ↔ Viewport (P-W4):** wie bei CDP über die Render-Widgets des Browser-Prozesses (`PageWindowMapper`, S15): Die Skalierung eines
+  Chromium-Fensters ist physische Breite des Fensters / `chrome.windows`-Breite (DIP), der Viewport eines aktiven Tabs
+  `Tab.width/height · Skalierung`; Gleichstände über die Fenster-Bounds. Kein UIA-Aufruf im Web-Treiber (UIA-Dokument `Name` = Titel,
+  `Value` = URL bleibt eine dokumentierte Alternative). Nicht sichtbare Tabs docken am Fenster an, sind `isOffscreen` ohne Rechteck.
 - CSS-Transforms an iFrames und Pinch-Zoom: best effort (wie CDP).
 
 ## 8. Sicherheitsmodell
@@ -320,7 +326,8 @@ Jede Änderung folgt Invariante 11; die Bridge-DTOs folgen denselben DTO-Regeln 
 - **AK-W2 (S28):** `web`-Rechtecke weichen ≤ 2 px von UIA bzw. CDP ab, bei Skalierung 1.0 und 1.5 und 125 % Zoom.
 - **AK-W3 (S28):** Selektoren aus dem CDP-Korpus liefern mit `web::` statt `cdp::` dieselben Treffer; `name` stimmt bei ≥ 95 % der
   benannten Elemente der Web-TestApp mit dem CDP-AX-Namen überein (Abweichungen dokumentiert).
-- **AK-W4 (S28):** Service Worker gestoppt → Reconnect ≤ 5 s; Browser beendet → `ElementStale`/`driverStatus unavailable`;
+- **AK-W4 (S28):** Service Worker gestoppt → Reconnect ≤ 5 s nach dem nächsten Tab-/Navigations-Ereignis (ohne Ereignis ≤ 35 s über den
+  Alarm, P-W3); Browser beendet → `ElementStale`/`driverStatus unavailable`;
   Navigation → `ElementStale`; Daemon-Neustart → der Host verbindet sich neu; ein hängender Renderer → `Timeout` nur für diese Seite.
 - **AK-W5 (S28):** Host-Fuzzing und Framing-Grenzen; falscher Origin → Exit; stdout nur Frames; `uix ext install/uninstall/status`
   idempotent im App-Hive; das Produktions-Bundle enthält keine verbotenen APIs, kein WebSocket, keine feste Host-Berechtigung.
@@ -363,8 +370,5 @@ Split Screen/Sidebar, echtes Profil) in `docs/manual-tests.md`; SPEC-PHASE6, ARC
 - **E12** Slices S28 → S29a → S29b → S30 (ggf. S30a/S30b); Probes P-W1…P-W5 vor S28, P-S1 vor S30.
 
 ## 18. Offene Fragen
-- Lädt Edge 139 entpackte Extensions per Kommandozeile (P-W1)? Welche Registry-Pfade liest welcher Browser (P-W2)?
-- Hält ein Native Port den Service Worker dauerhaft am Leben, und wie schnell ist der Reconnect (P-W3)?
-- Trägt das UIA-Dokument die URL als `Value` für die Tab-Zuordnung (P-W4)?
-- Welche Text-Strategie verträgt sich mit React-artigen Feldern (P-W5)?
+- P-W1…P-W5 sind beantwortet (`docs/ARCHITECTURE.md` §17.1).
 - Wie meldet sich SAP GUI in der ROT, und meldet `ScreenLeft/Top` physisch oder logisch (nur auf einer SAP-Workstation klärbar)?
