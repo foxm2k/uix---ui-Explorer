@@ -21,6 +21,7 @@ internal sealed class UiaContext : IDisposable
     private CacheRequest? _actionCache;
     private CacheRequest? _runtimeIdCache;
     private CacheRequest? _windowHandleCache;
+    private readonly Dictionary<TreeScope, CacheRequest> _snapshotCaches = [];
     private readonly Dictionary<UiaTreeView, ITreeWalker> _walkers = [];
     private int[]? _rootRuntimeId;
     private int _watchHandlers;
@@ -128,6 +129,36 @@ internal sealed class UiaContext : IDisposable
     /// </summary>
     public CacheRequest SearchCache(UiaSearchCriteria criteria) =>
         CreateCache(TreeScope.Element | TreeScope.Descendants, ConditionFor(criteria), criteria.WithLabels);
+
+    /// <summary>
+    /// Cache request of <c>page.snapshot</c> (S26): the Control View of <paramref name="scope"/> with the summary properties, the
+    /// <c>LabeledBy</c> reference and the states a snapshot line shows (enabled, focus, password, toggle, selection, expand/collapse,
+    /// value pattern and its read-only flag). Never the value itself: values are read live, and only for non-password fields.
+    /// </summary>
+    public CacheRequest SnapshotCache(TreeScope scope)
+    {
+        if (!_snapshotCaches.TryGetValue(scope, out var cache))
+        {
+            var library = Automation.PropertyLibrary;
+            cache = CreateCache(scope, new PropertyCondition(library.Element.IsControlElement, true), withLabels: true);
+            PropertyId[] ids =
+            [
+                library.Element.IsEnabled, library.Element.HasKeyboardFocus, library.Element.IsPassword,
+                library.PatternAvailability.IsValuePatternAvailable, library.Value.IsReadOnly,
+                library.PatternAvailability.IsTogglePatternAvailable, library.Toggle.ToggleState,
+                library.PatternAvailability.IsSelectionItemPatternAvailable, library.SelectionItem.IsSelected,
+                library.PatternAvailability.IsExpandCollapsePatternAvailable, library.ExpandCollapse.ExpandCollapseState,
+            ];
+            foreach (var id in ids.Where(id => id != PropertyId.NotSupportedByFramework))
+            {
+                cache.Add(id);
+            }
+
+            _snapshotCaches[scope] = cache;
+        }
+
+        return cache;
+    }
 
     /// <summary><see cref="ElementCache"/> plus the <c>LabeledBy</c> reference (its name is read live, see <c>UiaDriver.ReadLabel</c>).</summary>
     public CacheRequest ElementCacheWithLabels => _elementCacheWithLabels ??= CreateCache(TreeScope.Element, TrueCondition.Default, withLabels: true);

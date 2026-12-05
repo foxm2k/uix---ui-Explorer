@@ -16,6 +16,9 @@ public static class UixMethods
     public const string ElementFromPoint = "element.fromPoint";
     public const string ElementScreenshot = "element.screenshot";
 
+    public const string PageSnapshot = "page.snapshot";
+    public const string PageAnnotatedScreenshot = "page.annotatedScreenshot";
+
     public const string PickerStart = "picker.start";
     public const string PickerCancel = "picker.cancel";
 

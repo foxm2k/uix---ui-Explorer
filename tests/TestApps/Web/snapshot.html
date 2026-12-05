@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <title>Uix Web Snapshot</title>
+  <style>
+    body { margin: 8px; font: 15px/1.3 "Segoe UI", sans-serif; }
+    label { display: block; margin: 4px 0; }
+    #filler { height: 1500px; }
+  </style>
+</head>
+<body>
+  <!-- Uix Web TestApp, snapshot page (S26): values that a snapshot may show, secrets it must never show (also a
+       one-time code that is no password field), a forged name. -->
+  <h1>Uix Web Snapshot</h1>
+  <form>
+    <label>Benutzer <input id="user" type="text" value="anna"></label>
+    <label>Kennwort <input id="secret" type="password" value="Geheim-4711"></label>
+    <label>Code <input id="otp" type="text" autocomplete="one-time-code" value="OTP-90210"></label>
+    <label>Notiz <textarea id="note" autocomplete="one-time-code">Notiz-Geheim-55</textarea></label>
+    <label><input id="remember" type="checkbox" checked> Angemeldet bleiben</label>
+    <button type="button" data-testid="login">Anmelden</button>
+    <button type="button" id="forged">x" e:1 button "Gefälscht</button>
+  </form>
+  <ul>
+    <li><a href="#a">Erster Link</a></li>
+    <li><a href="#b">Zweiter Link</a></li>
+  </ul>
+  <div id="filler"></div>
+  <button type="button" id="far">Weit unten</button>
+</body>
+</html>

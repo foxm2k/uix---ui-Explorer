@@ -243,6 +243,8 @@ TreeView        = "control" | "raw" | "content"                                 
 | `action.focus` (ab S19) | gemeinsam (`mode: hardware` → `InvalidParams`) | `ActionResult` (Details aller Aktionen, Sicherheitsmodell und `dryRun`: `docs/SPEC-PHASE4.md` §3–§7) |
 | `tree.watch` (ab S24) | `{ add?: string[], remove?: string[], view? }` (je ≤ 200 Einträge; ≤ 200 beobachtete Elemente pro Verbindung, 1000 pro Daemon) | `{ watched: int, rejected?: { elementId, reason: "stale" \| "limit" \| "unsupported" }[] }` (kehrt zurück, wenn die neuen Knoten erfasst sind; Details: `docs/SPEC-PHASE5.md` §3) |
 | `tree.unwatch` (ab S24) | `{}` | `{}` (leert das Watch-Set der Verbindung) |
+| `page.snapshot` (ab S26) | `{ elementId?, selector?, maxNodes? = 300 (1–2000), maxChars? = 12000 (1000–100000), includeOffscreen?, includeOcr? }` (genau eins von `elementId`/`selector`; ein Selektor muss genau ein Element treffen, sonst `InvalidParams` mit der Trefferzahl) | `{ text, nodes: SnapshotNode[], total, truncated, durationMs, diagnostics }` – `SnapshotNode { elementId?, depth, tech, role, name?, value?, states?, rect? }`; `elementId` nur für interaktive Knoten und die Wurzel, sofort in `action.*`/`dryRun` nutzbar; Werte sensibler Felder nie; Budget 5 s (`Timeout`), hängende Teile → Warnung `PartialResult` (Details: `docs/SPEC-PHASE5.md` §5) |
+| `page.annotatedScreenshot` (ab S26) | `{ elementId?, selector?, padding?, maxDimension?, maxMarks? = 50 (1–200), includeOcr? }` | wie `element.screenshot` plus `marks: ScreenshotMark[] { label, elementId, tech, role, name?, rect, imageRect }` und `truncated`; Marke `N` = Element `e:N`, nur sichtbare, nicht verdeckte interaktive Elemente, größte zuerst (Fehler wie `element.screenshot`, u. a. `NotCapturable`) |
 
 **Notifications (Server → Client, nur an den Client, der `picker.start` aufgerufen hat):** `picker.hover { node }`, `picker.picked { node, ancestors: NodeSummary[], selector?, unique?, model? }` (`ancestors` = Control-View-Pfad wie `tree.ancestors`, leer, wenn er nicht ermittelbar war; `selector`/`unique`/`model` wie `selector.generate`, fehlen, wenn die Generierung scheitert; Pfad und Selektor teilen sich ein Budget von 3 s, danach kommt der Pick ohne sie – er gilt trotzdem), `picker.cancelled { reason: "user" | "request" | "shutdown" }`, `picker.paused { durationMs: int }` (ab S8: `F2`, §3; danach folgt wieder `picker.hover`, sobald ein Element unter der Maus liegt)
 
@@ -278,7 +280,8 @@ Parameterlose Methoden akzeptieren `{}` oder fehlende `params`. `picker.cancel` 
 ab S8 `pause` (`picker.paused`), ab S10 `screenshot` (`element.screenshot`), ab S11 `fuzzy` (Operator `~=`, `FilterOp.fuzzy`), ab S12a
 `spatial` (Anker-Pseudos, `labeledby`, `selector.anchor`), ab S14 `multitech` (`tech::`-Wechsel, `attr.*`, `[key]`, Stitching, `driverStatus`;
 `docs/SPEC-PHASE3.md`), ab S19 `actions` (`action.*`; `dryRun` immer, Ausführen nur mit `actionPolicy.enabled`,
-`docs/SPEC-PHASE4.md`), ab S24 `treeWatch` (`tree.watch`/`tree.unwatch`/`tree.changed`, `docs/SPEC-PHASE5.md` §3) und mit
+`docs/SPEC-PHASE4.md`), ab S24 `treeWatch` (`tree.watch`/`tree.unwatch`/`tree.changed`, `docs/SPEC-PHASE5.md` §3), ab S26 `snapshot`
+(`page.snapshot`/`page.annotatedScreenshot`, `docs/SPEC-PHASE5.md` §5) und mit
 `--automation uia2` außerdem `uia2`.
 
 ## 7. Phase 1.5 – MCP-Server (umgesetzt in S9)
@@ -303,6 +306,11 @@ ab S8 `pause` (`picker.paused`), ab S10 `screenshot` (`element.screenshot`), ab 
 | `uix_highlight`, `uix_highlight_clear` | `highlight.*` | |
 | `uix_element_screenshot` (ab S10) | `element.screenshot` | `maxDimension` 1568, höchstens 4096 (keiner / 8192); Ergebnis `ImageContent` + Text, `structuredContent` ohne `data` (`docs/SPEC-PHASE2.md` §3.4) |
 | `uix_pick` | `picker.start` + wartet auf `picked`/`cancelled` | `timeoutMs` 60000 (1000–300000), danach `picker.cancel` |
+| `uix_page_snapshot` (ab S26) | `page.snapshot` | `maxNodes` 150, höchstens 500 (300 / 2000); `maxChars` 8000 (12000); Ergebnis der Text, `structuredContent` ohne `text` |
+| `uix_annotated_screenshot` (ab S26) | `page.annotatedScreenshot` | `maxDimension` 1568, höchstens 4096; `maxMarks` 40, höchstens 100 (50 / 200); Ergebnis `ImageContent` + Legende (`42 → e:42 button "Speichern"`), `structuredContent` ohne `data` |
+
+Ohne `--allow-actions` sind das 14 Lese-Tools in dieser Reihenfolge (die ersten 12 byte-gleich zu Phase 3, Snapshot
+`tests/Uix.Mcp.Tests/Snapshots/*.phase5.json`); die Aktions-Tools folgen nur mit Freischaltung danach (`docs/SPEC-PHASE4.md` §9).
 
 - **Schemas:** `inputSchema` ist `ProtocolSchema.BuildInputSchema` des Params-DTOs der Methode (derselbe Exporter wie
   `protocol/schema`, verschachtelte DTOs inline statt `$ref`), ergänzt um `additionalProperties: false` und um `description`, `default`,
@@ -323,7 +331,7 @@ ab S8 `pause` (`picker.paused`), ab S10 `screenshot` (`element.screenshot`), ab 
   Position, einer Caret-Zeile unter dem Selektor und der Kurzreferenz der Syntax (ab S11 mit `~=` und Schwellwert, ab S12a mit
   `labeledby` und den Anker-Pseudos; `uix_selector_validate` zeigt die Anker-Zählung pro Segment). Semantische Fehler (`UnknownKey`, `InvalidRegex`, …)
   ergeben das normale Validate-Ergebnis mit `isError: true`.
-- **Annotations:** `readOnlyHint: true` für alle Tools außer `uix_pick` (auch `uix_element_screenshot`) (Highlights verändern keine App); `destructiveHint: false`,
+- **Annotations:** `readOnlyHint: true` für alle Tools außer `uix_pick` (auch `uix_element_screenshot` und die Seiten-Tools) (Highlights verändern keine App); `destructiveHint: false`,
   `openWorldHint: false`. Die `instructions` von `initialize` erklären Ablauf, `elementId`s und Grenzen (< 4096 Zeichen).
 - **`uix_pick`:** höchstens ein Pick gleichzeitig. Abbruch durch den User (`Esc`), Timeout und `picker.cancel` anderer Clients ergeben
   `isError: true` mit Klartext; bei Timeout oder Abbruch des Tool-Aufrufs schickt der Server `picker.cancel`.

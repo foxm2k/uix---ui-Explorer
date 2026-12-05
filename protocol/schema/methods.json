@@ -130,6 +130,16 @@
       "name": "tree.unwatch",
       "params": "TreeUnwatchParams",
       "result": "EmptyResult"
+    },
+    {
+      "name": "page.snapshot",
+      "params": "PageSnapshotParams",
+      "result": "PageSnapshotResult"
+    },
+    {
+      "name": "page.annotatedScreenshot",
+      "params": "AnnotatedScreenshotParams",
+      "result": "AnnotatedScreenshotResult"
     }
   ],
   "notifications": [

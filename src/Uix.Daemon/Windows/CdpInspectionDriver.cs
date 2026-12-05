@@ -1,4 +1,5 @@
 using Uix.Core.Drivers;
+using Uix.Core.Snapshots;
 using Uix.Daemon.Elements;
 using Uix.Driver.Cdp;
 using Uix.Protocol.Dtos;
@@ -55,6 +56,10 @@ public sealed class CdpInspectionDriver(CdpDriver driver) : IInspectionDriver
 
     public async Task<IReadOnlyList<InspectedNode>> GetChildrenAsync(object handle, TreeView view, CancellationToken cancellationToken) =>
         (await driver.GetChildrenAsync(Handle(handle), view == TreeView.Raw, cancellationToken).ConfigureAwait(false)).Select(Inspected).ToArray();
+
+    /// <summary>The subtree from the page's DOM snapshot (SPEC-PHASE5 §5.3); tags are <see cref="CdpNode"/>s.</summary>
+    public Task<SnapshotSubtree> GetSubtreeAsync(object handle, bool includeOffscreen, CancellationToken cancellationToken) =>
+        driver.GetSnapshotAsync(Handle(handle), includeOffscreen, cancellationToken);
 
     public async Task<IReadOnlyList<InspectedNode>> GetPathAsync(object handle, TreeView view, CancellationToken cancellationToken) =>
         (await driver.GetPathAsync(Handle(handle), cancellationToken).ConfigureAwait(false)).Select(Inspected).ToArray();

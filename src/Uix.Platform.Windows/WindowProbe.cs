@@ -55,6 +55,31 @@ public static class WindowProbe
         return (ProcessIdOf(hwnd), root.IsNull ? 0 : ProcessIdOf(root));
     }
 
+    /// <summary>Like <see cref="ProcessIdsAt"/>, plus the handle of the top-level window (0 = none).</summary>
+    public static unsafe (int Window, int Root, nint RootWindow) OwnersAt(int x, int y)
+    {
+        var hwnd = PInvoke.WindowFromPoint(new System.Drawing.Point(x, y));
+        if (hwnd.IsNull)
+        {
+            return (0, 0, 0);
+        }
+
+        var root = PInvoke.GetAncestor(hwnd, GET_ANCESTOR_FLAGS.GA_ROOT);
+        return (ProcessIdOf(hwnd), root.IsNull ? 0 : ProcessIdOf(root), (nint)root.Value);
+    }
+
+    /// <summary>Top-level window (<c>GA_ROOT</c>) of a window; 0 if the handle is not a window (any more).</summary>
+    public static unsafe nint RootWindowOf(nint windowHandle)
+    {
+        if (windowHandle == 0)
+        {
+            return 0;
+        }
+
+        var root = PInvoke.GetAncestor(new HWND(windowHandle), GET_ANCESTOR_FLAGS.GA_ROOT);
+        return (nint)root.Value;
+    }
+
     /// <summary>Process that owns the window, 0 if unknown.</summary>
     public static unsafe int ProcessIdOf(nint windowHandle) => ProcessIdOf(new HWND(windowHandle));
 

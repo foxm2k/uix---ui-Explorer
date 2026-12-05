@@ -65,7 +65,8 @@ public sealed partial class JavaDriver
     /// <summary>The longest text <c>setTextContents</c> takes without cutting it (review S21b: the package buffer holds 1024 chars).</summary>
     internal const int MaxSetText = NativeJabApi.MaxStringSize - 1;
 
-    internal static bool IsPasswordText(string role) => string.Equals(role, "password-text", StringComparison.Ordinal);
+    /// <summary>The Java role of password fields (sensitive, SPEC-PHASE4 §3.6).</summary>
+    public static bool IsPasswordText(string role) => string.Equals(role, "password-text", StringComparison.Ordinal);
 
     /// <summary>
     /// Runs an action as one job on the bridge's call thread (CLAUDE.md invariant 3) in the phases of <see cref="ActionPhases"/>: until

@@ -10,6 +10,7 @@ public sealed class DriverVocabulary
 {
     private readonly Dictionary<string, string> _roles;
     private readonly Dictionary<string, int> _keyOrder;
+    private readonly HashSet<string> _interactive;
 
     /// <param name="roles">Known roles in their canonical spelling.</param>
     /// <param name="keys">Known attribute keys in canonical spelling and canonical order (formatter, generator priority).</param>
@@ -18,7 +19,13 @@ public sealed class DriverVocabulary
     /// Key namespaces (SPEC-PHASE3 §4.3, e.g. <c>attr</c>): every key <c>ns.&lt;rest&gt;</c> of a declared namespace is known.
     /// Namespaced keys sort after the fixed keys, alphabetically.
     /// </param>
-    public DriverVocabulary(IEnumerable<string> roles, IEnumerable<string> keys, bool caseInsensitive, IEnumerable<string>? namespaces = null)
+    /// <param name="interactiveRoles">
+    /// Roles a user acts on (SPEC-PHASE5 §5.1: such elements get an <c>elementId</c> in snapshots and a mark in annotated
+    /// screenshots). Open strings like all roles; the driver decides (invariant 2).
+    /// </param>
+    public DriverVocabulary(
+        IEnumerable<string> roles, IEnumerable<string> keys, bool caseInsensitive, IEnumerable<string>? namespaces = null,
+        IEnumerable<string>? interactiveRoles = null)
     {
         ArgumentNullException.ThrowIfNull(roles);
         ArgumentNullException.ThrowIfNull(keys);
@@ -31,6 +38,7 @@ public sealed class DriverVocabulary
             _roles.TryAdd(role, role);
         }
 
+        _interactive = new HashSet<string>(interactiveRoles ?? [], Comparer);
         Keys = keys.Distinct(Comparer).ToArray();
         _keyOrder = new Dictionary<string, int>(Comparer);
         for (var i = 0; i < Keys.Count; i++)
@@ -51,6 +59,12 @@ public sealed class DriverVocabulary
     public IReadOnlyList<string> Keys { get; }
 
     public IEnumerable<string> Roles => _roles.Values;
+
+    /// <summary>Whether elements of this role are interactive (snapshots, SPEC-PHASE5 §5.1).</summary>
+    public bool IsInteractiveRole(string role) => _interactive.Contains(role);
+
+    /// <summary>The interactive roles in canonical spelling.</summary>
+    public IEnumerable<string> InteractiveRoles => _interactive;
 
     public bool IsKnownRole(string role) => role == Segment.AnyRole || _roles.ContainsKey(role);
 

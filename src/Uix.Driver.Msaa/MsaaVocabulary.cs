@@ -68,10 +68,19 @@ public static partial class MsaaVocabulary
     public const int RoleWindow = 9;
     public const int RoleClient = 10;
 
+    /// <summary>Roles a user acts on (snapshots, SPEC-PHASE5 §5.1); <c>text</c> is MSAA's editable text, <c>static-text</c> is not.</summary>
+    private static readonly string[] s_interactiveRoles =
+    [
+        "push-button", "check-button", "radio-button", "combo-box", "drop-list", "link", "list", "list-item", "outline", "outline-item",
+        "page-tab", "menu-item", "text", "slider", "spin-button", "split-button", "button-dropdown", "button-menu",
+        "button-dropdown-grid", "hotkey-field", "ip-address", "outline-button", "check-menu-item", "radio-menu-item", "toggle-button",
+        "date-editor", "edit-bar",
+    ];
+
     /// <summary>Keys read for every candidate (all MSAA keys are cheap getters, there is nothing on demand).</summary>
     public static DriverVocabulary Vocabulary { get; } = new(
         s_systemRoles.Skip(1).Concat(s_ia2Roles), [Name, Value, Description, Class, ChildId, Process], caseInsensitive: true,
-        namespaces: [AttrNamespace]);
+        namespaces: [AttrNamespace], interactiveRoles: s_interactiveRoles);
 
     /// <summary>
     /// Generator profile: IA2 <c>id</c>, the name, the description, then the child id (a position, but stable within a list; better

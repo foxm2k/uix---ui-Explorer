@@ -38,7 +38,7 @@ public sealed class McpDesktopTests : IDisposable
         await using var mcp = McpProcess.Start();
         var client = mcp.Client;
         await client.InitializeAsync(Ct);
-        Assert.Equal(12, (await client.ListToolsAsync(Ct)).Length);
+        Assert.Equal(14, (await client.ListToolsAsync(Ct)).Length);
 
         // AK-M2: no daemon was running; the first tool call starts it transparently.
         var found = await client.CallToolAsync("uix_selector_validate", new JsonObject { ["text"] = Button, ["highlight"] = true }, ct: Ct);
@@ -85,6 +85,36 @@ public sealed class McpDesktopTests : IDisposable
         Assert.NotNull(exit);
         Assert.Equal(0, mcp.ExitCode);
         Assert.Equal(0, CliDesktopTests.Uix("status").Exit); // the daemon is shared and stays (like after any CLI call)
+    }
+
+    [Fact]
+    public async Task Agent_reads_the_window_as_snapshot_and_annotated_screenshot_with_matching_ids()
+    {
+        await using var mcp = McpProcess.Start();
+        var client = mcp.Client;
+        await client.InitializeAsync(Ct);
+
+        // AK-V1 over MCP: the outline names the button with an id that every other tool accepts.
+        var snapshot = await client.CallToolAsync("uix_page_snapshot", new JsonObject { ["selector"] = Window }, ct: Ct);
+        Assert.False(snapshot.IsError, snapshot.Text);
+        var nodes = snapshot.Structured!.Value.GetProperty("nodes").EnumerateArray().ToArray();
+        Assert.InRange(nodes.Length, 10, 150);
+        var button = nodes.Single(n => n.GetProperty("role").GetString() == "button" && n.TryGetProperty("name", out var name) && name.GetString() == "Click me");
+        var buttonId = button.GetProperty("elementId").GetString()!;
+        Assert.Contains($"button \"Click me\" {buttonId}", snapshot.Text, StringComparison.Ordinal);
+        var props = await client.CallToolAsync("uix_element_properties", new JsonObject { ["elementId"] = buttonId }, ct: Ct);
+        Assert.False(props.IsError, props.Text);
+        Assert.Contains("AutomationId: ClickTargetButton", props.Text, StringComparison.Ordinal);
+
+        // The marks of the annotated screenshot are the same ids (registry is shared), the image comes as ImageContent.
+        var windowId = nodes[0].GetProperty("elementId").GetString()!;
+        var shot = await client.CallToolAsync("uix_annotated_screenshot", new JsonObject { ["elementId"] = windowId }, ct: Ct);
+        Assert.False(shot.IsError, shot.Text);
+        Assert.Equal(["text", "image"], shot.Content!.Select(b => b.GetProperty("type").GetString()));
+        var label = buttonId[2..];
+        Assert.Contains($"{label} → {buttonId} button \"Click me\"", shot.Text, StringComparison.Ordinal);
+        Assert.False(shot.Structured!.Value.TryGetProperty("data", out _));
+        Assert.Empty(client.WireViolations);
     }
 
     [Fact]

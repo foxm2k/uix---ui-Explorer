@@ -18,7 +18,8 @@ public static class OcrVocabulary
     /// <summary>The <c>fw</c> value of every OCR node.</summary>
     public const string Framework = "ocr";
 
-    public static DriverVocabulary Vocabulary { get; } = new([Region, Line, Word], [Name, FrameworkId], caseInsensitive: true);
+    /// <summary>Lines and words can be clicked (by hardware, SPEC-PHASE5 §4.6), so snapshots give them an <c>elementId</c>.</summary>
+    public static DriverVocabulary Vocabulary { get; } = new([Region, Line, Word], [Name, FrameworkId], caseInsensitive: true, interactiveRoles: [Line, Word]);
 
     /// <summary>
     /// SPEC-PHASE5 §4.5: target <c>word</c>/<c>line</c> by <c>name~="…"</c> (default threshold 0.8); when ambiguous, first a spatial

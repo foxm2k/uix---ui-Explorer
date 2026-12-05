@@ -26,7 +26,7 @@ internal sealed record RegisteredElement(string Tech, object Handle, long Native
 /// otherwise the host; a failing foreign driver costs only that lookup (host result, logged once per window).</item>
 /// </list>
 /// </summary>
-public class RoutedElementService : IElementService
+public partial class RoutedElementService : IElementService
 {
     /// <summary>Separates tech and identity in registry keys.</summary>
     public const char KeySeparator = '\u001f';

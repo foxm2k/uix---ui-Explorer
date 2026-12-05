@@ -8,6 +8,7 @@ using Uix.Daemon.Picker;
 using Uix.Daemon.Rpc;
 using Uix.Daemon.Screenshots;
 using Uix.Daemon.Selectors;
+using Uix.Daemon.Snapshots;
 
 namespace Uix.Daemon;
 
@@ -49,6 +50,7 @@ public sealed class DaemonServer : IAsyncDisposable
         Selectors = new SelectorService(elements, Highlights);
         Picker = new PickerService(platform, elements, Log, Selectors);
         Screenshots = new ScreenshotService(elements, capture ?? NullScreenCapturePlatform.Instance);
+        Snapshots = new SnapshotService(elements, Selectors, Screenshots);
         var composition = actions ?? ActionComposition.ReadOnly;
         ActionPlatform = composition.Platform;
         Actions = new ActionService(composition, elements, Log, pickerActive: () => Picker.IsActive);
@@ -58,6 +60,9 @@ public sealed class DaemonServer : IAsyncDisposable
             Log.Warn($"actions ENABLED {Actions.Policy.DescribeScope()}; audit {Actions.Audit.Path}");
         }
     }
+
+    /// <summary><c>page.snapshot</c>, <c>page.annotatedScreenshot</c> (SPEC-PHASE5 §5).</summary>
+    public SnapshotService Snapshots { get; }
 
     /// <summary><c>tree.watch</c> (SPEC-PHASE5 §3).</summary>
     public TreeWatchService Watches { get; }

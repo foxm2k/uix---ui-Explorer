@@ -82,7 +82,8 @@ public sealed class MsaaInspectionDriver(MsaaDriver driver) : IInspectionDriver
     };
 
     private static InspectedNode Inspected(MsaaNode node) =>
-        new(node.Identity, new ReleasableMsaaHandle(node.Handle), ToNodeSummary(node), node.NativeWindow);
+        new(node.Identity, new ReleasableMsaaHandle(node.Handle), ToNodeSummary(node), node.NativeWindow,
+            IsSensitive: node.Info is { } info && (info.State & MsaaDriver.StateProtected) != 0);
 
     private static MsaaHandle Handle(object handle) => handle switch
     {

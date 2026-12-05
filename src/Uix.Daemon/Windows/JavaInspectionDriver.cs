@@ -100,7 +100,8 @@ public sealed class JavaInspectionDriver(JavaDriver driver) : IInspectionDriver
     };
 
     private static InspectedNode Inspected(JavaNode node) =>
-        new(node.Identity, new ReleasableJavaHandle(node.Handle), ToNodeSummary(node), node.NativeWindow);
+        new(node.Identity, new ReleasableJavaHandle(node.Handle), ToNodeSummary(node), node.NativeWindow,
+            IsSensitive: JavaDriver.IsPasswordText(node.Role));
 
     private static JavaHandle Handle(object handle) => handle switch
     {

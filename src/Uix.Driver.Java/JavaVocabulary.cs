@@ -29,7 +29,15 @@ public static class JavaVocabulary
         "toggle-button", "tool-bar", "tool-tip", "tree", "unknown", "viewport", "window",
     ];
 
-    public static DriverVocabulary Vocabulary { get; } = new(s_roles, [Name, Description, VirtualName, Process], caseInsensitive: true);
+    /// <summary>Roles a user acts on (snapshots, SPEC-PHASE5 §5.1).</summary>
+    private static readonly string[] s_interactiveRoles =
+    [
+        "check-box", "combo-box", "date-editor", "editbar", "hyperlink", "list", "list-item", "menu", "menu-item", "page-tab",
+        "password-text", "push-button", "radio-button", "slider", "spin-box", "table", "text", "toggle-button", "tree",
+    ];
+
+    public static DriverVocabulary Vocabulary { get; } = new(
+        s_roles, [Name, Description, VirtualName, Process], caseInsensitive: true, interactiveRoles: s_interactiveRoles);
 
     /// <summary>
     /// Generator profile: the name, the virtual name (unnamed fields next to a label), the description; then intermediate anchors by

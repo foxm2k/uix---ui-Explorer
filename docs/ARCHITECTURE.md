@@ -101,8 +101,10 @@ mit UIA-Event-Handlern im UIA-Treiber (`UiaDriver.Watch.cs`, Registrierung auf d
 `IWatchSubscription`). **Ab S25:** `Uix.Driver.Ocr` (net10.0-windows,
 nur `Core` + `Platform.Windows`, schmale WinRT-ABI-Interop als `[GeneratedComInterface]` in `Interop/`, `IOcrEngine` mit
 `FakeOcrEngine` für Tests), im Daemon `Windows/OcrInspectionDriver`; Canvas-Fläche in der WinForms-TestApp. **Ab S26:**
-`Uix.Daemon/Snapshot` (Verdichtung, Textformat) und Set-of-Mark-Rendering mit eigener Bitmap-Ziffernschrift in
-`Uix.Platform.Windows/Imaging`. **Ab S27:** `Uix.Daemon/Recorder` (Sitzung, Bündelung, Zielauflösung), Recorder-Hooks in
+`Uix.Core/Snapshots` (Element-Modell, Verdichtung, Textformat; treiberneutral), `Uix.Daemon/Snapshots` (`SnapshotService`, Budget,
+Wurzelauflösung) mit der Erfassung im Router (`RoutedElementService.Snapshot.cs`) und in den Treibern (`UiaDriver.Snapshot.cs`,
+`CdpDriver.Snapshot.cs`, sonst `IInspectionDriver.GetSubtreeAsync`), Set-of-Mark-Rendering mit eigener Bitmap-Ziffernschrift in
+`Uix.Platform.Windows/Imaging` (`DigitFont`, `SetOfMarkRenderer`), Legende in `Uix.Client/ScreenshotLegend`. **Ab S27:** `Uix.Daemon/Recorder` (Sitzung, Bündelung, Zielauflösung), Recorder-Hooks in
 `Uix.Platform.Windows/Input`, zustandsloser Code-Export in `Uix.Core/Codegen`.
 
 **Abhängigkeitsrichtung:** `Core` ← `Driver.Uia` ← `Daemon`; `Driver.Uia` → `Platform.Windows` (Prozessnamen, Geometrie) und
@@ -545,7 +547,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S23 Inspector-Sandbox & Abschluss** | „Test action“-Leiste mit getrennten Knöpfen „Dry run“/„Execute“, Read-only-Status, Abbruch, Pick-Sperre, Maskierung; Phase-4-NFR-Tests, Review, Doku | Vitest, Inspector-Desktop; AK-I1, AK-T3 |
 | ✅ | **S24 Tree-Events & Live-Refresh (Phase 5)** | `tree.watch/unwatch`, `tree.changed`, UIA-Handler (`UiaDriver.Watch.cs`, Lane, `keepAlive`), Polling, Debouncer/Diff/Storm-Schutz, Pins, Cleanup; Capability `treeWatch`; Schema-Export TS + Python, `UixClient.TreeChanged`; Inspector „Live refresh“ | Daemon-Tests mit Fake-Quelle und manueller Uhr, Desktop gegen dynamische TestApp-Bereiche, Vitest, Inspector-Desktop; AK-E1…E4 |
 | ✅ | **S25 OCR-Treiber** | `Uix.Driver.Ocr` mit WinRT-ABI-Interop, `IOcrEngine`/`FakeOcrEngine`, Attach an UIA-Elemente mit Rechteck, `region/line/word`, Cache, Kacheln, Sichtbarkeit, Generator-Profil, Hardware-Aktionen, `guarded` RDP/VM-Clients; Canvas-Fläche in der TestApp | Fake-Tests, IID-Contract-Test, Desktop gegen die Canvas-Fläche, `Category=Input`-Klick; AK-O1…O5 |
-| ⬜ | **S26 LLM-Snapshot & Set-of-Mark** | `page.snapshot`, `page.annotatedScreenshot`, interaktive Rollen pro Treiber, Verdichtung, Textformat, Ziffernschrift, CLI `uix snapshot`/`screenshot --annotate`, Python, MCP-Tools 13/14 mit Phase-5-Baseline | Core-/Daemon-Tests, Pixeltests, MCP-Snapshot- und Präfix-Test, Desktop multi-tech; AK-V1…V4 |
+| ✅ | **S26 LLM-Snapshot & Set-of-Mark** | `page.snapshot`, `page.annotatedScreenshot`, interaktive Rollen pro Treiber, Verdichtung, Textformat, Ziffernschrift, CLI `uix snapshot`/`screenshot --annotate`, Python, MCP-Tools 13/14 mit Phase-5-Baseline | Core-/Daemon-Tests, Pixeltests, MCP-Snapshot- und Präfix-Test, Desktop multi-tech; AK-V1…V4 |
 | ⬜ | **S27 Recorder & Code-Export** | `recorder.*`, `code.export`, Recorder-Hooks, Bündelung, Zielauflösung, Datenschutz, `● REC`, `Uix.Core/Codegen` (Python/C#/PowerShell), ergonomische Überladungen in `Uix.Client`, Recorder-Ansicht im Inspector; Probe P-R1 vorab | Fake-Hooks, Codegen-Snapshots + Ausführung, Inspector, `Category=Input` mit markierter Eingabe; AK-R1…R5, AK-T4 |
 
 ### Plan Phase 2 (Stand 2026-11-29)
@@ -579,6 +581,27 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   explizit (`ocr::`, `tech: "ocr"`). Recorder nur Aufnahme + Code-Export, Text aus dem Feldwert, nie in Logs. MCP: 14 Lese-Tools, die
   ersten 12 byte-gleich zu Phase 3; kein Recorder/Watch über MCP. Lokal ist nur die OCR-Sprache `de-DE` installiert (Tests mit
   lateinischer Schrift, ohne Sprache übersprungen).
+
+### Übergabe (Stand nach S26 · 2026-12-05)
+- **Stand:** S26 (LLM-Snapshot und Set-of-Mark, `docs/SPEC-PHASE5.md` §5, AK-V1…V4) ist fertig; Details und Review-Befunde in §16.4.
+  Protokoll: `page.snapshot`, `page.annotatedScreenshot`, Capability `snapshot` (`protocolVersion` 1), `SPEC.md` §6/§7.2 ergänzt; CLI
+  `uix snapshot` und `uix screenshot --annotate`, Python `client.snapshot`/`annotated_screenshot`, MCP-Tools 13/14
+  (`uix_page_snapshot`, `uix_annotated_screenshot`; Phase-3-Präfix byte-gleich, `*.phase5.json` neu aufgenommen).
+- **Tests:** Clean-Build ohne Warnungen; `SchemaExport --check` aktuell; Web lint/test (310)/build grün; Unit/Contract 1543 grün;
+  Python + ruff grün; Desktop/CLI nacheinander ohne `UIX_TEST_INPUT`: 310 Tests, 5 `Category=Input` übersprungen; der einzige Befund
+  des Laufs (Inhalt einer `textarea` im Label der CDP-Seite) ist behoben und die betroffenen Klassen sind erneut grün. Bekannte
+  Wackler unter Last: `NfrDesktopTests.Overlay_follows_*` (p95 51 ms bei parallelem Build), `PngEncoderTests.Full_hd_*` im Parallellauf.
+- **Entscheidungen S26:** (a) Unbenannte, nicht interaktive Container sind transparent; OCR-Zeilen gelten als interaktiv. (b) Werte liest
+  nur UIA (live, nie `IsPassword`) und CDP (nie geheime Felder, `textarea`-Inhalt nie als Name/Label); der Standardweg nie. (c) Am
+  Desktop nur Top-Level-Fenster, kein Stitching. (d) Gestitchter Inhalt ersetzt UIAs eigene Kopie (`DropHostCopy`). (e) IDs werden erst
+  für gezeigte Zeilen/Marken registriert, eine ID pro Zeile bzw. Marke. (f) Marken: größte zuerst, sichtbar = gleiches Top-Level-Fenster
+  am Mittelpunkt. (g) Rollen/Techs als Tokens, Namen escaped inkl. Format-Zeichen; Legende identisch in C# und Python.
+- **Offen:** manuelle Prüfungen S26-01…06 im gesammelten Endtest; Speicher registrierter UIA-Snapshot-Elemente (§16.4).
+- **Übergabe an S27 (Aktions-Recorder mit Code-Export):** `docs/SPEC-PHASE5.md` §6 und „Plan Phase 5“ (§9); zuerst die Probe P-R1
+  (durchlassende Hooks, Erkennung injizierter Eingaben, Fokuswechsel-Werte). Capability `recorder`; nie über MCP (Invariante 21),
+  Recorder nur lesend mit `● REC`-Overlay und `PickerBusy`-Ausschluss (Invariante 23), Text-Redaktion nach Invariante 19, Verbindungsende
+  beendet die Aufnahme (Invariante 4a). Code-Export (Python, C#, CLI) nutzt die Selektor-Generierung; kein Replay, keine Speicherung im
+  Daemon.
 
 ### Übergabe (Stand nach S25 · 2026-12-05)
 - **Stand:** S25 (OCR-Treiber `ocr::`, `docs/SPEC-PHASE5.md` §4, AK-O1…O5) ist fertig; Details in §16.3. Kein Protokoll-DTO geändert
@@ -2262,3 +2285,78 @@ MTA-Thread-Queue und eigener `UIA3Automation`):
   Pfad, Properties, Stale, Status), `OcrDesktopTests` (echter UIA + OCR gegen die Canvas: AK-O2 bei 1× und 1,5×, AK-O3 mit Picker,
   AK-O5); `ActionPolicyTests` (Tech `ocr`, `guarded`); `CliOcrDesktopTests` (`status`/`validate`/`at --tech ocr`/`generate`, AK-O4
   als Dry Run); `CliHardwareInputTests.AK_O4_an_ocr_word_is_clicked_by_hardware` (`Category=Input`); Vitest `multiTech.test.ts`.
+
+### 16.4 Umsetzung S26 (LLM-Snapshot und Set-of-Mark)
+- **Protokoll:** `page.snapshot` (`PageSnapshotParams` → `PageSnapshotResult { text, nodes: SnapshotNode[], total, truncated,
+  durationMs, diagnostics }`) und `page.annotatedScreenshot` (`AnnotatedScreenshotParams` → `AnnotatedScreenshotResult` = Felder von
+  `element.screenshot` plus `marks: ScreenshotMark[]`, `truncated`), Capability `snapshot`, Grenzen in `ProtocolLimits`
+  (`maxNodes` 300/1–2000, `maxChars` 12000/1000–100000, `maxMarks` 50/1–200, Budget 5 s). Genau eins von `elementId`/`selector`; ein
+  Selektor muss genau ein Element treffen, sonst `InvalidParams` „The selector matches N elements …“ (`SnapshotService.ResolveRootAsync`
+  über `selector.validate` mit `maxResults` 2).
+- **Interaktive Rollen (Invariante 2):** `DriverVocabulary` hat eine offene Menge `interactiveRoles` pro Treiber (UIA: button,
+  splitbutton, hyperlink, menuitem, tabitem, listitem, treeitem, checkbox, radiobutton, combobox, edit, document, slider, spinner,
+  dataitem, headeritem, list, tree, tab, datagrid, calendar; CDP: Tags a/button/input/select/textarea/option/summary/document plus
+  ARIA-Rollen und `tabindex ≥ 0`; MSAA, Java eigene Listen; OCR `line`/`word`). Nur diese Knoten (und die Wurzel) bekommen eine ID.
+- **Erfassung (ein Massenlesen pro Treiber):** UIA liest den Teilbaum in **einem** `CacheRequest` (`TreeScope.Subtree`, Control View;
+  am Desktop nur `Children`, damit eine hängende App nicht alles blockiert) samt Zuständen aus den gecachten Rohwerten (`ToggleState`
+  1 = checked, `ExpandCollapseState`, `IsEnabled`, `HasKeyboardFocus`, `IsPassword`, `Value.IsReadOnly`). Live nachgelesen werden nur
+  der Wert editierbarer, interaktiver Nicht-Passwortfelder (`IsPassword` dabei noch einmal geprüft) und das Label unbenannter
+  interaktiver Elemente. Offscreen-Elemente filtert UIA bewusst **nicht** im Cache: WPF meldet den Text einer weggescrollten Listenzeile
+  als sichtbar, ein `IsOffscreen`-Filter hätte ihn unter die Liste gehoben; die Verdichtung entfernt sie. CDP nimmt den letzten
+  `DOMSnapshot` (`ResolveAsync(fresh: false)`), Werte nur für nicht geheime, editierbare Felder (`IsSecretField`), Labels aus
+  `label[for]` bzw. umschließendem `label`, der Text einer `textarea` nie als Name oder Label (er ist ihr Wert); Offscreen-Teilbäume ohne
+  `includeOffscreen` gar nicht. MSAA, Java und OCR laufen über den Standardweg `IInspectionDriver.GetSubtreeAsync` =
+  `InspectionSnapshots.WalkAsync` (`GetChildrenAsync` rekursiv, verschwundene Kinder übersprungen, Zeitüberschreitung → unvollständig)
+  – er liest **nie** Werte; `InspectedNode.IsSensitive` (MSAA `STATE_SYSTEM_PROTECTED`, Java `password-text`, SPEC-PHASE4 §3.6) ergibt
+  den Zustand `password`. Obergrenzen 20000 Rohknoten (UIA/CDP) bzw. 5000 (Standardweg), dann `PartialResult`.
+- **Router:** `RoutedElementService.CaptureSnapshotAsync` liest die Wurzel über ihren Treiber, hängt unter jedem Host-Element mit eigenem
+  Fenster die gestitchten Fremdwurzeln an (`StitchedRootsAsync`, wie `tree.children`; Fehler eines Teils → `PartialResult` mit dem
+  Fensterhandle, der Rest bleibt) und entfernt dabei die eigene Kopie des Host-Treibers (`DropHostCopy`: Host-Teilbäume, deren
+  Rechteck ± 2 px im Rechteck des gestitchten Teils liegt – in Chromium UIAs `RootWebArea`; sonst stünde jedes Web-Element doppelt
+  da, bekäme zwei Marken, und UIA, das nur `IsPassword` kennt, zeigte Werte, die CDP geheim hält, z. B. `one-time-code`).
+  Fremdteile und OCR haben eine weiche Frist (`SnapshotOptions.ForeignBudget` = Restbudget − 1 s): danach fehlen sie mit
+  `PartialResult`, statt den ganzen Snapshot zu einem `Timeout` zu machen; auch ein veraltetes OCR-Element ist nur `PartialResult`. Ein
+  flaches Lesen (`SnapshotSubtree.Shallow`, UIA am Desktop) stitcht nichts. Mit `includeOcr` die OCR-Zeilen des Host-Bereichs (`SnapshotCompactor.MergeOcrLines`: nur Zeilen,
+  die kein überlappendes Element benennt, nie über Passwortfeldern; ohne bereiten `ocr`-Treiber Warnung `TechUnavailable`). Beim Erfassen
+  wird **nichts** registriert; `SnapshotCapture.Register` vergibt IDs erst für gezeigte Zeilen, Marken und Hinweiszeilen.
+- **Verdichtung und Format (`Uix.Core/Snapshots`):** unbenannte, nicht interaktive Container sind transparent (Kinder rücken hoch);
+  reiner Text, der den Namen des Elternteils oder eines Geschwisters wiederholt, fällt weg (Vergleich normalisiert, ohne
+  Zugriffstasten-Marker `_`/`&`); mehr als 50 Kinder → die ersten 20 plus `… N more <häufigste Rolle> in e:X`. Zeile =
+  Einrückung, Rolle (mit `tech:`-Präfix bei `tech ≠ uia`, auch unter einer `cdp`/`msaa`-Wurzel), `"Name"`, ID, `labeledby=`, `value=`,
+  Zustände, Prozess nur beim Wechsel. Rollen/Techs sind Tokens (`SnapshotRenderer.Token`: Leer-, Steuer-, Format- und Trennzeichen,
+  Anführungszeichen und Backslash → `_`, höchstens 40 Zeichen – CDP-Rollen sind Tag-Namen, also App-Inhalt). Namen/Werte auf 80
+  Zeichen, escaped (`\"`, `\\`, `\n`, Steuer-, Format- (Bidi, Nullbreite) und Trennzeichen U+2028/2029 als `\uXXXX`), damit
+  App-Inhalt keine Zeilen oder IDs vortäuschen kann. Eine ID steht nur in
+  **einer** Zeile (UIAs MSAA-Proxy gibt einfachen Listeneinträgen die ID der Liste). `maxNodes` und `maxChars` werden vor der
+  ID-Vergabe geprüft (`maxChars` mit der längsten möglichen ID und 120 Zeichen Reserve für `… truncated: N more nodes; call again with
+  elementId=e:X for the subtree`; X = Elternteil des ersten fehlenden Knotens, auf Ebene 1 der Knoten selbst).
+- **Set-of-Mark:** Kandidaten = interaktive Knoten außer der Wurzel, nicht offscreen, im Aufnahmebereich und am Mittelpunkt sichtbar:
+  das Top-Level-Fenster am Punkt (`OwnersAt` → `GA_ROOT`) ist das des nächsten eigenen Fensters des Elements bzw. eines Vorfahren
+  (`SnapshotTags.NativeWindowOf`, `RootWindowOf`) – so verdeckt auch ein Dialog derselben App; ohne bekanntes Fenster entscheidet der
+  Prozess (PID von Vorfahren geerbt). Sortiert nach Fläche absteigend, dann oben → unten, links → rechts; die ersten `maxMarks`, eine
+  Marke pro ID; `truncated` nur, wenn `maxMarks` kürzt. Beschriftung = Zahl aus `e:N`, Rolle/Tech der Legende als Token. Gezeichnet wird **nach** dem
+  Verkleinern auf das BGRA-Bild (`SetOfMarkRenderer.Draw`: 2-px-Rahmen in 10 kontrastreichen Palettenfarben, Ziffern 5×7 aus
+  `DigitFont`, Skalierung 2 ab 600 px langer Kante, weiße Ziffern mit dunkler Kontur, gierige kollisionsfreie Platzierung über 10
+  Kandidatenpositionen), dann PNG. Keine GDI-Schrift, keine Abhängigkeit, pixelgenau testbar.
+- **Clients:** CLI `uix snapshot <e:N|selector> [--max-nodes] [--max-chars] [--ocr] [--offscreen] [--json] [--pipe]` und
+  `uix screenshot … --annotate [--max-marks] [--ocr]` (Legende auf stdout bzw. stderr, wenn das PNG auf stdout geht; `--json` nur mit
+  `--out <datei>`; `--pipe` für private read-only Daemons in Tests). Python: generierte `page_snapshot`/`page_annotated_screenshot` plus `client.snapshot(target, …)` und
+  `client.annotated_screenshot(target, …)` (`uix/_pages.py`), `AnnotatedScreenshotResult.png_bytes()/legend()` und
+  `ScreenshotMark.legend_line()` (generierte Erweiterungen, gleicher Text wie `Uix.Client.ScreenshotLegend`; Paritätstests in C# und
+  Python). MCP: `uix_page_snapshot` (150/500 Knoten, 8000 Zeichen; `structuredContent` ohne `text`, der schon der Text-Content ist) und
+  `uix_annotated_screenshot` (1568/4096 px, 40/100 Marken; `ImageContent` plus Legende, `structuredContent` ohne `data`) als 13./14.
+  Tool vor den Aktions-Tools; `instructions` nennen beide Tools und die `e:N`-Marken (2020 Zeichen).
+- **Messwerte (Debug, 2026-12-05):** WPF-TestApp (≈ 1070 Rohknoten durch die 500-Zeilen-Liste) ≈ 560–800 ms, fast ganz der
+  `CacheRequest` des WPF-Providers; WinForms ≈ 20 ms. Annotierter Screenshot einer ≈ Full-HD-Fläche (WinForms + 500 px Rand) ≈ 85 ms;
+  200 Marken auf Full HD zeichnen in wenigen ms.
+- **Review (Sub-Agent gegen CLAUDE.md/SPEC-PHASE5):** behoben mit Regressionstests – fälschbare Legende über Rolle/Tech
+  (`ScreenshotLegendTests`, Python `test_types`, `AnnotatedMarkTests`), doppelte Marken-IDs, Verdeckung durch Fenster derselben App,
+  `truncated` (`AnnotatedMarkTests`), Chromium-Dublette und weitere Geheimnisse (`SnapshotRoutingTests`, AK-V4 mit `one-time-code`-Feld
+  und -`textarea`), MSAA/Java-Passwortfelder (`SnapshotRoutingTests`), Frist für Fremdteile, Desktop ohne Stitching, OCR-`ElementStale`
+  (`SnapshotRoutingTests`), Token-Länge und Format-Zeichen (`SnapshotTests`), ID-Vergabe vor dem Budget (`SnapshotTests`),
+  `--json` mit `--out -` (`CliSnapshotDesktopTests`). Offen: registrierte UIA-Snapshot-Elemente sind gecachte Elemente eines
+  `Subtree`-Requests (halten evtl. ihren Cache-Teilbaum im LRU der Registry); bei Speicherdruck mit `TreeScope.Element` neu cachen.
+- **Tests:** `SnapshotTests` (Core), `SetOfMarkRendererTests`, `SnapshotRpcTests`, `SnapshotRoutingTests`, `AnnotatedMarkTests`, `McpSnapshotTests` (Präfix
+  Phase 3 + Phase-5-Snapshots), `McpServerTests`, `ScreenshotLegendTests`, Python `test_fake_daemon`/`test_types`, Desktop
+  `CliSnapshotDesktopTests` (AK-V1, AK-V2, NFR), `CliSnapshotMultiTechDesktopTests` (AK-V4: CDP mit `snapshot.html`, MSAA, Java, OCR),
+  `McpDesktopTests`.

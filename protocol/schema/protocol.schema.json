@@ -208,6 +208,97 @@
         "candidates"
       ]
     },
+    "AnnotatedScreenshotParams": {
+      "title": "AnnotatedScreenshotParams",
+      "type": "object",
+      "properties": {
+        "elementId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "selector": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "padding": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maxDimension": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maxMarks": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "includeOcr": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    },
+    "AnnotatedScreenshotResult": {
+      "title": "AnnotatedScreenshotResult",
+      "type": "object",
+      "properties": {
+        "mimeType": {
+          "type": "string"
+        },
+        "data": {
+          "type": "string"
+        },
+        "width": {
+          "type": "integer"
+        },
+        "height": {
+          "type": "integer"
+        },
+        "rect": {
+          "$ref": "#/$defs/Rect"
+        },
+        "scale": {
+          "type": "number"
+        },
+        "occluded": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "marks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ScreenshotMark"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "mimeType",
+        "data",
+        "width",
+        "height",
+        "rect",
+        "scale",
+        "marks",
+        "truncated"
+      ]
+    },
     "ClickParams": {
       "title": "ClickParams",
       "type": "object",
@@ -965,6 +1056,86 @@
         "isOffscreen"
       ]
     },
+    "PageSnapshotParams": {
+      "title": "PageSnapshotParams",
+      "type": "object",
+      "properties": {
+        "elementId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "selector": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "maxNodes": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maxChars": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "includeOffscreen": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "includeOcr": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    },
+    "PageSnapshotResult": {
+      "title": "PageSnapshotResult",
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SnapshotNode"
+          }
+        },
+        "total": {
+          "type": "integer"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "durationMs": {
+          "type": "integer"
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          }
+        }
+      },
+      "required": [
+        "text",
+        "nodes",
+        "total",
+        "truncated",
+        "durationMs",
+        "diagnostics"
+      ]
+    },
     "PickerCancelParams": {
       "title": "PickerCancelParams",
       "type": "object"
@@ -1138,6 +1309,44 @@
         "y",
         "width",
         "height"
+      ]
+    },
+    "ScreenshotMark": {
+      "title": "ScreenshotMark",
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "integer"
+        },
+        "elementId": {
+          "type": "string"
+        },
+        "tech": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rect": {
+          "$ref": "#/$defs/Rect"
+        },
+        "imageRect": {
+          "$ref": "#/$defs/Rect"
+        }
+      },
+      "required": [
+        "label",
+        "elementId",
+        "tech",
+        "role",
+        "rect",
+        "imageRect"
       ]
     },
     "SegmentResult": {
@@ -1598,6 +1807,63 @@
     "ShutdownParams": {
       "title": "ShutdownParams",
       "type": "object"
+    },
+    "SnapshotNode": {
+      "title": "SnapshotNode",
+      "type": "object",
+      "properties": {
+        "elementId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "depth": {
+          "type": "integer"
+        },
+        "tech": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "states": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "rect": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rect"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "depth",
+        "tech",
+        "role"
+      ]
     },
     "SpatialRelation": {
       "title": "SpatialRelation",

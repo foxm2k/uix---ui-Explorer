@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Uix.Core.Drivers;
+using Uix.Core.Snapshots;
 using Uix.Daemon.Elements;
 using Uix.Protocol.Dtos;
 using Uix.Tests.Shared;
@@ -52,8 +53,24 @@ internal sealed class FakeInspectionDriver(IDriver selectorDriver, FakeNode root
 
     public Task<InspectedNode> GetRootAsync(TreeView view, CancellationToken cancellationToken) => Task.FromResult(Inspected(root));
 
-    public Task<IReadOnlyList<InspectedNode>> GetChildrenAsync(object handle, TreeView view, CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlyList<InspectedNode>>(Live(handle).Children.Select(Inspected).ToArray());
+    /// <summary>Delay of <see cref="GetChildrenAsync"/> (a slow foreign part of a snapshot); honours the token.</summary>
+    public TimeSpan ChildrenDelay { get; set; }
+
+    /// <summary><see cref="GetSubtreeAsync"/> reports a shallow read (like UIA below the desktop).</summary>
+    public bool ShallowSubtree { get; set; }
+
+    public async Task<IReadOnlyList<InspectedNode>> GetChildrenAsync(object handle, TreeView view, CancellationToken cancellationToken)
+    {
+        if (ChildrenDelay > TimeSpan.Zero)
+        {
+            await Task.Delay(ChildrenDelay, cancellationToken).ConfigureAwait(false);
+        }
+
+        return Live(handle).Children.Select(Inspected).ToArray();
+    }
+
+    public async Task<SnapshotSubtree> GetSubtreeAsync(object handle, bool includeOffscreen, CancellationToken cancellationToken) =>
+        (await InspectionSnapshots.WalkAsync(this, handle, includeOffscreen, cancellationToken).ConfigureAwait(false)) with { Shallow = ShallowSubtree };
 
     public Task<IReadOnlyList<InspectedNode>> GetPathAsync(object handle, TreeView view, CancellationToken cancellationToken)
     {
@@ -136,7 +153,7 @@ internal sealed class FakeInspectionDriver(IDriver selectorDriver, FakeNode root
         Process = node.GetAttribute("process"),
         Rect = node.Bounds is { } b ? new Rect(b.X, b.Y, b.Width, b.Height) : null,
         IsOffscreen = node.IsOffscreen,
-    }, node.NativeWindow);
+    }, node.NativeWindow, IsSensitive: node.GetAttribute("protected") is not null);
 }
 
 /// <summary>A releasable reference to a fake node; logs "<c>role name #n</c>" on release.</summary>

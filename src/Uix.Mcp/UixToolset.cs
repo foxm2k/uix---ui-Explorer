@@ -41,6 +41,15 @@ public static class McpLimits
     public const int DefaultScreenshotDimension = 1568;
     public const int MaxScreenshotDimension = 4096;
 
+    /// <summary><c>uix_page_snapshot</c> (SPEC-PHASE5 §5.6): half the protocol's default nodes, two thirds of its characters.</summary>
+    public const int DefaultSnapshotNodes = 150;
+    public const int MaxSnapshotNodes = 500;
+    public const int DefaultSnapshotChars = 8000;
+
+    /// <summary><c>uix_annotated_screenshot</c>: fewer marks than the protocol allows keep the image readable for the model.</summary>
+    public const int DefaultScreenshotMarks = 40;
+    public const int MaxScreenshotMarks = 100;
+
     /// <summary>
     /// Client-side bound of one tool call, connect (and daemon auto-start, up to 15 s) included, on top of the daemon's own
     /// timeouts: a daemon that never answers must not hang the agent.
@@ -89,7 +98,7 @@ internal sealed partial class UixToolset
     /// <param name="budgetOverride">Tests: one fixed client-side budget for every call instead of <see cref="McpLimits"/>.</param>
     /// <param name="actionProcesses">
     /// <c>uix mcp --allow-actions --allow-process …</c>: the six action tools act only within this list (sent as <c>processScope</c>
-    /// with every call, SPEC-PHASE4 §9, invariant 21). <c>null</c> = read-only: exactly the Phase 3 tools.
+    /// with every call, SPEC-PHASE4 §9, invariant 21). <c>null</c> = read-only: the Phase 3 tools plus the two page tools of S26.
     /// </param>
     public UixToolset(DaemonGateway gateway, McpLog log, TimeSpan? budgetOverride = null, IReadOnlyList<string>? actionProcesses = null)
     {
@@ -98,6 +107,7 @@ internal sealed partial class UixToolset
         _log = log;
         _actionProcesses = actionProcesses is { Count: > 0 } ? [.. actionProcesses] : null;
         DefineTools();
+        DefinePageTools();
         if (_actionProcesses is not null)
         {
             DefineActionTools(_actionProcesses);

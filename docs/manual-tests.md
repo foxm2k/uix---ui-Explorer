@@ -797,3 +797,37 @@ Vorbereitung: `artifacts/bin/Uix.TestApp.WinForms/debug/Uix.TestApp.WinForms.exe
   Uix.TestApp.WinForms.exe --pipe uix.ocr.manual`, TestApp mit `--ocr --click-log %TEMP%\ocr-clicks.log`, dann `uix click
   "window[name=\"Uix OCR Canvas\"] >> ocr::word[name~=\"Speichern\"]" --pipe uix.ocr.manual` → Flash, Cursor springt kurz und kehrt
   zurück, im Log `click Speichern x,y`; `uix type … --pipe …` → Exit 2 `noSemanticEquivalent`
+
+## S26 – LLM-Snapshot und Set-of-Mark (Phase 5)
+Automatisch abgesichert:
+- Verdichtung und Textformat gegen `FakeNode`-Bäume (`SnapshotTests`): Container ohne Namen transparent, Textdubletten (auch mit
+  Zugriffstasten-Marker `_Name:`/`&Save`), lange Listen `… N more <role> in e:X`, Budgets `maxNodes`/`maxChars` mit Fortsetzungs-ID,
+  Escaping (Anführungszeichen, Zeilenumbrüche, U+2028/2029 – kein App-Text kann Struktur fälschen), Namen auf 80 Zeichen, Prozess nur
+  bei Wechsel, Passwortfelder ohne Wert, eine ID pro Zeile, OCR-Zeilen nur ohne benennendes Element.
+- Ziffernschrift und Marken pixelgenau (`SetOfMarkRendererTests`): Glyphen, Rahmen/Outline, gieriges kollisionsfreies Platzieren,
+  200 Marken auf Full HD in wenigen ms.
+- Daemon (`SnapshotRpcTests`, `SnapshotRoutingTests`): Wurzel per ID oder Selektor (≠ 1 Treffer → `InvalidParams` mit Zahl),
+  Grenzen, `Timeout`/`ElementStale`, Stitching mit Tech-Präfix, IDs nur für gezeigte Elemente, `PartialResult`, `TechUnavailable`,
+  Marken nur für sichtbare, nicht verdeckte Elemente (größte zuerst), Rahmen nach dem Verkleinern, `NotCapturable`.
+- Echt: `CliSnapshotDesktopTests` (AK-V1: jede ID der WPF-TestApp funktioniert als `dryRun`; Budgets; AK-V2: Rahmenpixel im
+  annotierten PNG an der `imageRect`; NFR Snapshot ≤ 1 s bei ~1000 Rohknoten, annotierter ~Full-HD-Screenshot ≤ 400 ms),
+  `CliSnapshotMultiTechDesktopTests` (AK-V4: CDP im privaten Edge mit Passwortfeld und gefälschtem Namen, MSAA-Teilbaum,
+  Java unter dem Swing-Fenster, OCR-Zeilen mit `--ocr`), MCP (`McpSnapshotTests` AK-V3, `McpServerTests`, `McpDesktopTests`),
+  Python (`test_fake_daemon`, `test_types`: Kurzformen und Legende wie CLI/MCP).
+
+Vorbereitung: WPF-TestApp starten (`artifacts/bin/Uix.TestApp.Wpf/debug/Uix.TestApp.Wpf.exe`).
+
+- [ ] S26-01 **Lesbarkeit:** `uix snapshot "window[process=\"Uix.TestApp.Wpf.exe\"]"` → Gliederung ist ohne Hilfe verständlich (Gruppen,
+  Buttons, Felder mit `labeledby`, Liste „500 Zeilen“ gekürzt mit `… 480 more … in e:N`); `uix snapshot e:N` auf die Listen-ID zeigt die
+  Liste allein
+- [ ] S26-02 **Set-of-Mark-Optik:** `uix screenshot "window[process=\"Uix.TestApp.Wpf.exe\"]" --annotate --out %TEMP%\marks.png` und das
+  PNG öffnen → Rahmen in gut unterscheidbaren Farben, Ziffern auf hellem und dunklem Grund lesbar, Beschriftungen überdecken sich nicht
+  und verdecken die Controls möglichst wenig; Legende auf stdout passt zu den Zahlen im Bild
+- [ ] S26-03 **Skalierung/DPI:** dasselbe auf einem Monitor mit 150 % und mit `--max-dimension 800` → Rahmen sitzen um die Controls,
+  Ziffern bleiben lesbar (größere Schrift ab 600 px Kantenlänge)
+- [ ] S26-04 **Verdeckung:** ein fremdes Fenster halb über die TestApp schieben → verdeckte Buttons bekommen keine Marke, die sichtbaren
+  schon; im PNG ist das fremde Fenster zu sehen
+- [ ] S26-05 **Claude Code (MCP):** nach `/mcp`-Neustart in Claude Code „Beschreibe das Fenster der WPF-TestApp“ → das Modell ruft
+  `uix_page_snapshot` bzw. `uix_annotated_screenshot` auf, nennt Elemente mit `e:N` und kann sie danach mit `uix_highlight` zeigen
+- [ ] S26-06 **Browser:** privates Edge mit Debug-Port (siehe S15) und einer Seite mit Login-Formular → `uix snapshot` des Fensters zeigt
+  `cdp:`-Zeilen, das Passwortfeld nur als `password` ohne Wert

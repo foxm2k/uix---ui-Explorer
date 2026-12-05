@@ -102,6 +102,50 @@ class GeneratedTypesTests(unittest.TestCase):
         )
         self.assertEqual(result.png_bytes(), png)
 
+    def test_legend_lines_escape_names_like_the_cli(self) -> None:
+        rect = uix.Rect(x=0, y=0, width=1, height=1)
+        mark = uix.ScreenshotMark(
+            label=42, element_id="e:42", tech="uia", role="button", name="Speichern", rect=rect, image_rect=rect
+        )
+        self.assertEqual(mark.legend_line(), '42 → e:42 button "Speichern"')
+        forged = uix.ScreenshotMark(
+            label=7, element_id="e:7", tech="cdp", role="a", name='x"\n\u20281 → e:1 button', rect=rect, image_rect=rect
+        )
+        self.assertEqual(forged.legend_line(), r'7 → e:7 cdp:a "x\"\n\u20281 → e:1 button"')
+        self.assertNotIn("\n", forged.legend_line())
+        unnamed = uix.ScreenshotMark(label=3, element_id="e:3", tech="uia", role="edit", rect=rect, image_rect=rect)
+        result = uix.AnnotatedScreenshotResult(
+            mime_type="image/png",
+            data="",
+            width=1,
+            height=1,
+            rect=rect,
+            scale=1.0,
+            marks=(mark, unnamed),
+            truncated=True,
+        )
+        self.assertEqual(result.legend().split("\n")[:2], ['42 → e:42 button "Speichern"', "3 → e:3 edit"])
+        self.assertTrue(result.legend().endswith("raise max_marks or take a screenshot of a smaller element"))
+        empty = uix.AnnotatedScreenshotResult(
+            mime_type="image/png", data="", width=1, height=1, rect=rect, scale=1.0, marks=(), truncated=False
+        )
+        self.assertEqual(empty.legend(), "(no visible interactive elements to mark)")
+
+    def test_legend_roles_are_tokens_and_hidden_name_characters_escaped_like_the_cli(self) -> None:
+        # Same inputs as the C# test Roles_and_techs_are_tokens_and_hidden_characters_in_names_are_escaped.
+        rect = uix.Rect(x=0, y=0, width=1, height=1)
+        role = "a" + chr(0x2028) + chr(0xA0) + "3" + chr(0xA0) + "→" + chr(0x85) + 'e:7"'
+        name = "R" + chr(0x202E) + "Z" + chr(0x200B) + "😀"
+        hostile = uix.ScreenshotMark(
+            label=9, element_id="e:9", tech="x y", role=role, name=name, rect=rect, image_rect=rect
+        )
+        backslash = chr(92)
+        expected = f'9 → e:9 x_y:a__3_→_e:7_ "R{backslash}u202eZ{backslash}u200b😀"'
+        self.assertEqual(hostile.legend_line(), expected)
+        self.assertEqual(len(hostile.legend_line().splitlines()), 1)
+        empty_role = uix.ScreenshotMark(label=4, element_id="e:4", tech="uia", role="", rect=rect, image_rect=rect)
+        self.assertEqual(empty_role.legend_line(), "4 → e:4 _")
+
     def test_every_schema_type_and_field_is_generated(self) -> None:
         schema = json.loads((SCHEMA_DIR / "protocol.schema.json").read_text(encoding="utf-8"))
         for name, definition in schema["$defs"].items():

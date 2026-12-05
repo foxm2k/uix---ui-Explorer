@@ -42,6 +42,8 @@ public static class ProtocolMethods
         new(UixMethods.ActionFocus, typeof(FocusParams), typeof(ActionResult)),
         new(UixMethods.TreeWatch, typeof(TreeWatchParams), typeof(TreeWatchResult)),
         new(UixMethods.TreeUnwatch, typeof(TreeUnwatchParams), typeof(EmptyResult)),
+        new(UixMethods.PageSnapshot, typeof(PageSnapshotParams), typeof(PageSnapshotResult)),
+        new(UixMethods.PageAnnotatedScreenshot, typeof(AnnotatedScreenshotParams), typeof(AnnotatedScreenshotResult)),
     ];
 
     public static IReadOnlyList<ProtocolNotification> Notifications { get; } =

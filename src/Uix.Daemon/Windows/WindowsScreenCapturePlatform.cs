@@ -16,7 +16,11 @@ public sealed class WindowsScreenCapturePlatform : IScreenCapturePlatform
 
     public ScreenRect VirtualScreen => ScreenCapture.VirtualScreen;
 
-    public async Task<CapturedImage> CaptureAsync(ScreenRect area, int? maxDimension, CancellationToken cancellationToken)
+    public Task<CapturedImage> CaptureAsync(ScreenRect area, int? maxDimension, CancellationToken cancellationToken) =>
+        CaptureAsync(area, maxDimension, [], cancellationToken);
+
+    /// <summary>Captures, scales, draws the Set-of-Mark marks into the scaled pixels (S26) and encodes.</summary>
+    public async Task<CapturedImage> CaptureAsync(ScreenRect area, int? maxDimension, IReadOnlyList<SetOfMark> marks, CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -35,6 +39,11 @@ public sealed class WindowsScreenCapturePlatform : IScreenCapturePlatform
                 }
 
                 cancellationToken.ThrowIfCancellationRequested();
+                if (marks.Count > 0)
+                {
+                    SetOfMarkRenderer.Draw(pixels.Bgra, pixels.Width, pixels.Height, marks);
+                }
+
                 var png = PngEncoder.EncodeBgra(pixels.Bgra, pixels.Width, pixels.Height, pixels.Stride);
                 return new CapturedImage(png, pixels.Width, pixels.Height);
             }, cancellationToken).ConfigureAwait(false);
@@ -47,7 +56,9 @@ public sealed class WindowsScreenCapturePlatform : IScreenCapturePlatform
 
     public WindowOwners OwnersAt(ScreenPoint point)
     {
-        var (window, root) = WindowProbe.ProcessIdsAt(point.X, point.Y);
-        return new WindowOwners(window, root);
+        var (window, root, rootWindow) = WindowProbe.OwnersAt(point.X, point.Y);
+        return new WindowOwners(window, root, rootWindow);
     }
+
+    public long RootWindowOf(long windowHandle) => WindowProbe.RootWindowOf((nint)windowHandle);
 }

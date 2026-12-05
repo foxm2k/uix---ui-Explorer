@@ -1,4 +1,5 @@
 using Uix.Core.Drivers;
+using Uix.Core.Snapshots;
 using Uix.Protocol.Dtos;
 
 namespace Uix.Daemon.Elements;
@@ -14,7 +15,11 @@ namespace Uix.Daemon.Elements;
 /// For an entry root attached to a host element rather than a window (OCR, SPEC-PHASE5 §4.2): that host element as a node of the host
 /// driver; takes precedence over <paramref name="NativeWindow"/> when the router builds the path.
 /// </param>
-public sealed record InspectedNode(string Identity, object Handle, NodeSummary Summary, long NativeWindow = 0, INode? AttachHost = null);
+/// <param name="IsSensitive">
+/// A password or otherwise protected field (SPEC-PHASE4 §3.6: MSAA <c>STATE_SYSTEM_PROTECTED</c>, Java <c>password-text</c>): snapshots
+/// mark it <c>password</c> and never put OCR text over it (invariant 19).
+/// </param>
+public sealed record InspectedNode(string Identity, object Handle, NodeSummary Summary, long NativeWindow = 0, INode? AttachHost = null, bool IsSensitive = false);
 
 /// <summary>How strongly a foreign driver wants a window (SPEC-PHASE3 §3.2).</summary>
 public enum ClaimLevel
@@ -108,6 +113,16 @@ public interface IInspectionDriver
     Task<InspectedNode?> FromNativeWindowAsync(long windowHandle, CancellationToken cancellationToken) => Task.FromResult<InspectedNode?>(null);
 
     /// <summary>
+    /// The element and its subtree for <c>page.snapshot</c> (SPEC-PHASE5 §5). Tags are <see cref="InspectedNode"/>s or nodes of
+    /// <see cref="SelectorDriver"/>. Default (MSAA, Java, OCR): a walk over <see cref="GetChildrenAsync"/> in the control view with
+    /// interactivity from the vocabulary; it never reads values (only drivers with a bulk read know which fields are safe to read). A
+    /// child that vanished is skipped, a child that does not answer marks the result incomplete. Without
+    /// <paramref name="includeOffscreen"/> offscreen children are skipped with their subtree.
+    /// </summary>
+    Task<SnapshotSubtree> GetSubtreeAsync(object handle, bool includeOffscreen, CancellationToken cancellationToken) =>
+        InspectionSnapshots.WalkAsync(this, handle, includeOffscreen, cancellationToken);
+
+    /// <summary>
     /// Prepares watching an element (SPEC-PHASE5 §3.2): its group (top-level window, for debouncing and storm protection) and, with
     /// <paramref name="events"/>, a subscription that calls <paramref name="onEvent"/> on changes. Default: no events (the router
     /// polls), grouped by process.
@@ -118,6 +133,76 @@ public interface IInspectionDriver
         var node = await DescribeAsync(handle, cancellationToken).ConfigureAwait(false);
         return new WatchTarget($"{Tech}:pid:{node.Summary.Pid}", null);
     }
+}
+
+/// <summary>The default snapshot walk of <see cref="IInspectionDriver.GetSubtreeAsync"/> (also for fakes that adjust its result).</summary>
+public static class InspectionSnapshots
+{
+    /// <summary>See <see cref="IInspectionDriver.GetSubtreeAsync"/>.</summary>
+    public static async Task<SnapshotSubtree> WalkAsync(IInspectionDriver driver, object handle, bool includeOffscreen, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(driver);
+        var vocabulary = driver.SelectorDriver.Vocabulary;
+        var root = ToSnapshotElement(driver.Tech, await driver.DescribeAsync(handle, cancellationToken).ConfigureAwait(false), vocabulary);
+        var count = 1;
+        var incomplete = false;
+        var stack = new Stack<SnapshotElement>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var element = stack.Pop();
+            IReadOnlyList<InspectedNode> children;
+            try
+            {
+                children = await driver.GetChildrenAsync(((InspectedNode)element.Tag!).Handle, TreeView.Control, cancellationToken).ConfigureAwait(false);
+            }
+            catch (ElementStaleException) when (!ReferenceEquals(element, root))
+            {
+                continue;
+            }
+            catch (TimeoutException) when (!ReferenceEquals(element, root))
+            {
+                incomplete = true;
+                continue;
+            }
+
+            foreach (var child in children.Where(c => includeOffscreen || !c.Summary.IsOffscreen))
+            {
+                if (count >= MaxWalkedSnapshotElements)
+                {
+                    return new SnapshotSubtree(root, true);
+                }
+
+                count++;
+                element.Children.Add(ToSnapshotElement(driver.Tech, child, vocabulary));
+            }
+
+            for (var i = element.Children.Count - 1; i >= 0; i--)
+            {
+                stack.Push(element.Children[i]);
+            }
+        }
+
+        return new SnapshotSubtree(root, incomplete);
+    }
+
+
+    /// <summary>Most elements the default walk visits (one call per element).</summary>
+    public const int MaxWalkedSnapshotElements = 5000;
+
+    /// <summary>A summary as snapshot element of the default walk (no states besides offscreen and password, never a value).</summary>
+    private static SnapshotElement ToSnapshotElement(string tech, InspectedNode node, DriverVocabulary vocabulary) => new()
+    {
+        Tech = tech,
+        Role = node.Summary.Role,
+        Name = node.Summary.Name,
+        Process = node.Summary.Process,
+        ProcessId = node.Summary.Pid,
+        Bounds = node.Summary.Rect is { } r ? new NodeBounds(r.X, r.Y, r.Width, r.Height) : null,
+        States = (node.Summary.IsOffscreen ? SnapshotStates.Offscreen : SnapshotStates.None) | (node.IsSensitive ? SnapshotStates.Password : SnapshotStates.None),
+        IsInteractive = vocabulary.IsInteractiveRole(node.Summary.Role),
+        Tag = node,
+    };
 }
 
 /// <summary>Live event registration of one watched element; disposing it removes the handlers (on the driver's own thread).</summary>

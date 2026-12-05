@@ -47,10 +47,21 @@ public static partial class UiaVocabulary
     public const string FrameworkId = "fw";
     public const string Process = "process";
 
+    /// <summary>
+    /// Control types a user acts on (SPEC-PHASE5 §5.1: they get an <c>elementId</c> in snapshots), including the selection containers
+    /// (list, tree, tab, data grid, combo box) that items and summary lines refer to.
+    /// </summary>
+    public static IReadOnlyList<string> InteractiveRoles { get; } =
+    [
+        "button", "splitbutton", "hyperlink", "menuitem", "tabitem", "listitem", "treeitem", "checkbox", "radiobutton", "combobox",
+        "edit", "document", "slider", "spinner", "dataitem", "headeritem", "list", "tree", "tab", "datagrid", "calendar",
+    ];
+
     public static DriverVocabulary Instance { get; } = new(
         Enum.GetValues<ControlType>().Select(UiaRoles.FromControlType),
         [AutomationId, Name, LabeledBy, ClassName, FrameworkId, Process],
-        caseInsensitive: true);
+        caseInsensitive: true,
+        interactiveRoles: InteractiveRoles);
 
     /// <summary>Process of every UWP frame window (the app content runs in its own process below it).</summary>
     public const string UwpFrameHost = "ApplicationFrameHost.exe";

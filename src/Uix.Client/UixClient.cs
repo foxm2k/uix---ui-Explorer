@@ -120,6 +120,14 @@ public sealed class UixClient : IAsyncDisposable
     public Task<ElementScreenshotResult> ElementScreenshotAsync(ElementScreenshotParams request, CancellationToken cancellationToken = default) =>
         InvokeAsync<ElementScreenshotResult>(UixMethods.ElementScreenshot, request, cancellationToken);
 
+    /// <summary>Compact text snapshot of an element's subtree for language models (SPEC-PHASE5 §5, capability <c>snapshot</c>).</summary>
+    public Task<PageSnapshotResult> PageSnapshotAsync(PageSnapshotParams request, CancellationToken cancellationToken = default) =>
+        InvokeAsync<PageSnapshotResult>(UixMethods.PageSnapshot, request, cancellationToken);
+
+    /// <summary>Screenshot with numbered marks on the interactive elements (Set-of-Mark, SPEC-PHASE5 §5.4).</summary>
+    public Task<AnnotatedScreenshotResult> PageAnnotatedScreenshotAsync(AnnotatedScreenshotParams request, CancellationToken cancellationToken = default) =>
+        InvokeAsync<AnnotatedScreenshotResult>(UixMethods.PageAnnotatedScreenshot, request, cancellationToken);
+
     public Task<SelectorParseResult> SelectorParseAsync(string text, CancellationToken cancellationToken = default) =>
         InvokeAsync<SelectorParseResult>(UixMethods.SelectorParse, new SelectorParseParams { Text = text }, cancellationToken);
 

@@ -6,6 +6,9 @@
         button = client.wait_for('window[aid="MainWindow"] >> button[name~="Speichern"]')
         shot = client.element_screenshot(element_id=button.element_id)
         open("button.png", "wb").write(shot.png_bytes())
+        print(client.snapshot('window[aid="MainWindow"]').text)   # LLM-friendly outline with e:N ids
+        marks = client.annotated_screenshot("e:7")                  # PNG with mark N on element e:N
+        print(marks.legend())
 
     # Actions need a daemon started with `uix daemon --allow-actions --allow-process app.exe` (never auto-started):
     with uix.connect(pipe="my-pipe") as client:

@@ -8,6 +8,7 @@ using Uix.Daemon.Highlight;
 using Uix.Daemon.Picker;
 using Uix.Daemon.Screenshots;
 using Uix.Daemon.Selectors;
+using Uix.Daemon.Snapshots;
 using Uix.Platform.Windows.Overlay;
 using Uix.Protocol;
 using Uix.Protocol.Dtos;
@@ -186,6 +187,55 @@ internal sealed class DaemonRpcTarget(ClientSession session, DaemonServer server
                 throw InvalidParams(ex.Message);
             }
         });
+    }
+
+    [JsonRpcMethod(UixMethods.PageSnapshot, UseSingleObjectParameterDeserialization = true)]
+    public Task<PageSnapshotResult> PageSnapshotAsync(PageSnapshotParams request, CancellationToken cancellationToken = default)
+    {
+        RequireRoot(request.ElementId, request.Selector);
+        if (request.MaxNodes is < 1 or > ProtocolLimits.MaxSnapshotNodes)
+        {
+            throw InvalidParams($"maxNodes must be between 1 and {ProtocolLimits.MaxSnapshotNodes}.");
+        }
+
+        if (request.MaxChars is < ProtocolLimits.MinSnapshotChars or > ProtocolLimits.MaxSnapshotChars)
+        {
+            throw InvalidParams($"maxChars must be between {ProtocolLimits.MinSnapshotChars} and {ProtocolLimits.MaxSnapshotChars}.");
+        }
+
+        return GuardAsync(UixMethods.PageSnapshot, () => GuardSnapshotAsync(() => server.Snapshots.SnapshotAsync(request, cancellationToken)));
+    }
+
+    [JsonRpcMethod(UixMethods.PageAnnotatedScreenshot, UseSingleObjectParameterDeserialization = true)]
+    public Task<AnnotatedScreenshotResult> PageAnnotatedScreenshotAsync(AnnotatedScreenshotParams request, CancellationToken cancellationToken = default)
+    {
+        RequireRoot(request.ElementId, request.Selector);
+        if (request.Padding is < 0 or > ProtocolLimits.MaxScreenshotPadding)
+        {
+            throw InvalidParams($"padding must be between 0 and {ProtocolLimits.MaxScreenshotPadding}.");
+        }
+
+        if (request.MaxDimension is < ProtocolLimits.MinScreenshotDimension or > ProtocolLimits.MaxScreenshotDimension)
+        {
+            throw InvalidParams($"maxDimension must be between {ProtocolLimits.MinScreenshotDimension} and {ProtocolLimits.MaxScreenshotDimension}.");
+        }
+
+        if (request.MaxMarks is < 1 or > ProtocolLimits.MaxScreenshotMarks)
+        {
+            throw InvalidParams($"maxMarks must be between 1 and {ProtocolLimits.MaxScreenshotMarks}.");
+        }
+
+        return GuardAsync(UixMethods.PageAnnotatedScreenshot, () => GuardSnapshotAsync(async () =>
+        {
+            try
+            {
+                return await server.Snapshots.AnnotatedScreenshotAsync(request, cancellationToken).ConfigureAwait(false);
+            }
+            catch (NotCapturableException ex)
+            {
+                throw new LocalRpcException(ex.Message) { ErrorCode = UixErrorCodes.NotCapturable };
+            }
+        }));
     }
 
     [JsonRpcMethod(UixMethods.PickerStart, UseSingleObjectParameterDeserialization = true)]
@@ -652,6 +702,45 @@ internal sealed class DaemonRpcTarget(ClientSession session, DaemonServer server
         uint.TryParse(color.AsSpan(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var rgb)
             ? rgb
             : throw InvalidParams($"color '{color}' is invalid; expected '#RRGGBB'.");
+
+    /// <summary>Exactly one of <c>elementId</c>/<c>selector</c>, each well-formed (snapshots, SPEC-PHASE5 §5.1).</summary>
+    private static void RequireRoot(string? elementId, string? selector)
+    {
+        if ((elementId is null) == (selector is null))
+        {
+            throw InvalidParams("Give exactly one of 'elementId' or 'selector'.");
+        }
+
+        if (elementId is not null)
+        {
+            RequireElementId(elementId);
+        }
+        else
+        {
+            RequireSelectorText(selector!);
+        }
+    }
+
+    /// <summary>Root selector errors of snapshots: syntax → <c>SelectorSyntax</c>, not exactly one match → <c>InvalidParams</c>.</summary>
+    private static async Task<T> GuardSnapshotAsync<T>(Func<Task<T>> call)
+    {
+        try
+        {
+            return await call().ConfigureAwait(false);
+        }
+        catch (SnapshotRootException ex)
+        {
+            throw InvalidParams(ex.Message);
+        }
+        catch (SelectorSyntaxException ex)
+        {
+            throw new LocalRpcException(ex.Message)
+            {
+                ErrorCode = UixErrorCodes.SelectorSyntax,
+                ErrorData = new SelectorSyntaxErrorData { Start = ex.Diagnostic.Span.Start, End = ex.Diagnostic.Span.End, Expected = ex.Diagnostic.Expected ?? [] },
+            };
+        }
+    }
 
     private static void RequireSelectorText(string text)
     {

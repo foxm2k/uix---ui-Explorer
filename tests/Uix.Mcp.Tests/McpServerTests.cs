@@ -37,9 +37,9 @@ public sealed class McpServerTests : IAsyncDisposable
         var client = await StartAsync();
         var tools = await client.ListToolsAsync(Ct);
         Assert.Equal(
-            ["uix_element_from_point", "uix_element_properties", "uix_element_screenshot", "uix_highlight", "uix_highlight_clear", "uix_pick",
-             "uix_selector_build", "uix_selector_generate", "uix_selector_validate", "uix_tree_ancestors", "uix_tree_children",
-             "uix_tree_roots"],
+            ["uix_annotated_screenshot", "uix_element_from_point", "uix_element_properties", "uix_element_screenshot", "uix_highlight",
+             "uix_highlight_clear", "uix_page_snapshot", "uix_pick", "uix_selector_build", "uix_selector_generate", "uix_selector_validate",
+             "uix_tree_ancestors", "uix_tree_children", "uix_tree_roots"],
             tools.Select(t => t.GetProperty("name").GetString()).Order(StringComparer.Ordinal));
         foreach (var tool in tools)
         {
@@ -265,6 +265,80 @@ public sealed class McpServerTests : IAsyncDisposable
 
         // The MCP default maxDimension (1568) reaches the daemon.
         Assert.Equal(McpLimits.DefaultScreenshotDimension, _daemon.Screen.Captures.Single().MaxDimension);
+        Assert.Empty(client.WireViolations);
+    }
+
+    [Fact]
+    public async Task Page_snapshot_returns_the_outline_with_the_mcp_budgets()
+    {
+        var client = await StartAsync();
+        var snapshot = await client.CallToolAsync("uix_page_snapshot", new JsonObject { ["elementId"] = "e:2" }, ct: Ct);
+
+        Assert.False(snapshot.IsError, snapshot.Text);
+        var lines = snapshot.Text.Split('\n');
+        Assert.Matches(@"^Snapshot \(6 lines, \d+ ms\):$", lines[0]);
+        Assert.Equal("window \"Fake App\" e:2 fake.exe", lines[1]);
+        Assert.StartsWith("  button \"Element 0", lines[2], StringComparison.Ordinal);
+        Assert.EndsWith(" e:100", lines[2], StringComparison.Ordinal);
+        var structured = snapshot.Structured!.Value;
+        Assert.False(structured.TryGetProperty("text", out _)); // the text is the text content
+        Assert.Equal(6, structured.GetProperty("nodes").GetArrayLength());
+
+        // MCP defaults are smaller than the protocol's; a cut snapshot names the element to continue from.
+        var cut = await client.CallToolAsync("uix_page_snapshot", new JsonObject { ["selector"] = "window[name=\"Fake App\"]", ["maxNodes"] = 2 }, ct: Ct);
+        Assert.False(cut.IsError, cut.Text);
+        Assert.StartsWith("Snapshot (2 lines of 6 elements, cut", cut.Text, StringComparison.Ordinal);
+        Assert.EndsWith("call again with elementId=e:101 for the subtree", cut.Text, StringComparison.Ordinal);
+
+        var many = await client.CallToolAsync("uix_page_snapshot", new JsonObject { ["selector"] = "window >> button" }, ct: Ct);
+        Assert.True(many.IsError);
+        Assert.Contains("matches 5 elements", many.Text, StringComparison.Ordinal);
+        Assert.Empty(client.WireViolations);
+    }
+
+    [Theory]
+    [InlineData("""{}""", "exactly one of elementId or selector")]
+    [InlineData("""{"elementId":"e:2","selector":"window"}""", "exactly one of elementId or selector")]
+    [InlineData("""{"elementId":"e:2","maxNodes":501}""", "maxNodes must be between 1 and 500")]
+    [InlineData("""{"elementId":"e:2","maxChars":999}""", "maxChars must be between 1000 and 100000")]
+    public async Task Page_snapshot_checks_its_arguments(string arguments, string expected)
+    {
+        var client = await StartAsync();
+        var result = await client.CallToolAsync("uix_page_snapshot", JsonNode.Parse(arguments)!.AsObject(), ct: Ct);
+        Assert.True(result.IsError);
+        Assert.Contains(expected, result.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Annotated_screenshot_returns_image_legend_and_structured_content_without_data()
+    {
+        _daemon.Screen.ProcessAt = _ => 4242; // the fake app owns every point: all buttons are visible
+        var client = await StartAsync();
+        var shot = await client.CallToolAsync("uix_annotated_screenshot", new JsonObject { ["elementId"] = "e:2", ["maxDimension"] = 400, ["maxMarks"] = 3 }, ct: Ct);
+
+        Assert.False(shot.IsError, shot.Text);
+        var lines = shot.Text.Split('\n');
+        Assert.Equal("Annotated screenshot: 400x300 px PNG of the screen area 0,0,800,600 (physical pixels), scaled by 0.5, 3 marks (mark N = element e:N).", lines[0]);
+        Assert.StartsWith("100 → e:100 button \"Element 0", lines[1], StringComparison.Ordinal);
+        Assert.StartsWith("102 → e:102 button \"Element 2", lines[3], StringComparison.Ordinal);
+        Assert.StartsWith("… more interactive elements than marks", lines[4], StringComparison.Ordinal);
+        Assert.Equal(["text", "image"], shot.Content!.Select(b => b.GetProperty("type").GetString()));
+        var png = PngTestDecoder.Decode(Convert.FromBase64String(shot.Content![1].GetProperty("data").GetString()!));
+        Assert.Equal((400, 300), (png.Width, png.Height));
+        var structured = shot.Structured!.Value;
+        Assert.False(structured.TryGetProperty("data", out _));
+        Assert.Equal(3, structured.GetProperty("marks").GetArrayLength());
+        Assert.True(structured.GetProperty("truncated").GetBoolean());
+
+        // The MCP defaults reach the daemon: 40 marks (all 5 fit), the long edge 1568.
+        var defaults = await client.CallToolAsync("uix_annotated_screenshot", new JsonObject { ["elementId"] = "e:2" }, ct: Ct);
+        Assert.False(defaults.IsError, defaults.Text);
+        Assert.Contains("5 marks", defaults.Text, StringComparison.Ordinal);
+        Assert.Equal(McpLimits.DefaultScreenshotDimension, _daemon.Screen.Captures.Last().MaxDimension);
+
+        var bad = await client.CallToolAsync("uix_annotated_screenshot", new JsonObject { ["elementId"] = "e:2", ["maxMarks"] = 101 }, ct: Ct);
+        Assert.True(bad.IsError);
+        Assert.Contains("maxMarks must be between 1 and 100", bad.Text, StringComparison.Ordinal);
         Assert.Empty(client.WireViolations);
     }
 

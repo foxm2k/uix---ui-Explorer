@@ -35,7 +35,7 @@ public sealed class SmokeScriptDesktopTests : IDisposable
         {
             var result = Python(Script, Button);
             Assert.True(result.Exit == 0, $"run {i}: exit {result.Exit}: {result.Err}");
-            Assert.Contains("\"capabilities\": [\"picker\", \"tree\", \"properties\", \"selectors\", \"highlight\", \"generator\", \"pause\", \"screenshot\", \"fuzzy\", \"spatial\", \"multitech\", \"actions\", \"treeWatch\"]", result.Out);
+            Assert.Contains("\"capabilities\": [\"picker\", \"tree\", \"properties\", \"selectors\", \"highlight\", \"generator\", \"pause\", \"screenshot\", \"fuzzy\", \"spatial\", \"multitech\", \"actions\", \"treeWatch\", \"snapshot\"]", result.Out);
             Assert.Contains("count: 1", result.Out);
             Assert.Contains("button \"Click me\" e:", result.Out);
             Assert.Contains("\"aid\": \"ClickTargetButton\"", result.Out);

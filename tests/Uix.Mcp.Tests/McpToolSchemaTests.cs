@@ -29,6 +29,8 @@ public sealed class McpToolSchemaTests
         ["uix_selector_build"] = UixMethods.SelectorBuild,
         ["uix_highlight"] = UixMethods.HighlightShow,
         ["uix_highlight_clear"] = UixMethods.HighlightClear,
+        ["uix_page_snapshot"] = UixMethods.PageSnapshot,
+        ["uix_annotated_screenshot"] = UixMethods.PageAnnotatedScreenshot,
     };
 
     /// <summary>The opt-in action tools (SPEC-PHASE4 §9): their schemas lack <c>processScope</c>, which uix mcp sets itself.</summary>

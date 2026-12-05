@@ -169,7 +169,18 @@ public static partial class CdpVocabulary
         "math",
     ];
 
-    public static DriverVocabulary Vocabulary { get; } = new(s_roles, [Name, Text, AxRole, Frame], caseInsensitive: true, namespaces: [AttrNamespace]);
+    /// <summary>Tags a user acts on (snapshots, SPEC-PHASE5 §5.1); the page (<c>document</c>) too, so a snapshot can continue there.</summary>
+    private static readonly string[] s_interactiveRoles = ["document", "a", "button", "input", "select", "textarea", "option", "summary"];
+
+    /// <summary>ARIA roles that make any element interactive in snapshots.</summary>
+    public static IReadOnlySet<string> InteractiveAriaRoles { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "button", "link", "checkbox", "radio", "switch", "tab", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "textbox",
+        "searchbox", "combobox", "listbox", "slider", "spinbutton", "treeitem", "gridcell",
+    };
+
+    public static DriverVocabulary Vocabulary { get; } = new(
+        s_roles, [Name, Text, AxRole, Frame], caseInsensitive: true, namespaces: [AttrNamespace], interactiveRoles: s_interactiveRoles);
 
     /// <summary>Generator profile (SPEC-PHASE3 §6): test ids, id, accessible name, …; volatile framework ids are avoided.</summary>
     public static GeneratorProfile Generation { get; } = new()

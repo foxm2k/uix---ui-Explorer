@@ -46,7 +46,7 @@ internal sealed class PythonTestDaemon : IAsyncDisposable
         };
         Server = new DaemonServer(
             new DaemonServerOptions(PipeName, "9.9.9-test",
-                ["picker", "tree", "properties", "selectors", "highlight", "generator", "screenshot", "fuzzy", "spatial"]),
+                ["picker", "tree", "properties", "selectors", "highlight", "generator", "screenshot", "fuzzy", "spatial", "snapshot"]),
             Platform, Elements, new TextWriterLog(TextWriter.Synchronized(_log)), new ControlChannel(this), Screen);
         _run = Server.RunAsync(CancellationToken.None);
     }
@@ -62,7 +62,8 @@ internal sealed class PythonTestDaemon : IAsyncDisposable
 
     public FakeElementService Elements { get; } = new();
 
-    public FakeScreenCapturePlatform Screen { get; } = new();
+    /// <summary>The fake app's process (4242) owns every point: annotated screenshots mark all buttons.</summary>
+    public FakeScreenCapturePlatform Screen { get; } = new() { ProcessAt = _ => 4242 };
 
     public DaemonServer Server { get; }
 

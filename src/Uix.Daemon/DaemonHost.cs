@@ -64,7 +64,7 @@ public static class DaemonHost
     /// stitching and <c>driverStatus</c>; S19 <c>actions</c>; S24 <c>treeWatch</c> = <c>tree.watch</c>/<c>tree.unwatch</c>/<c>tree.changed</c>).
     /// </summary>
     public static IReadOnlyList<string> Capabilities { get; } =
-        ["picker", "tree", "properties", "selectors", "highlight", "generator", "pause", "screenshot", "fuzzy", "spatial", "multitech", "actions", "treeWatch"];
+        ["picker", "tree", "properties", "selectors", "highlight", "generator", "pause", "screenshot", "fuzzy", "spatial", "multitech", "actions", "treeWatch", "snapshot"];
 
     /// <summary>Capabilities of a daemon with the given backend: UIA2 adds <c>uia2</c>.</summary>
     public static IReadOnlyList<string> CapabilitiesFor(UiaAutomationKind automation) =>

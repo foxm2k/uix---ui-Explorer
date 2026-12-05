@@ -432,9 +432,44 @@ internal sealed class FakeScreenCapturePlatform : Uix.Daemon.Screenshots.IScreen
         return new(Uix.Platform.Windows.Imaging.PngEncoder.EncodeBgra(bgra, width, height, width * 4), width, height);
     }
 
+    /// <summary>Set-of-Mark marks per capture (S26); they are drawn into the fake image like the real platform does.</summary>
+    public ConcurrentQueue<IReadOnlyList<Uix.Platform.Windows.Imaging.SetOfMark>> Marks { get; } = new();
+
+    public async Task<Uix.Daemon.Screenshots.CapturedImage> CaptureAsync(
+        ScreenRect area, int? maxDimension, IReadOnlyList<Uix.Platform.Windows.Imaging.SetOfMark> marks, CancellationToken cancellationToken)
+    {
+        Marks.Enqueue(marks);
+        var plain = await CaptureAsync(area, maxDimension, cancellationToken);
+        if (marks.Count == 0)
+        {
+            return plain;
+        }
+
+        var (width, height) = Uix.Platform.Windows.Capture.ScreenCapture.ScaledSize(area.Width, area.Height, maxDimension);
+        var bgra = new byte[width * height * 4];
+        for (var i = 0; i < bgra.Length; i += 4)
+        {
+            bgra[i] = (byte)FillRgb;
+            bgra[i + 1] = (byte)(FillRgb >> 8);
+            bgra[i + 2] = (byte)(FillRgb >> 16);
+            bgra[i + 3] = 0xFF;
+        }
+
+        Uix.Platform.Windows.Imaging.SetOfMarkRenderer.Draw(bgra, width, height, marks);
+        return new(Uix.Platform.Windows.Imaging.PngEncoder.EncodeBgra(bgra, width, height, width * 4), width, height);
+    }
+
+    /// <summary>Handle of the top-level window at a point; default: unknown (0, then only process ids are compared).</summary>
+    public Func<ScreenPoint, long> RootWindowAt { get; set; } = _ => 0;
+
+    /// <summary>Top-level window of a native window (<c>GA_ROOT</c>); missing = unknown.</summary>
+    public ConcurrentDictionary<long, long> RootWindows { get; } = new();
+
     public Uix.Daemon.Screenshots.WindowOwners OwnersAt(ScreenPoint point)
     {
         var window = ProcessAt(point);
-        return new(window, RootProcessAt is { } root ? root(point) : window);
+        return new(window, RootProcessAt is { } root ? root(point) : window, RootWindowAt(point));
     }
+
+    public long RootWindowOf(long windowHandle) => RootWindows.GetValueOrDefault(windowHandle);
 }

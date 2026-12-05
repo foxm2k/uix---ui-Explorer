@@ -62,4 +62,20 @@ public static class ProtocolLimits
 
     /// <summary>Most top-level windows with UIA event registrations at the same time.</summary>
     public const int MaxWatchEventWindows = 16;
+
+    /// <summary>Default and range of <c>page.snapshot</c> <c>maxNodes</c> (SPEC-PHASE5 §5.3).</summary>
+    public const int DefaultSnapshotNodes = 300;
+    public const int MaxSnapshotNodes = 2000;
+
+    /// <summary>Default and range of <c>page.snapshot</c> <c>maxChars</c>.</summary>
+    public const int DefaultSnapshotChars = 12000;
+    public const int MinSnapshotChars = 1000;
+    public const int MaxSnapshotChars = 100000;
+
+    /// <summary>Budget of collecting one snapshot (UIA, CDP and the other drivers together).</summary>
+    public const int SnapshotTimeoutMs = 5000;
+
+    /// <summary>Default and range of <c>page.annotatedScreenshot</c> <c>maxMarks</c> (SPEC-PHASE5 §5.4).</summary>
+    public const int DefaultScreenshotMarks = 50;
+    public const int MaxScreenshotMarks = 200;
 }

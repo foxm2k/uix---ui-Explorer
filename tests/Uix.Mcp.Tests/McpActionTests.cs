@@ -23,20 +23,22 @@ public sealed class McpActionTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task With_the_flag_the_six_action_tools_follow_the_unchanged_phase_3_tools()
+    public async Task With_the_flag_the_six_action_tools_follow_the_unchanged_read_tools()
     {
         await using var daemon = new ActionHarness(ActionHarness.Allow("fake.exe"));
         await using var mcp = await InProcessMcp.StartAsync(daemon.Pipe, Ct, actions: ["fake.exe"]);
         var response = await mcp.Client.RequestAsync("tools/list", new JsonObject(), ct: Ct);
         var tools = response.GetProperty("result").GetProperty("tools").EnumerateArray().ToArray();
-        Assert.Equal(18, tools.Length);
+        Assert.Equal(20, tools.Length);
 
-        // The first 12 are byte-identical to Phase 3 (same order), the action tools come after them.
-        var phase3 = JsonDocument.Parse(File.ReadAllText(Path.Combine(RepoPaths.Root, "tests", "Uix.Mcp.Tests", "Snapshots", "tools-list.phase3.json")))
+        // The first 14 are byte-identical to the read-only list of Phase 5 (12 of Phase 3, then the page tools of S26, D12), the
+        // action tools come after them.
+        var phase5 = JsonDocument.Parse(File.ReadAllText(Path.Combine(RepoPaths.Root, "tests", "Uix.Mcp.Tests", "Snapshots", "tools-list.phase5.json")))
             .RootElement.GetProperty("tools").EnumerateArray().ToArray();
-        Assert.Equal(phase3.Select(t => t.GetRawText()), tools.Take(12).Select(t => t.GetRawText()));
-        Assert.Equal(ActionTools, tools.Skip(12).Select(t => t.GetProperty("name").GetString()).Order(StringComparer.Ordinal));
-        foreach (var tool in tools.Skip(12))
+        Assert.Equal(14, phase5.Length);
+        Assert.Equal(phase5.Select(t => t.GetRawText()), tools.Take(14).Select(t => t.GetRawText()));
+        Assert.Equal(ActionTools, tools.Skip(14).Select(t => t.GetProperty("name").GetString()).Order(StringComparer.Ordinal));
+        foreach (var tool in tools.Skip(14))
         {
             var annotations = tool.GetProperty("annotations");
             Assert.False(annotations.GetProperty("readOnlyHint").GetBoolean());
@@ -215,7 +217,7 @@ public sealed class McpActionTests
         await using var daemon = new ActionHarness(ActionPolicy.Disabled);
         await using var mcp = McpProcess.Start("--pipe", daemon.Pipe, "--allow-actions", "--allow-process", "fake.exe");
         await mcp.Client.InitializeAsync(Ct);
-        Assert.Equal(18, (await mcp.Client.ListToolsAsync(Ct)).Length);
+        Assert.Equal(20, (await mcp.Client.ListToolsAsync(Ct)).Length);
         var result = await mcp.Client.CallToolAsync("uix_click", new JsonObject { ["selector"] = Button }, ct: Ct);
         Assert.True(result.IsError);
         Assert.Contains("uix daemon --allow-actions", result.Text, StringComparison.Ordinal);

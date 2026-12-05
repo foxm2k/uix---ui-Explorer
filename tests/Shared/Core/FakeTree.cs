@@ -138,7 +138,8 @@ public sealed class FakeDriver(FakeNode root, string tech = "uia", DriverVocabul
     public static DriverVocabulary UiaLikeVocabulary { get; } = new(
         ["window", "pane", "button", "edit", "document", "text", "list", "listitem", "tree", "treeitem", "checkbox", "group", "menu", "menuitem", "image"],
         ["aid", "name", "labeledby", "class", "fw", "process"],
-        caseInsensitive: true);
+        caseInsensitive: true,
+        interactiveRoles: ["button", "edit", "document", "list", "listitem", "tree", "treeitem", "checkbox", "menuitem"]);
 
     public string Tech { get; } = tech;
 
@@ -239,7 +240,8 @@ public sealed class FakeForeignDriver : IDriver
         ["#root", "document", "html", "body", "div", "span", "button", "input", "label", "a", "shadow-root", "iframe"],
         ["name", "text"],
         caseInsensitive: true,
-        namespaces: ["attr"]);
+        namespaces: ["attr"],
+        interactiveRoles: ["button", "input", "a"]);
 
     public static GeneratorProfile WebLikeGeneration { get; } = new()
     {

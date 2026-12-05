@@ -1,4 +1,5 @@
 using Uix.Core.Drivers;
+using Uix.Core.Snapshots;
 using Uix.Protocol.Dtos;
 
 namespace Uix.Daemon.Elements;
@@ -78,6 +79,61 @@ public interface IElementService
         return new WatchState(node, children.Nodes.Select(c => WatchFingerprint.Of(c.ElementId, c)).ToArray());
     }
 
+    /// <summary>
+    /// The subtree of a registered element for <c>page.snapshot</c> (SPEC-PHASE5 §5): one bulk read per driver, stitched foreign
+    /// content, optionally OCR lines. Default (test services without drivers): <see cref="DescribeAsync"/> plus
+    /// <see cref="GetChildrenAsync"/> recursively, every node registered.
+    /// </summary>
+    /// <exception cref="ElementStaleException">Unknown id or vanished element.</exception>
+    async Task<SnapshotCapture> CaptureSnapshotAsync(string elementId, SnapshotOptions options, CancellationToken cancellationToken)
+    {
+        var warnings = new List<SnapshotWarning>();
+        if (options.IncludeOcr)
+        {
+            warnings.Add(new SnapshotWarning("TechUnavailable", "OCR is not available in this daemon; the snapshot has no ocr:line nodes."));
+        }
+
+        var root = await DescribeAsync(elementId, cancellationToken).ConfigureAwait(false);
+        var rootElement = ToSnapshotElement(root);
+        var stack = new Stack<SnapshotElement>();
+        stack.Push(rootElement);
+        var count = 1;
+        while (stack.Count > 0 && count < MaxDefaultSnapshotElements)
+        {
+            var element = stack.Pop();
+            var summary = (NodeSummary)element.Tag!;
+            var page = await GetChildrenAsync(summary.ElementId, TreeView.Control, 0, Protocol.ProtocolLimits.MaxChildrenLimit, cancellationToken).ConfigureAwait(false);
+            foreach (var child in page.Nodes)
+            {
+                count++;
+                element.Children.Add(ToSnapshotElement(child));
+            }
+
+            for (var i = element.Children.Count - 1; i >= 0; i--)
+            {
+                stack.Push(element.Children[i]);
+            }
+        }
+
+        return new SnapshotCapture(rootElement, warnings, e => (e.Tag as NodeSummary)?.ElementId);
+
+        SnapshotElement ToSnapshotElement(NodeSummary node) => new()
+        {
+            Tech = node.Tech,
+            Role = node.Role,
+            Name = node.Name,
+            Process = node.Process,
+            ProcessId = node.Pid,
+            Bounds = node.Rect is { } r ? new NodeBounds(r.X, r.Y, r.Width, r.Height) : null,
+            States = node.IsOffscreen ? SnapshotStates.Offscreen : SnapshotStates.None,
+            IsInteractive = Drivers.TryGet(node.Tech, out var driver) && driver.Vocabulary.IsInteractiveRole(node.Role),
+            Tag = node,
+        };
+    }
+
+    /// <summary>Most elements of the default <see cref="CaptureSnapshotAsync"/>.</summary>
+    const int MaxDefaultSnapshotElements = 5000;
+
     /// <summary>Keeps a registered element from LRU eviction while it is watched; <c>false</c> if the id is unknown.</summary>
     bool Pin(string elementId) => true;
 
@@ -93,6 +149,30 @@ public static class WatchFingerprint
     public static string Of(string identity, NodeSummary node) =>
         string.Join('\u001f', identity, node.Role, node.Name, node.AutomationId, node.ClassName, node.HasChildren?.ToString() ?? "");
 }
+
+/// <summary>A captured snapshot subtree (before compaction) and how to give its shown elements an <c>elementId</c>.</summary>
+/// <param name="Register">Registers an element of <paramref name="Root"/> and returns its <c>elementId</c> (<c>null</c> = none).</param>
+public sealed record SnapshotCapture(
+    SnapshotElement Root, IReadOnlyList<SnapshotWarning> Warnings, Func<SnapshotElement, string?> Register);
+
+/// <summary>Driver data of a captured snapshot element.</summary>
+public static class SnapshotTags
+{
+    /// <summary>The element's own native window (from the driver handle in <see cref="SnapshotElement.Tag"/>), 0 = none or unknown.</summary>
+    public static long NativeWindowOf(SnapshotElement element)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        return element.Tag switch
+        {
+            InspectedNode node => node.NativeWindow,
+            INode node => node.NativeWindow,
+            _ => 0,
+        };
+    }
+}
+
+/// <summary>A warning of a snapshot (code like <c>PartialResult</c> or <c>TechUnavailable</c>).</summary>
+public sealed record SnapshotWarning(string Code, string Message);
 
 /// <param name="IdentityKey">Stable per element; used to detect "hovered element changed".</param>
 public sealed record LocatedNode(NodeSummary Node, string IdentityKey);

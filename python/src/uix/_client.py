@@ -15,9 +15,9 @@ from types import TracebackType
 from typing import Any, Protocol, Self
 
 from . import _autostart, _discovery, waiting
-from ._actions import ActionMethods
 from ._generated.methods import NOTIFICATIONS, PROTOCOL_VERSION
 from ._generated.protocol import HelloResult, NodeSummary
+from ._pages import PageMethods
 from ._pipe import PipeTransport, open_pipe
 from .errors import (
     ConnectionLostError,
@@ -61,7 +61,7 @@ class _Pending:
         self.error: UixError | None = None
 
 
-class Client(ActionMethods):
+class Client(PageMethods):
     """One persistent connection to the Uix daemon.
 
     Create it with ``Client.connect()`` (alias ``uix.connect()``), ideally as a context manager. Every protocol method
@@ -74,6 +74,10 @@ class Client(ActionMethods):
     any): ``click``, ``type_text``, ``send_keys``, ``invoke``, ``select`` and ``focus`` take the target as ``"e:42"`` or
     a selector (see ``uix._actions.ActionMethods``). Unlike the per-call ``timeout`` of the generated methods, their
     ``timeout`` is how long the daemon waits for an actionable target; the client-side deadline is that plus 5 s.
+
+    Pages (SPEC-PHASE5 §5, read-only): ``snapshot(target)`` – compact text of a subtree with ``e:N`` ids on the
+    interactive elements – and ``annotated_screenshot(target)`` – a PNG whose mark ``N`` is ``e:N`` (see
+    ``uix._pages.PageMethods``).
     """
 
     def __init__(self, handle: int, pipe_name: str, *, daemon_started: bool = False) -> None:

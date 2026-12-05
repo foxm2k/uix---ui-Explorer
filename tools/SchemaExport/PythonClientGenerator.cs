@@ -54,6 +54,40 @@ public static class PythonClientGenerator
             "    \"\"\"The PNG image (``data`` decoded from base64).\"\"\"",
             "    return base64.b64decode(self.data)",
         ],
+        ["AnnotatedScreenshotResult"] = Lines(""""
+            def png_bytes(self) -> bytes:
+                """The PNG image with the marks (``data`` decoded from base64)."""
+                return base64.b64decode(self.data)
+
+            def legend(self) -> str:
+                """One line per mark, ``42 → e:42 button "Speichern"`` (the same text as the CLI and the MCP tool)."""
+                lines = [mark.legend_line() for mark in self.marks] or ["(no visible interactive elements to mark)"]
+                if self.truncated:
+                    lines.append("… more interactive elements than marks; raise max_marks or take a screenshot of a smaller element")
+                return "\n".join(lines)
+            """"),
+
+        // The name escaped like Uix.Client.ScreenshotLegend: quotes, backslashes and control/line separators cannot break the line.
+        ["ScreenshotMark"] = Lines(""""
+            def legend_line(self) -> str:
+                """``42 → e:42 button "Speichern"`` (tech prefix unless uia; the name escaped to one line)."""
+                # Like the C# legend, per UTF-16 unit: only BMP characters have a category there (astral ones are surrogates).
+                def category(c: str) -> str:
+                    return unicodedata.category(c) if ord(c) < 0x10000 else "Co"
+
+                def token(value: str) -> str:
+                    # Roles/techs are open strings (CDP: tag names): nothing that could start a line, a quote or a fake mark.
+                    breakers = ("Cc", "Cf", "Zs", "Zl", "Zp")
+                    return "".join("_" if c in '"\\' or category(c) in breakers else c for c in value) or "_"
+
+                role = token(self.role) if self.tech.lower() == "uia" else f"{token(self.tech)}:{token(self.role)}"
+                if not self.name:
+                    return f"{self.label} → {self.element_id} {role}"
+                escapes = {'"': '\\"', "\\": "\\\\", "\n": "\\n", "\r": "\\r", "\t": "\\t"}
+                hidden = ("Cc", "Cf", "Zl", "Zp")
+                name = "".join(escapes.get(c) or (f"\\u{ord(c):04x}" if category(c) in hidden else c) for c in self.name)
+                return f'{self.label} → {self.element_id} {role} "{name}"'
+            """"),
 
         // Invariant 19: the typed text never shows up in a repr (tracebacks, logs, debuggers) – only its length.
         ["TypeParams"] =
@@ -65,6 +99,8 @@ public static class PythonClientGenerator
             "    return f\"TypeParams(text=<redacted {length} chars>, {fields})\"",
         ],
     };
+
+    private static string[] Lines(string text) => text.ReplaceLineEndings("\n").Split('\n');
 
     /// <summary>Hash of the schema files as written in the header of every generated file.</summary>
     public static string SchemaHash(string typesJson, string methodsJson) =>
@@ -102,6 +138,7 @@ public static class PythonClientGenerator
         w.Line("from __future__ import annotations");
         w.Line();
         w.Line("import base64");
+        w.Line("import unicodedata");
         w.Line("from collections.abc import Mapping");
         w.Line("from dataclasses import dataclass");
         w.Line("from enum import StrEnum");
@@ -225,7 +262,7 @@ public static class PythonClientGenerator
             w.Line();
             foreach (var line in extension)
             {
-                w.Line("    " + line);
+                w.Line(line.Length == 0 ? "" : "    " + line);
             }
         }
     }

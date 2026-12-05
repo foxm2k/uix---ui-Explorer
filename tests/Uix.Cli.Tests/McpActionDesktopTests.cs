@@ -41,13 +41,13 @@ public sealed class McpActionDesktopTests : IDisposable
         await using (var readOnlyMcp = McpProcess.Start("--pipe", daemon.Pipe))
         {
             await readOnlyMcp.Client.InitializeAsync(Ct);
-            Assert.Equal(12, (await readOnlyMcp.Client.ListToolsAsync(Ct)).Length);
+            Assert.Equal(14, (await readOnlyMcp.Client.ListToolsAsync(Ct)).Length);
         }
 
         await using var mcp = McpProcess.Start("--pipe", daemon.Pipe, "--allow-actions", "--allow-process", "Uix.TestApp.Wpf.exe", "--verbose");
         var client = mcp.Client;
         await client.InitializeAsync(Ct);
-        Assert.Equal(18, (await client.ListToolsAsync(Ct)).Length);
+        Assert.Equal(20, (await client.ListToolsAsync(Ct)).Length);
 
         var click = await client.CallToolAsync("uix_click", new JsonObject { ["selector"] = Wpf + "button[aid=\"InvokeButton\"]" }, ct: Ct);
         Assert.False(click.IsError, click.Text);

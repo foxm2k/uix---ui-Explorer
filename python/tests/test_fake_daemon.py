@@ -98,6 +98,33 @@ class FakeDaemonTests(unittest.TestCase):
         # Padding 2 on every side, clipped at the left edge of the (fake) virtual screen.
         self.assertEqual(shot.rect, uix.Rect(x=0, y=98, width=82, height=104))
 
+    def test_snapshot_by_id_selector_and_summary(self) -> None:
+        snapshot = self.client.snapshot("e:2")
+        self.assertEqual(snapshot.text.splitlines()[0], 'window "Fake App" e:2 fake.exe')
+        self.assertTrue(snapshot.text.splitlines()[1].startswith('  button "Element 0'))
+        self.assertEqual([n.element_id for n in snapshot.nodes], ["e:2", "e:100", "e:101", "e:102", "e:103", "e:104"])
+        self.assertFalse(snapshot.truncated)
+        by_selector = self.client.snapshot(WINDOW, max_nodes=2)
+        self.assertTrue(by_selector.truncated)
+        self.assertIn("call again with elementId=e:101", by_selector.text)
+        button = self.client.selector_validate(WINDOW + " >> button", max_results=1).matches[0]
+        self.assertTrue(self.client.snapshot(button).text.startswith('button "Element 0'))
+        with self.assertRaises(uix.InvalidParamsError) as many:
+            self.client.snapshot(WINDOW + " >> button")
+        self.assertIn("matches 5 elements", str(many.exception))
+
+    def test_annotated_screenshot_with_legend(self) -> None:
+        shot = self.client.annotated_screenshot("e:2", max_dimension=200, max_marks=3)
+        png = shot.png_bytes()
+        self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual((shot.width, shot.height), (200, 150))
+        self.assertEqual([m.label for m in shot.marks], [100, 101, 102])
+        self.assertTrue(shot.truncated)
+        self.assertEqual(shot.marks[1].image_rect, uix.Rect(x=0, y=25, width=20, height=25))
+        lines = shot.legend().splitlines()
+        self.assertTrue(lines[0].startswith('100 → e:100 button "Element 0'))
+        self.assertIn("raise max_marks", lines[-1])
+
     def test_selectors_fuzzy_and_spatial(self) -> None:
         fuzzy = self.client.selector_validate(f'{WINDOW} >> button[name~="Elemnt 3"]')
         self.assertEqual([m.name for m in fuzzy.matches], ["Element 3"])
@@ -236,7 +263,8 @@ class FakeDaemonTests(unittest.TestCase):
         inbox = self.client.notifications()
         result = self.client.tree_watch(add=["e:2", "e:404"])
         self.assertEqual(result.watched, 1)
-        self.assertEqual(result.rejected, (uix.WatchRejection(element_id="e:404", reason=uix.WatchRejectionReason.STALE),))
+        stale = uix.WatchRejection(element_id="e:404", reason=uix.WatchRejectionReason.STALE)
+        self.assertEqual(result.rejected, (stale,))
         set_children(self.client, 7)  # the fake tree has no events: the daemon's 1-Hz poll finds the change
         note = inbox.get(timeout=5)
         self.assertEqual(note.method, "tree.changed")

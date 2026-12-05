@@ -15,6 +15,7 @@ root.Subcommands.Add(SelectorCommands.Validate());
 root.Subcommands.Add(SelectorCommands.Highlight());
 root.Subcommands.Add(SelectorCommands.Generate());
 root.Subcommands.Add(ScreenshotCommand.Create());
+root.Subcommands.Add(SnapshotCommand.Create());
 foreach (var action in ActionCommands.All())
 {
     root.Subcommands.Add(action);

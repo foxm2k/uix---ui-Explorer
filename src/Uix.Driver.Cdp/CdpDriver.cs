@@ -25,7 +25,7 @@ public enum CdpPropertyKind
 /// Failures: page or browser gone → <see cref="ElementStaleException"/>; a command over 2 s → <see cref="TimeoutException"/> for
 /// that page only; in searches, unreachable content becomes a <c>PartialResult</c> (<see cref="FindResult.Skipped"/>).
 /// </summary>
-public sealed class CdpDriver : IDriver, IAsyncDisposable
+public sealed partial class CdpDriver : IDriver, IAsyncDisposable
 {
     public const string TechName = "cdp";
 

@@ -14,6 +14,10 @@ internal static class CliOutput
     public const int ExitError = 1;
     public const int ExitInterrupted = 130;
 
+    /// <summary><c>--pipe</c> of read-only commands: a private daemon (<c>uix daemon --pipe NAME</c>), never auto-started.</summary>
+    public static Option<string?> PipeOption() =>
+        new("--pipe") { Description = "Private pipe of a daemon started with 'uix daemon --pipe NAME' (no auto-start)." };
+
     public static Option<bool> JsonOption() =>
         new("--json") { Description = "Machine-readable output: one compact JSON object per line (NDJSON)." };
 
@@ -89,11 +93,12 @@ internal static class CliOutput
     public static string Describe(UixRpcException ex) => $"{ErrorName(ex.Code)}: {ex.Message}";
 
     /// <summary>Connects, runs <paramref name="body"/> and turns the usual failures into a message and exit code 1.</summary>
-    public static async Task<int> RunAsync(string command, Func<UixClient, CancellationToken, Task<int>> body, CancellationToken cancellationToken)
+    /// <param name="pipe">Private pipe (<c>--pipe</c>, no auto-start); <c>null</c> = the session's daemon, started if needed.</param>
+    public static async Task<int> RunAsync(string command, Func<UixClient, CancellationToken, Task<int>> body, CancellationToken cancellationToken, string? pipe = null)
     {
         try
         {
-            await using var client = await ClientFactory.ConnectAsync(command, autoStart: true, cancellationToken);
+            await using var client = await ClientFactory.ConnectAsync(command, autoStart: true, cancellationToken, pipe);
             return await body(client, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
