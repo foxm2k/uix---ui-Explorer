@@ -394,7 +394,8 @@ Uix.TestApp.Wpf, Uix.TestApp.WinForms, Notepad, Rechner (UWP), Datei-Explorer, E
   Auto-Waiting und Default-Deny-Sicherheitsmodell (S19–S23)
 - **Phase 5 (umgesetzt, verbindlich spezifiziert in `docs/SPEC-PHASE5.md`; Übernahme in dieses Dokument in S31):** UIA-Events und Live-Refresh (S24), lokaler OCR-Treiber `ocr::`
   (S25), LLM-Snapshot und Set-of-Mark-Screenshot (S26), Aktions-Recorder mit Code-Export (S27)
-- **Phase 6 (später):** Chrome-/Edge-Extension (Manifest V3 + Native Messaging) und SAP GUI Scripting (`sap::`) (S28–S30)
+- **Phase 6 (geplant, verbindlich spezifiziert in `docs/SPEC-PHASE6.md`):** Chrome-/Edge-Extension (Manifest V3 + Native Messaging) als
+  Treiber `web::` (S28, S29a, S29b) und SAP GUI Scripting `sap::` (S30)
 - **Abschluss (S31, später):** Übernahme von `docs/SPEC-PHASE2..6.md` in dieses Dokument, Open-Source-`README.md`, Befunde aus dem
   manuellen Gesamt-Endtest
 

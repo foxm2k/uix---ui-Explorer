@@ -1,6 +1,6 @@
 # Architektur – Uix
-Status: v2.1 · 2026-12-05 · Phase 2, 3, 4 (S19–S23) und 5 (S24–S27) automatisiert umgesetzt, offen ist der gesammelte manuelle
-Endtest (Phase 1–5) · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`, `docs/SPEC-PHASE3.md`, `docs/SPEC-PHASE4.md` und `docs/SPEC-PHASE5.md`
+Status: v2.2 · 2026-12-05 · Phase 2, 3, 4 (S19–S23) und 5 (S24–S27) automatisiert umgesetzt, offen ist der gesammelte manuelle
+Endtest (Phase 1–5); Phase 6 (S28–S30) geplant · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md` … `docs/SPEC-PHASE6.md`
 (das *Was*) um das *Wie*
 
 ## 1. Überblick
@@ -19,6 +19,7 @@ Endtest (Phase 1–5) · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`, `docs/SPEC-P
                   │   uia → FlaUI UIA3/UIA2 (Host)                 │ ← UIA-Worker-Pool (pro Prozess)
                   │   cdp · msaa · java (Fremdtreiber, ab S15–S17) │ ← eigene Thread-Modelle (§6.4)
                   │   ocr (Opt-in, ab S25)                         │ ← OCR-Worker (§6.4)
+                  │   web (Extension, ab S28) · sap (ab S30)       │ ← Web-Bridge §6.8, SAP-STA-Lane (§6.4)
                   │  Tree-Events (ab S24) · Recorder (ab S27)      │ ← Event-Pipeline §6.6, Recorder §6.7
                   │  Platform: Overlay · LL-Hooks · DPI            │ ← Win32-UI-Thread
                   └────────────────────────────────────────────────┘
@@ -106,6 +107,13 @@ Wurzelauflösung) mit der Erfassung im Router (`RoutedElementService.Snapshot.cs
 `CdpDriver.Snapshot.cs`, sonst `IInspectionDriver.GetSubtreeAsync`), Set-of-Mark-Rendering mit eigener Bitmap-Ziffernschrift in
 `Uix.Platform.Windows/Imaging` (`DigitFont`, `SetOfMarkRenderer`), Legende in `Uix.Client/ScreenshotLegend`. **Ab S27:** `Uix.Daemon/Recorder` (Sitzung, Bündelung, Zielauflösung), Recorder-Hooks in
 `Uix.Platform.Windows/Input`, zustandsloser Code-Export in `Uix.Core/Codegen`.
+
+**Ab S28 (Phase 6, `docs/SPEC-PHASE6.md`, §17):** `Uix.NativeHost` (net10.0-windows, nur `Protocol`: Native-Messaging-Framing ↔
+Web-Bridge-Pipe), `Uix.Protocol/Bridge` (interne Bridge-DTOs, `bridgeVersion`), `Uix.Driver.Web` (net10.0-windows, nur `Core` +
+`Platform.Windows`; DOM-Modell, Vokabular und Geometrie wie CDP), im Daemon die Web-Bridge (Pipe `….web`, Sitzungen) und
+`Windows/WebInspectionDriver`, Verwaltung `uix ext` in `Uix.Cli` (Registry über ein übergebenes Wurzelhandle), Extension
+`src/browser-extension` (Vite + TypeScript, MV3). **Ab S30:** `Uix.Driver.Sap` (`ISapGuiApi`, rohes `IDispatch`, STA-Lane) und die
+Test-COM-App `Uix.TestApp.SapFake`.
 
 **Abhängigkeitsrichtung:** `Core` ← `Driver.Uia` ← `Daemon`; `Driver.Uia` → `Platform.Windows` (Prozessnamen, Geometrie) und
 `Daemon` → `Platform.Windows` (Overlay, Hooks); `Protocol` wird von `Daemon` und `Client` genutzt.
@@ -383,7 +391,7 @@ mit derselben Hash-Kopfzeile; `--check` und `PythonClientContractTests` decken a
                                         │ ClaimCache: HWND → Claims der Fremdtreiber (primary/supplement, Stitching ja/nein)
                                         │ IWindowProbe (Platform): WindowFromPoint, Fenster-Vorfahren, Klasse, PID, IsWindow
                                         ├─► IInspectionDriver "uia"  (UiaInspectionDriver; UiaElementService = Router mit UIA als Host)
-                                        └─► IInspectionDriver "cdp" | "msaa" | "java" | Fakes (Tests)
+                                        └─► IInspectionDriver "cdp" | "msaa" | "java" | "ocr" | "web" (S28) | "sap" (S30) | Fakes
 ```
 - `IInspectionDriver` (Daemon) adaptiert einen Treiber für Baum, Properties, Hit-Test und Registrierung: Wurzel, Kinder, Pfad ab der
   Treiber-Wurzel, `Describe`, `Properties`, `FromPoint`, Selektor-Knoten (`INode`) ↔ Handle, sowie für Fremdtreiber `ClaimAsync(window)`
@@ -408,6 +416,8 @@ mit derselben Hash-Kopfzeile; `--check` und `PythonClientContractTests` decken a
 | Java (S17) | Pump-Thread (`Win32UiThread` „Uix.JabPump“) nur für `Windows_run` und Nachrichten; **ein** Aufruf-Thread („Uix.JabCalls“) mit Job-Queue für alle anderen Aufrufe und alle Freigaben (die DLL serialisiert ohnehin global, §14.3) | Watchdog: ein nativer Aufruf > 1 s macht die Bridge „busy“ – wartende und neue Java-Aufrufe schlagen sofort mit `Timeout` fehl, bis er zurückkehrt; Aufruf-Limits 5 s (Suchen 15 s, Hit-Test 1 s) | `JavaHandle` → kanonisches `JavaObject` (`JOBJECT64` + `vmID`) der `JavaObjectTable`; Registry pinnt per `Retain`/`Release`, freigegeben wird nur auf dem Aufruf-Thread zwischen zwei Jobs (§14.6) |
 
 | UIA-Events (S24) | Registrieren/Abmelden auf der Lane des Zielprozesses; Callbacks kommen auf UIA-eigenen Threads und schreiben nur in einen Channel; Auswertung (Diff) wieder auf der Lane | Watchdog der Lane; Lanes mit Handlern sind `keepAlive`; Storm-Modus meldet die Handler eines Fensters ab | – |
+| Web (S28) | async I/O über die Web-Bridge (eine Verbindung pro Sitzung = Native-Host-Prozess); kein eigener Thread, kein Aufruf in die Ziel-App außer Fenster-/UIA-Geometrie für den Viewport-Ursprung | Frist 2 s pro Bridge-Kommando (Hit-Test 250 ms); eine abgelaufene Seite gilt als hängend und schlägt sofort fehl, bis sie antwortet – nur dieser Tab | `WebHandle(session, tabId, frameId, documentId, nodeIndex)` – reine Daten; die Element-Tabelle liegt im Content-Script |
+| SAP (S30) | `WorkerPool<SapContext>` mit STA-Lane pro SAP-Prozess und Message-Pump; vor jedem Aufruf `WM_NULL`-Probe und `session.Busy` | Watchdog (5 s, Suchen 15 s, Hit-Test 1 s), busy → sofort `Timeout` | `SapHandle` (Sitzungspfad, `id`, Program/Dynpro) mit optional gebundener `IDispatch`-Referenz, Freigabe nur auf der Lane |
 | OCR (S25) | ein OCR-Worker (höchstens ein Lauf gleichzeitig), Aufnahme per `ScreenCapture` auf einem PerMonitorV2-Thread; kein Aufruf in die Ziel-App (nur `WindowFromPoint` für die Sichtbarkeit) | Frist 5 s pro Lauf | `OcrHandle` (Host-Identität, Rechteck, Text) – reine Daten |
 
 Kein Treiber ruft auf dem Win32-UI-Thread (Overlay, Hooks) oder in einem RPC-Handler direkt in eine Ziel-App.
@@ -464,6 +474,18 @@ Details und Probe-Ergebnisse: §16.
                   └─ ● REC-Overlay (WS_DISABLED, WDA_EXCLUDEFROMCAPTURE); Verbindungsende → sofort Hooks aus
  code.export ──► Uix.Core/Codegen (zustandslos): Python · C# · PowerShell-CLI
 ```
+
+### 6.8 Web-Bridge (ab S28, SPEC-PHASE6 §3–§7)
+```
+ Content-Script (isolierte Welt, pro Frame) ⇄ Service Worker ⇄ connectNative("uix.bridge")
+   ⇄ Uix.NativeHost (4-Byte-Längenpräfix ↔ NDJSON, Origin-Pinning, Stücke ≤ 8 MB, Daemon → Browser ≤ 1 MB)
+   ⇄ \\.\pipe\uix.v1.<sessionId>.web  (nur Bridge-Methoden, CurrentUserOnly)
+   ⇄ Web-Bridge im Daemon (Sitzungen: browserPid, Profil, Extension) ⇄ WebDriver (Uix.Driver.Web) ⇄ RoutedElementService
+```
+- Der Daemon ruft (`tabs.*`, `dom.*`, ab S29a `act.*`), die Extension antwortet; die Bridge kennt keine Client-Methoden.
+- Viewport-Ursprung und Tab-Zuordnung kommen aus dem Daemon (Render-Widget, UIA-Dokument), Rechtecke in CSS-Pixeln aus der Extension.
+- Claims: `web` beansprucht Chromium-Fenster eines Browser-Prozesses mit Sitzung (`supplement`); stitchen darf pro Fenster nur einer
+  von `cdp` und `web` (Reihenfolge `java → cdp → web`).
 
 ## 7. Picker-Ablauf
 
@@ -549,6 +571,10 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S25 OCR-Treiber** | `Uix.Driver.Ocr` mit WinRT-ABI-Interop, `IOcrEngine`/`FakeOcrEngine`, Attach an UIA-Elemente mit Rechteck, `region/line/word`, Cache, Kacheln, Sichtbarkeit, Generator-Profil, Hardware-Aktionen, `guarded` RDP/VM-Clients; Canvas-Fläche in der TestApp | Fake-Tests, IID-Contract-Test, Desktop gegen die Canvas-Fläche, `Category=Input`-Klick; AK-O1…O5 |
 | ✅ | **S26 LLM-Snapshot & Set-of-Mark** | `page.snapshot`, `page.annotatedScreenshot`, interaktive Rollen pro Treiber, Verdichtung, Textformat, Ziffernschrift, CLI `uix snapshot`/`screenshot --annotate`, Python, MCP-Tools 13/14 mit Phase-5-Baseline | Core-/Daemon-Tests, Pixeltests, MCP-Snapshot- und Präfix-Test, Desktop multi-tech; AK-V1…V4 |
 | ✅ | **S27 Recorder & Code-Export** | `recorder.*`, `code.export`, Recorder-Hooks, Bündelung, Zielauflösung, Datenschutz, `● REC`, `Uix.Core/Codegen` (Python/C#/PowerShell), ergonomische Überladungen in `Uix.Client`, Recorder-Ansicht im Inspector; Probe P-R1 vorab | Fake-Hooks, Codegen-Snapshots + Ausführung, Inspector, `Category=Input` mit markierter Eingabe; AK-R1…R5, AK-T4 |
+| ⬜ | **S28 Browser-Extension lesend (Phase 6)** | `Uix.NativeHost` (+ `uix native-host`), `uix ext install/uninstall/status` (HKCU, App-Hive-Tests), Bridge-DTOs + `SchemaExport`, MV3-Extension `src/browser-extension` (Service Worker, Content-Scripts, Shadow-DOM, Frames/OOPIF, Popup, Test-Build), `Uix.Driver.Web` + Web-Bridge + Claims/Stitching, Koordinaten, `driverStatus`; Probes P-W1…P-W5 vorab | Host-Fuzzing, App-Hive, Vitest, Playwright-Chromium mit Test-Bridge gegen die Web-TestApp, CDP/UIA als Vergleich; AK-W1…W5 |
+| ⬜ | **S29a `web::`-Aktionen** | `act.*` in der Extension, `WebActionableDriver`/`WebActionExecutor`, `allowedOrigins` Pflicht, `SyntheticEvents`, Hardware-`sendKeys` | Fake-Extension (Read-only-Beweis), Chromium-Desktop, `Category=Input`; AK-W6 |
+| ⬜ | **S29b `web::`-Integration** | Snapshot/Set-of-Mark, Recorder (`preferTech: "web"`), Inspector, CLI, Python, MCP-Baseline | Daemon-/Desktop-/Inspector-/MCP-Tests; AK-W7 |
+| ⬜ | **S30 SAP GUI Scripting** (ggf. S30a/S30b) | `Uix.Driver.Sap` (`ISapGuiApi`, rohes `IDispatch`, ROT, STA-Lane), Vokabular, Grids, Generator, Diagnosen, Aktionen hinter dem Guard (`guarded`, OK-Code-Flag); `Uix.TestApp.SapFake`; Probe P-S1 vorab | `FakeSapGuiApi`, Test-COM-App über die ROT, manueller Prüfplan; AK-S1…S5 |
 
 ### Plan Phase 2 (Stand 2026-11-29)
 - **Was:** `docs/SPEC-PHASE2.md` (verbindlich). Reihenfolge S10 → S11 → S12a → S12b → S13; das Python-Paket kommt zuletzt, damit die
@@ -581,6 +607,15 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   explizit (`ocr::`, `tech: "ocr"`). Recorder nur Aufnahme + Code-Export, Text aus dem Feldwert, nie in Logs. MCP: 14 Lese-Tools, die
   ersten 12 byte-gleich zu Phase 3; kein Recorder/Watch über MCP. Lokal ist nur die OCR-Sprache `de-DE` installiert (Tests mit
   lateinischer Schrift, ohne Sprache übersprungen).
+
+### Plan Phase 6 (Stand 2026-12-05)
+- **Was:** `docs/SPEC-PHASE6.md` (verbindlich, Entscheidungen E1–E12 mit dem User abgestimmt). Reihenfolge S28 → S29a → S29b → S30
+  (ggf. S30a/S30b); vor S28 die Wegwerf-Probes P-W1…P-W5, vor S30 P-S1 (Ergebnisse §17.1). Stopp-Regel: Kippt eine Probe eine
+  Kernentscheidung (Laden der Extension, Koordinaten, Reconnect, Framing), erst Rücksprache mit dem User.
+- **Leitplanken:** `protocolVersion` 1, keine neue Client-Methode; Bridge intern mit eigener Version und eigener Pipe. MCP-Baseline
+  unverändert. Registry nur über `uix ext install` (HKCU), Tests im App-Hive (`RegLoadAppKey`), echte HKCU-Schreibvorgänge nur opt-in
+  (`UIX_TEST_REGISTRY=1`). Test-Browser ist Playwright-Chromium (Skip ohne). Neue Dev-Abhängigkeit nur `@types/chrome` (MIT). SAP
+  clean-room ohne SAP-Binaries, nur explizit, `guarded`.
 
 ### Übergabe (Stand nach S27 · Phase 5 automatisiert fertig · 2026-12-05)
 - **Stand:** S24–S27 sind fertig (SPEC-PHASE5 §11 „automatisiert erfüllt“). S27 (Aktions-Recorder mit Code-Export, SPEC-PHASE5 §6,
@@ -2476,3 +2511,7 @@ P/Invokes und FlaUI 5 im Scratchpad, gegen das Aktionsfenster der WPF-TestApp; d
   `RecorderExportDesktopTests` (AK-R4: Python, C# per temporärem Projekt, PowerShell gegen einen privaten Aktions-Daemon mit
   `--no-hardware --allow-sensitive-input`; gleiches Action-Log, Textwert = feindlicher String), Python `test_fake_daemon`, Vitest
   `recorderStore.test.ts`/`recorderViews.test.tsx`, `InspectorDesktopTests.Recorder_records_steps_live_and_exports_code` (AK-R5).
+
+## 17. Phase 6 (Browser-Extension `web::`, SAP `sap::`; ab S28)
+### 17.1 Ergebnisse der Probes (P-W1…P-W5 vor S28, P-S1 vor S30; Wegwerf-Code im Scratchpad, danach gelöscht)
+- (folgt)
