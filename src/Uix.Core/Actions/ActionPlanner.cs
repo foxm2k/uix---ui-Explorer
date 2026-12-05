@@ -28,7 +28,8 @@ public static class ActionPlanner
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(state);
         var semantic = state.SemanticMethod is { } method ? new ActionPlan(ActionMode.Semantic, method) { MayBlock = state.SemanticMayBlock } : null;
-        var hardware = state.HardwarePossible && HardwareMethod(request.Kind) is { } hw ? new ActionPlan(ActionMode.Hardware, hw) : null;
+        var hardwareMethod = HardwareMethod(request.Kind, state);
+        var hardware = state.HardwarePossible && hardwareMethod is { } hw ? new ActionPlan(ActionMode.Hardware, hw) : null;
         var action = Name(request.Kind);
         switch (request.Mode)
         {
@@ -45,8 +46,13 @@ public static class ActionPlanner
                         : $"This {action} has no semantic equivalent on this element.{Detail(state)}");
 
             case ActionMode.Hardware:
-                if (HardwareMethod(request.Kind) is null)
+                if (hardwareMethod is null)
                 {
+                    if (state.NoSemanticActions)
+                    {
+                        return PlanOutcome.Fail(PlanFailureReason.NoSemanticEquivalent, $"This {action} has neither a semantic nor a hardware path on this element.{Detail(state)}");
+                    }
+
                     return PlanOutcome.Fail(PlanFailureReason.Unsupported, $"{action} has no hardware mode.");
                 }
 
@@ -57,7 +63,9 @@ public static class ActionPlanner
 
                 return hardware is not null
                     ? new PlanOutcome(hardware)
-                    : PlanOutcome.Fail(PlanFailureReason.Unsupported, $"This {action} cannot be done with hardware input on this element.{Detail(state)}");
+                    : PlanOutcome.Fail(
+                        state.NoSemanticActions ? PlanFailureReason.NoSemanticEquivalent : PlanFailureReason.Unsupported,
+                        $"This {action} cannot be done with hardware input on this element.{Detail(state)}");
 
             default:
                 var semanticOk = semantic is not null && semanticAllowed;
@@ -81,8 +89,20 @@ public static class ActionPlanner
                         $"This {action} needs {possible} mode on this element, which the daemon's policy does not allow.");
                 }
 
-                return PlanOutcome.Fail(PlanFailureReason.Unsupported, $"This {action} is not supported on this element.{Detail(state)}");
+                return state.NoSemanticActions
+                    ? PlanOutcome.Fail(PlanFailureReason.NoSemanticEquivalent, $"This {action} has no semantic equivalent on this element and no hardware path.{Detail(state)}")
+                    : PlanOutcome.Fail(PlanFailureReason.Unsupported, $"This {action} is not supported on this element.{Detail(state)}");
         }
+    }
+
+    /// <summary>
+    /// The hardware implementation of an action on an element: <see cref="HardwareMethod(ActionKind)"/>, plus <c>focus</c> as a click
+    /// where the driver allows it (<see cref="ActionTargetState.FocusByClick"/>).
+    /// </summary>
+    public static string? HardwareMethod(ActionKind kind, ActionTargetState state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        return HardwareMethod(kind) ?? (kind == ActionKind.Focus && state.FocusByClick ? "sendInput.click" : null);
     }
 
     /// <summary>The hardware implementation of an action, or <c>null</c> if it has none (<c>invoke</c>, <c>focus</c>).</summary>
@@ -128,15 +148,15 @@ public static class ActionabilityRules
     /// </summary>
     public static bool RequiresVisible(ActionKind kind, ActionPlan plan, bool semanticTargetsPoint = false) =>
         kind is ActionKind.Click or ActionKind.Type or ActionKind.SendKeys ||
-        (kind == ActionKind.Select && plan.Mode == ActionMode.Hardware) ||
+        (kind is ActionKind.Select or ActionKind.Focus && plan.Mode == ActionMode.Hardware) ||
         (kind == ActionKind.Invoke && plan.Mode == ActionMode.Semantic && semanticTargetsPoint);
 
     public static bool RequiresStable(ActionKind kind, ActionPlan plan) =>
-        plan.Mode == ActionMode.Hardware && kind is ActionKind.Click or ActionKind.Type or ActionKind.SendKeys or ActionKind.Select;
+        plan.Mode == ActionMode.Hardware && kind is ActionKind.Click or ActionKind.Type or ActionKind.SendKeys or ActionKind.Select or ActionKind.Focus;
 
     /// <summary>Hardware pointer paths, and semantic clicks/invokes that target a point (CDP <c>Input.*</c>), need a pointer that reaches the element.</summary>
     public static bool RequiresReceivesEvents(ActionKind kind, ActionPlan plan, bool semanticTargetsPoint) =>
-        (kind is ActionKind.Click or ActionKind.Select && plan.Mode == ActionMode.Hardware) ||
+        (kind is ActionKind.Click or ActionKind.Select or ActionKind.Focus && plan.Mode == ActionMode.Hardware) ||
         (kind is ActionKind.Click or ActionKind.Invoke && plan.Mode == ActionMode.Semantic && semanticTargetsPoint);
 
     /// <summary>Where a pointer action lands: the centre, or <paramref name="offset"/> from the top-left; <c>null</c> = offset outside.</summary>

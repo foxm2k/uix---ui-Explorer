@@ -155,6 +155,17 @@ public sealed record ActionTargetState
     /// <summary>A hardware path exists for this request on this element (e.g. not for <c>invoke</c>/<c>focus</c>).</summary>
     public bool HardwarePossible { get; init; }
 
+    /// <summary>
+    /// <c>focus</c> has a hardware path: a click into the element (SPEC-PHASE5 §4.6, OCR text, which has no semantic focus).
+    /// </summary>
+    public bool FocusByClick { get; init; }
+
+    /// <summary>
+    /// The driver has no semantic actions at all (OCR): a request without a hardware path fails with <c>noSemanticEquivalent</c>
+    /// in every mode, never with <c>unsupported</c> (SPEC-PHASE5 §4.6).
+    /// </summary>
+    public bool NoSemanticActions { get; init; }
+
     /// <summary>The element can be scrolled into view (an offscreen element is then not "not visible" yet).</summary>
     public bool CanScrollIntoView { get; init; }
 

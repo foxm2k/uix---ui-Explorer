@@ -77,7 +77,8 @@ public static class CrossTech
     /// <summary>
     /// The root the evaluation starts from and the element's chain below it (top-level → element, SPEC-PHASE3 §5.1). For a
     /// host element that is its driver path without the root. For a foreign element it is the host path down to the attach
-    /// point (the host element of the entry root's window) followed by the foreign path without driver root and entry root.
+    /// point (the host element of the entry root's window, or its <see cref="INode.AttachHost"/>) followed by the foreign path without
+    /// driver root and entry root.
     /// </summary>
     /// <exception cref="UnaddressableElementException">The root itself, a foreign driver root or entry root, or no attach point.</exception>
     public static async Task<(INode Root, IReadOnlyList<INode> Chain)> GetChainAsync(INode node, DriverRegistry drivers, CancellationToken cancellationToken)
@@ -108,7 +109,7 @@ public static class CrossTech
         }
 
         var host = drivers.Default;
-        var attach = await host.FromNativeWindowAsync(path[1].NativeWindow, cancellationToken).ConfigureAwait(false)
+        var attach = path[1].AttachHost ?? await host.FromNativeWindowAsync(path[1].NativeWindow, cancellationToken).ConfigureAwait(false)
             ?? throw new UnaddressableElementException($"The {host.Tech} element that hosts this {driver.Tech} content was not found (window closed?).");
         var hostPath = await host.GetPathAsync(attach, cancellationToken).ConfigureAwait(false);
         if (hostPath.Count < 2)

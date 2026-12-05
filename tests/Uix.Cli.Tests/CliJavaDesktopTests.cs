@@ -80,7 +80,7 @@ public sealed class CliJavaDesktopTests : IDisposable
 
         var status = Run("status");
         Assert.Equal(0, status.Exit);
-        Assert.Matches("drivers: uia(, cdp)?, msaa, java;", status.Out);
+        Assert.Matches("drivers: uia(, cdp)?, msaa, java(, ocr)?;", status.Out);
         Assert.Contains("java: ready – Java Access Bridge", status.Out, StringComparison.Ordinal);
         Assert.Contains("(running)", status.Out, StringComparison.Ordinal);
     }

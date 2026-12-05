@@ -1,0 +1,7 @@
+// WinRT activation and strings (S25, SPEC-PHASE5 §4.1): the OCR worker is a WinRT MTA thread
+RoInitialize
+RoUninitialize
+RoGetActivationFactory
+WindowsCreateString
+WindowsDeleteString
+WindowsGetStringRawBuffer

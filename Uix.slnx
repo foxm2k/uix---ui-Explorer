@@ -7,6 +7,7 @@
     <Project Path="src/Uix.Driver.Cdp/Uix.Driver.Cdp.csproj" />
     <Project Path="src/Uix.Driver.Java/Uix.Driver.Java.csproj" />
     <Project Path="src/Uix.Driver.Msaa/Uix.Driver.Msaa.csproj" />
+    <Project Path="src/Uix.Driver.Ocr/Uix.Driver.Ocr.csproj" />
     <Project Path="src/Uix.Driver.Uia/Uix.Driver.Uia.csproj" />
     <Project Path="src/Uix.Inspector/Uix.Inspector.csproj" />
     <Project Path="src/Uix.Mcp/Uix.Mcp.csproj" />
@@ -20,6 +21,7 @@
     <Project Path="tests/Uix.Driver.Cdp.Tests/Uix.Driver.Cdp.Tests.csproj" />
     <Project Path="tests/Uix.Driver.Java.Tests/Uix.Driver.Java.Tests.csproj" />
     <Project Path="tests/Uix.Driver.Msaa.Tests/Uix.Driver.Msaa.Tests.csproj" />
+    <Project Path="tests/Uix.Driver.Ocr.Tests/Uix.Driver.Ocr.Tests.csproj" />
     <Project Path="tests/Uix.Driver.Uia.Tests/Uix.Driver.Uia.Tests.csproj" />
     <Project Path="tests/Uix.Inspector.Tests/Uix.Inspector.Tests.csproj" />
     <Project Path="tests/Uix.Mcp.Tests/Uix.Mcp.Tests.csproj" />

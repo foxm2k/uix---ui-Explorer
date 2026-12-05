@@ -115,6 +115,7 @@ export const KNOWN_TECHS: readonly { tech: string; title: string }[] = [
   { tech: 'cdp', title: 'Chromium DevTools Protocol: DOM of Edge/Chrome/WebView2 pages (browser started with a remote debugging port)' },
   { tech: 'msaa', title: 'MSAA / IAccessible2: classic Win32 and IA2 applications' },
   { tech: 'java', title: 'Java Access Bridge: Swing/AWT windows' },
+  { tech: 'ocr', title: 'Local text recognition (Windows.Media.Ocr): words and lines on screen, only on request' },
 ];
 
 /** Tooltip for a tech badge. */

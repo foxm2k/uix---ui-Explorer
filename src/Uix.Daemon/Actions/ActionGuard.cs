@@ -59,6 +59,9 @@ public static class ProtectedProcesses
     [
         "WindowsTerminal.exe", "OpenConsole.exe", "conhost.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "wsl.exe", "bash.exe", "mintty.exe",
         "explorer.exe", "Taskmgr.exe", "regedit.exe", "mmc.exe", "ShellExperienceHost.exe", "StartMenuExperienceHost.exe", "SearchHost.exe",
+
+        // S25 (SPEC-PHASE5 §4.6): input into remote desktop and VM clients acts on another machine.
+        "mstsc.exe", "msrdc.exe", "vmconnect.exe",
     ];
 
     /// <summary>How many parents of a WebView2 process are followed to find an Inspector.</summary>

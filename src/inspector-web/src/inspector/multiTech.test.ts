@@ -110,6 +110,19 @@ describe('Inspect with … (S18)', () => {
     expect(old.workspace.inspectTechs(old.workspace.tree.selectedNode)).toEqual([]);
   });
 
+  it('offers OCR for UIA elements with a rectangle when the OCR driver is ready (S25), never for the desktop or foreign nodes', async () => {
+    const ocr = await setup({ ready: ['uia', 'cdp', 'msaa', 'ocr'], status: [...READY, { tech: 'ocr', state: 'ready', detail: 'language de-DE' }] });
+    await ocr.workspace.revealElement('e:41');
+    expect(ocr.workspace.inspectTechs(ocr.workspace.tree.selectedNode)).toEqual(['cdp', 'msaa', 'ocr']);
+    expect(ocr.workspace.inspectTechs(ocr.workspace.tree.node('e:1'))).toEqual([]); // desktop root
+    await ocr.workspace.revealElement('e:52');
+    expect(ocr.workspace.inspectTechs(ocr.workspace.tree.selectedNode)).toEqual([]);
+
+    const off = await setup({ status: [...READY, { tech: 'ocr', state: 'unavailable', detail: 'No OCR language' }] });
+    await off.workspace.revealElement('e:41');
+    expect(off.workspace.inspectTechs(off.workspace.tree.selectedNode)).toEqual(['cdp', 'msaa']);
+  });
+
   it('inspects the CDP element at the centre of a UIA element: revealed, selected, properties and a cross-tech selector', async () => {
     const { daemon, workspace } = await setup();
     await workspace.revealElement('e:41');

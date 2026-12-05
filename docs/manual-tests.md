@@ -764,3 +764,36 @@ Vorbereitung: `TestApp --live` (Fenster „Uix Live TestApp“; stdin-Befehle `a
   wieder an → Änderungen kommen wieder
 - [ ] S24-06 **Hover-Gefühl unter Sturm:** `storm 5000` in der TestApp, gleichzeitig „Pick“ und über andere Fenster hovern → Rahmen
   folgt flüssig wie ohne Sturm
+
+## S25 – OCR-Treiber `ocr::` (Phase 5)
+Automatisch abgesichert:
+- WinRT-ABI (`WinRtInterfaceContractTests`): IIDs, Vtable-Slots, Enum-Werte und Default-Interfaces gegen `WinMetadata`, parametrisierte
+  IIDs per UUID v5; echte Engine (`WinRtOcrEngineTests`): gerenderte Wörter mit Rechteck, 200 Läufe ohne Leck (WinRT-Referenzen,
+  `HSTRING`s), zu großes Bild.
+- Treiber gegen eine Fake-Engine (`OcrDriverTests`, `OcrPipelineTests`): Wörter/Zeilen mit Rechtecken, `~=`, Anker, Identität,
+  veraltet ab > 3 px, Verdeckung, Kacheln > 10000 px, Cache und Refresh-ahead, Hit-Test, Generator (`name~=`, Anker), Status ohne
+  Sprache/abgeschaltet, Worker-Frist, Konfiguration `drivers.ocr`, Aktionsplanung (nur Hardware-Klick/-Fokus; `type`/`select`/
+  `invoke`/`send-keys` → `noSemanticEquivalent`), Policy `techs: ["ocr"]`, `guarded` RDP/VM-Clients.
+- Router (`OcrRoutingTests`) und echter Desktop gegen die Canvas der WinForms-TestApp (`OcrDesktopTests`, `CliOcrDesktopTests`):
+  AK-O2 (Rechtecke ≤ 3 px bei 100 % und 150 %), AK-O3 (Baum, Hit-Test und Picker-Hover ohne `tech` erkennen nichts, Worker nicht
+  gestartet; mit `tech: "ocr"` Wort, Pfad und Pick mit `ocr::word[name~=…]`), AK-O5 (verdecktes Wort fehlt), AK-O4 als Dry Run;
+  echter Hardware-Klick nur mit `UIX_TEST_INPUT=1` (`CliHardwareInputTests.AK_O4_an_ocr_word_is_clicked_by_hardware`).
+
+Vorbereitung: `artifacts/bin/Uix.TestApp.WinForms/debug/Uix.TestApp.WinForms.exe --ocr` (Fenster „Uix OCR Canvas“; stdin
+`cover on|off`), dann `Inspector`; `uix status` zeigt `ocr: ready – language de-DE …`.
+
+- [ ] S25-01 **Inspect with ocr:** Im Baum den Pane `OcrCanvas` auswählen → Knopf „Inspect with ocr“ (Tooltip „Local text
+  recognition …“); Klick → Wort in der Mitte (`ocr · word · …`) erscheint unter `region`/`line` im Baum, ausgewählt, Properties `Text`,
+  `Line`, `Language`, `BoundingRectangle`; Selektor `… >> ocr::word[name~="…"]` im Editor, Validate = 1 Treffer
+- [ ] S25-02 **Picker mit OCR:** Treiberwahl „ocr“, Pick über die Canvas → Rahmen sitzt sichtbar genau um das Wort (auch bei 150 %
+  Anzeige-Skalierung und mit `--ocr-scale 1.5`); ohne Treiberwahl zeigt der Hover nur den Pane und fühlt sich so flüssig an wie vorher
+- [ ] S25-03 **Highlight:** `uix highlight "window[name=\"Uix OCR Canvas\"] >> ocr::word[name~=\"Wert\"]"` → beide „Wert“ markiert,
+  Rahmen exakt; mit `:right-of(ocr::word[name="Brutto"])` nur das rechte
+- [ ] S25-04 **Verdeckung live:** `cover on` → „Geheimtext“ ist im Inspector nach „Refresh“ nicht mehr unter der `region`, Validate
+  0 Treffer; `cover off` → wieder da
+- [ ] S25-05 **Ohne Sprache (optional, nur wenn eine zweite Maschine ohne OCR-Sprache verfügbar ist):** `uix status` → `ocr: unavailable`
+  mit Hinweis auf die Windows-Einstellungen, der Daemon läuft normal, `ocr::`-Selektoren melden den Treiber als nicht verfügbar
+- [ ] S25-06 **Hardware-Klick (AK-O4, mit Ankündigung):** privater Daemon `uix daemon --allow-actions --allow-process
+  Uix.TestApp.WinForms.exe --pipe uix.ocr.manual`, TestApp mit `--ocr --click-log %TEMP%\ocr-clicks.log`, dann `uix click
+  "window[name=\"Uix OCR Canvas\"] >> ocr::word[name~=\"Speichern\"]" --pipe uix.ocr.manual` → Flash, Cursor springt kurz und kehrt
+  zurück, im Log `click Speichern x,y`; `uix type … --pipe …` → Exit 2 `noSemanticEquivalent`

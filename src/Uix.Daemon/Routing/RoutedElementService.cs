@@ -191,10 +191,14 @@ public class RoutedElementService : IElementService
             return result;
         }
 
-        // Foreign: the host path to the attach point of the entry root (path[1]), then the foreign path from the entry root
-        // (the foreign driver's own root is never shown). Without an attach point (window gone) only the foreign part remains.
-        if (path.Count >= 2 && path[1].NativeWindow != 0 &&
-            await _host.FromNativeWindowAsync(path[1].NativeWindow, cancellationToken).ConfigureAwait(false) is { } attach)
+        // Foreign: the host path to the attach point of the entry root (path[1]: its host element, else the host element of its
+        // window), then the foreign path from the entry root (the foreign driver's own root is never shown). Without an attach point
+        // (window gone) only the foreign part remains.
+        var attach = path.Count < 2 ? null
+            : path[1].AttachHost is { } attachHost ? _host.FromSelectorNode(attachHost)
+            : path[1].NativeWindow != 0 ? await _host.FromNativeWindowAsync(path[1].NativeWindow, cancellationToken).ConfigureAwait(false)
+            : null;
+        if (attach is not null)
         {
             foreach (var node in await _host.GetPathAsync(attach.Handle, view, cancellationToken).ConfigureAwait(false))
             {

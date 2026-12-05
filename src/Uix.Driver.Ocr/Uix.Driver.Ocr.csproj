@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- No Windows SDK TFM (SPEC-PHASE5 §4.1, D1): Windows.Media.Ocr is reached through a narrow WinRT ABI interop of our own. -->
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>Uix.Driver.Ocr</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Upscaling and hashing run per pixel on every recognition (like Uix.Platform.Windows, S10). -->
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- combase WinRT functions (RoGetActivationFactory, HSTRING) without runtime marshalling (NativeMethods.json); own CsWin32
+         because Uix.Platform.Windows keeps its generated types internal. -->
+    <PackageReference Include="Microsoft.Windows.CsWin32" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Uix.Core\Uix.Core.csproj" />
+    <ProjectReference Include="..\Uix.Platform.Windows\Uix.Platform.Windows.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Uix.Driver.Ocr.Tests" />
+  </ItemGroup>
+</Project>

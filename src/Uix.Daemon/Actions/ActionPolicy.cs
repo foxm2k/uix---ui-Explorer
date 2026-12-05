@@ -76,7 +76,7 @@ public sealed record ActionAuditOptions(string? Path = null, bool LogText = fals
 /// </summary>
 public sealed record ActionPolicy
 {
-    public static IReadOnlyList<string> KnownTechs { get; } = ["uia", "cdp", "msaa", "java"];
+    public static IReadOnlyList<string> KnownTechs { get; } = ["uia", "cdp", "msaa", "java", "ocr"];
 
     /// <summary>A read-only daemon (the default, also for every auto-start).</summary>
     public static ActionPolicy Disabled { get; } = new() { Enabled = false };

@@ -56,7 +56,7 @@ public static class SelectorModelMapper
                     // An empty namespaced value (boolean HTML attribute such as 'disabled') is offered as presence filter.
                     .Select(a => a.Value!.Length == 0
                         ? new ModelAttribute(a.Key, FilterOp.Exists, "", Included: false)
-                        : new ModelAttribute(a.Key, FilterOp.Equals, a.Value!, Included: false, Volatile: driver.Generation.IsVolatile(a.Key, a.Value!)))
+                        : new ModelAttribute(a.Key, driver.Generation.OperatorFor(a.Key), a.Value!, Included: false, Volatile: driver.Generation.IsVolatile(a.Key, a.Value!)))
                     .ToArray());
         }).ToArray());
     }

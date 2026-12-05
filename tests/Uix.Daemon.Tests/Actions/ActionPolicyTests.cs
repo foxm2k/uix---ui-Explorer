@@ -78,6 +78,26 @@ public sealed partial class ActionPolicyTests : IDisposable
             () => ActionPolicyLoader.Load(new ActionStartOptions { AllowActions = true, NoHardware = true }, hardwareOnly)).Message);
     }
 
+    [Fact]
+    public void Ocr_is_a_known_tech_and_included_by_default()
+    {
+        // S25 (SPEC-PHASE5 §4.6): "techs" knows ocr; the default "all" includes it.
+        var only = Write("ocr.json", """{"actions":{"allowedProcesses":["a.exe"],"techs":["ocr"]}}""");
+        Assert.Equal(["ocr"], ActionPolicyLoader.Load(new ActionStartOptions { AllowActions = true }, only).Techs);
+        var all = Write("all.json", """{"actions":{"allowedProcesses":["a.exe"]}}""");
+        Assert.Contains("ocr", ActionPolicyLoader.Load(new ActionStartOptions { AllowActions = true }, all).Techs);
+    }
+
+    [Theory]
+    [InlineData("mstsc.exe")]
+    [InlineData("MSRDC.EXE")]
+    [InlineData("vmconnect.exe")]
+    public void Remote_desktop_and_vm_clients_are_guarded(string name)
+    {
+        // S25: input there acts on another machine (SPEC-PHASE5 §4.6); only reachable with "!" in the allowlist.
+        Assert.Equal(ProcessProtection.Guarded, ProtectedProcesses.Classify(new ProcessFacts(5, name, null, 0x2000), new FakeActionPlatform(), 1234));
+    }
+
     [Theory]
     [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"unknown":1}}""", "unknown key 'unknown'")]
     [InlineData("""{"actions":{"allowedProcesses":"a.exe"}}""", "array of strings")]

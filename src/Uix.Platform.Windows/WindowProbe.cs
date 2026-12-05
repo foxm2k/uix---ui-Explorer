@@ -162,6 +162,25 @@ public static class WindowProbe
         return new ScreenRect(r.left, r.top, r.right - r.left, r.bottom - r.top);
     }
 
+    /// <summary>
+    /// The visible frame of a top-level window (<c>DWMWA_EXTENDED_FRAME_BOUNDS</c>, physical pixels for a PerMonitorV2-aware caller):
+    /// without the invisible resize border that <see cref="WindowRect"/> includes (~7 px at 100 %; the pixels there belong to the
+    /// windows behind). Falls back to <see cref="WindowRect"/>.
+    /// </summary>
+    public static unsafe ScreenRect? VisibleWindowRect(nint windowHandle)
+    {
+        var hwnd = new HWND(windowHandle);
+        if (hwnd.IsNull)
+        {
+            return null;
+        }
+
+        RECT r;
+        return PInvoke.DwmGetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE.DWMWA_EXTENDED_FRAME_BOUNDS, &r, (uint)sizeof(RECT)).Succeeded && r.right > r.left && r.bottom > r.top
+            ? new ScreenRect(r.left, r.top, r.right - r.left, r.bottom - r.top)
+            : WindowRect(windowHandle);
+    }
+
     /// <summary>The top-level window of a window (<c>GA_ROOT</c>; itself for a top-level window), 0 if it is gone.</summary>
     public static nint RootOf(nint windowHandle)
     {

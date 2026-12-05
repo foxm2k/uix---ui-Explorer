@@ -544,7 +544,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S22 CLI, Python, MCP** | `uix click/type/send-keys/invoke/select/focus`, Python-Ergonomie und Exceptions, `uix.pytest`-Fixture, `uix mcp --allow-actions` mit `processScope` | CLI-, Python-, MCP-Tests; AK-P3, AK-MC1 |
 | ✅ | **S23 Inspector-Sandbox & Abschluss** | „Test action“-Leiste mit getrennten Knöpfen „Dry run“/„Execute“, Read-only-Status, Abbruch, Pick-Sperre, Maskierung; Phase-4-NFR-Tests, Review, Doku | Vitest, Inspector-Desktop; AK-I1, AK-T3 |
 | ✅ | **S24 Tree-Events & Live-Refresh (Phase 5)** | `tree.watch/unwatch`, `tree.changed`, UIA-Handler (`UiaDriver.Watch.cs`, Lane, `keepAlive`), Polling, Debouncer/Diff/Storm-Schutz, Pins, Cleanup; Capability `treeWatch`; Schema-Export TS + Python, `UixClient.TreeChanged`; Inspector „Live refresh“ | Daemon-Tests mit Fake-Quelle und manueller Uhr, Desktop gegen dynamische TestApp-Bereiche, Vitest, Inspector-Desktop; AK-E1…E4 |
-| ⬜ | **S25 OCR-Treiber** | `Uix.Driver.Ocr` mit WinRT-ABI-Interop, `IOcrEngine`/`FakeOcrEngine`, Attach an UIA-Elemente mit Rechteck, `region/line/word`, Cache, Kacheln, Sichtbarkeit, Generator-Profil, Hardware-Aktionen, `guarded` RDP/VM-Clients; Canvas-Fläche in der TestApp | Fake-Tests, IID-Contract-Test, Desktop gegen die Canvas-Fläche, `Category=Input`-Klick; AK-O1…O5 |
+| ✅ | **S25 OCR-Treiber** | `Uix.Driver.Ocr` mit WinRT-ABI-Interop, `IOcrEngine`/`FakeOcrEngine`, Attach an UIA-Elemente mit Rechteck, `region/line/word`, Cache, Kacheln, Sichtbarkeit, Generator-Profil, Hardware-Aktionen, `guarded` RDP/VM-Clients; Canvas-Fläche in der TestApp | Fake-Tests, IID-Contract-Test, Desktop gegen die Canvas-Fläche, `Category=Input`-Klick; AK-O1…O5 |
 | ⬜ | **S26 LLM-Snapshot & Set-of-Mark** | `page.snapshot`, `page.annotatedScreenshot`, interaktive Rollen pro Treiber, Verdichtung, Textformat, Ziffernschrift, CLI `uix snapshot`/`screenshot --annotate`, Python, MCP-Tools 13/14 mit Phase-5-Baseline | Core-/Daemon-Tests, Pixeltests, MCP-Snapshot- und Präfix-Test, Desktop multi-tech; AK-V1…V4 |
 | ⬜ | **S27 Recorder & Code-Export** | `recorder.*`, `code.export`, Recorder-Hooks, Bündelung, Zielauflösung, Datenschutz, `● REC`, `Uix.Core/Codegen` (Python/C#/PowerShell), ergonomische Überladungen in `Uix.Client`, Recorder-Ansicht im Inspector; Probe P-R1 vorab | Fake-Hooks, Codegen-Snapshots + Ausführung, Inspector, `Category=Input` mit markierter Eingabe; AK-R1…R5, AK-T4 |
 
@@ -579,6 +579,30 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   explizit (`ocr::`, `tech: "ocr"`). Recorder nur Aufnahme + Code-Export, Text aus dem Feldwert, nie in Logs. MCP: 14 Lese-Tools, die
   ersten 12 byte-gleich zu Phase 3; kein Recorder/Watch über MCP. Lokal ist nur die OCR-Sprache `de-DE` installiert (Tests mit
   lateinischer Schrift, ohne Sprache übersprungen).
+
+### Übergabe (Stand nach S25 · 2026-12-05)
+- **Stand:** S25 (OCR-Treiber `ocr::`, `docs/SPEC-PHASE5.md` §4, AK-O1…O5) ist fertig; Details in §16.3. Kein Protokoll-DTO geändert
+  (`protocolVersion` 1, keine neue Capability; OCR erscheint als Treiber `ocr` in `driverStatus`). Neues Projekt `Uix.Driver.Ocr` mit
+  eigener WinRT-ABI-Interop (kein Windows-SDK-TFM, keine NuGet-Abhängigkeit), Testprojekt `tests/Uix.Driver.Ocr.Tests`.
+- **Tests:** Clean-Build ohne Warnungen; `SchemaExport --check` aktuell; Web lint/test (310)/build grün; Unit/Contract 1477, grün bis
+  auf den bekannten Zeitbudget-Flake `PngEncoderTests.Full_hd_encodes_within_the_budget` im Parallellauf (einzeln grün);
+  `Uix.Driver.Ocr.Tests` komplett (72, inkl. Desktop) 3× grün in je ~11 s (ein einzelner früherer Lauf hing ohne Ausgabe und war nicht
+  reproduzierbar). Desktop/CLI nacheinander ohne `UIX_TEST_INPUT`: 301 Tests, 5 `Category=Input` übersprungen; zwei CLI-Tests
+  prüften die Treiberzeile wörtlich und kennen jetzt `ocr` (`(, ocr)?`), `MsaaActionDesktopTests.A_late_return_*` wackelte einmal
+  (Zeitmessung 3020 ms, einzeln 3× grün).
+- **Entscheidungen S25:** (a) Die Status-Probe läuft beim Start einmal auf einem kurzlebigen Thread: verfügbare Sprachen, dazu ohne
+  konfigurierte Sprache einmal `TryCreateFromUserProfileLanguages` (nur so ist die tatsächlich verwendete Sprache bekannt; die Engine
+  wird sofort freigegeben). Worker, dauerhafte Engine und Aufnahmen gibt es erst beim ersten expliziten Gebrauch (SPEC §4.2,
+  Invariante 14). (b) `upscale` auto
+  ist für AK-O2 nötig (1×: bis ~7 px Abweichung). (c) Sichtbarkeit pro Wort über den Mittelpunkt (`WindowFromPoint` → Root =
+  Host-Fenster); Zeilen werden aus den sichtbaren Wörtern neu gebildet. (d) OCR-Aktionen: `click`/`focus` → `sendInput.click`, alles
+  andere `noSemanticEquivalent` (auch `mode: semantic`), ohne Hardware in der Policy `modeNotAllowed`; Zielprozess = Prozess des
+  Host-Fensters. (e) „Inspect with ocr“ für jeden UIA-Knoten mit Rechteck unterhalb des Desktops, nur wenn `ocr` bereit ist.
+- **Offen:** AK-O4 live (`UIX_TEST_INPUT=1`, Hände weg) steht aus, bis der User zustimmt; manuelle Prüfungen S25-01…06 im gesammelten
+  Endtest. Lokal nur `de-DE` – andere Sprachen ungetestet.
+- **Übergabe an S26 (LLM-Snapshot und Set-of-Mark):** `docs/SPEC-PHASE5.md` §5. `includeOcr` nutzt `OcrDriver.AttachAsync` +
+  `FindAsync` (Wörter haben keine semantischen Aktionen, also nur Hardware-Klick); IDs `e:N` aus der Registry. Snapshots lesen Werte
+  sensibler Felder nie (Invariante 19). MCP bekommt zwei Lese-Tools (14), die ersten 12 byte-gleich (`*.phase5.json`).
 
 ### Übergabe (Stand nach S24 · 2026-12-04)
 - **Stand:** Probes P-E1/P-O1 ausgewertet (§16.1; D1 Option B bestätigt, D4 nur verfeinert: Win32/WinForms werden gepollt). S24
@@ -2178,3 +2202,62 @@ MTA-Thread-Queue und eigener `UIA3Automation`):
 - **Tests:** `TreeWatchServiceTests` (26, manuelle Zeit), `TreeWatchRpcTests` (7), `TreeWatchDesktopTests` (5, echter UIA-Treiber,
   Live-TestApps, AK-E1…E3), Python `test_tree_watch_reports_changes_as_tree_changed`, Vitest `liveRefresh.test.ts` (11), `WatchHandoffTests` (4),
   `InspectorDesktopTests.Live_refresh_updates_the_tree_and_keeps_the_selection` (AK-E4).
+
+### 16.3 Umsetzung S25 (OCR-Treiber `ocr::`)
+- **Projekt `Uix.Driver.Ocr`** (net10.0-windows, nur Core + Platform.Windows, kein Windows-SDK-TFM, keine NuGet-Abhängigkeit):
+  `Interop/` = schmale WinRT-ABI-Interop (`WinRtInterfaces.cs`: `IInspectable`-basierte `[GeneratedComInterface]`s für
+  `OcrEngine`/`OcrResult`/`OcrLine`/`OcrWord`, `IVectorView<…>`, `IAsyncInfo`/`IAsyncOperation<OcrResult>`, `Language`, `Buffer` +
+  `IBufferByteAccess`, `SoftwareBitmap`, `IClosable`; `WinRtObjects.cs`: `WinRtRef<T>` mit Zähler `WinRtDiagnostics`, `HSTRING`/
+  `RoGetActivationFactory`/`RoInitialize` per CsWin32; `WinRtOcrEngine.cs`). Darüber das plattformneutrale `IOcrEngine`
+  (`OcrImage` BGRA → `OcrEngineResult` mit Zeilen/Wörtern in Bildpixeln) und `IOcrEngineFactory` (`Probe`/`Create`).
+- **Pipeline (`OcrRecognizer`):** Aufnahme des sichtbaren Host-Bereichs per `ScreenCapture` (`IOcrScreen`), Pixel-Hash (ohne
+  Alpha), Cache pro Bereich (≤ 32 Einträge, Alter ≤ `cacheMs`, gleicher Hash; `cacheMs: 0` schaltet ihn ab), gleichzeitige Anfragen
+  für denselben Bereich teilen sich einen Lauf; Hit-Tests starten ab halbem Alter eine Aufnahme im Hintergrund (Refresh-ahead wie CDP),
+  Selektor-Suchen nicht. Vergrößerung `upscale` (auto = 2× bis 1 MP, eigener bilinearer Festkomma-Filter `OcrImaging.Upscale`),
+  Kacheln > `MaxImageDimension` mit 256 px Überlappung, Kern-Zuordnung (jedes Wort gehört der Kachel, deren Kern seine Mitte
+  enthält) und Zusammenführen auf derselben Zeile (`OcrTiling`). Rechtecke zurück in Bildschirmpixel mit floor/ceil.
+- **Worker:** `OcrWorker` = ein Thread `Uix.Ocr` (MTA, `RoInitialize`), startet lazy beim ersten Lauf, höchstens ein Lauf, Frist 5 s
+  (→ `TimeoutException`; ist der Worker noch belegt, scheitern neue Läufe sofort). Die Engine entsteht auf dem Worker. Die Status-Probe
+  beim Daemon-Start (Sprache installiert?) läuft einmal auf einem kurzlebigen Thread `Uix.Ocr.Probe`, damit der Worker bis zum ersten
+  expliziten Gebrauch gar nicht existiert (Invariante 14: ohne Sprache `unavailable` mit Grund, der Daemon startet trotzdem).
+- **Treiber (`OcrDriver`, Tech `ocr`):** `CanAttachTo("uia")`; `AttachAsync` liefert genau eine `region` für den Host (UIA-Element
+  mit Rechteck, nicht der Desktop), Host-Daten über `IOcrHostAccess` (Daemon: `UiaOcrHosts` – Fenster, Prozess, Rechteck auf der
+  Lane). Kinder `line` → `word`; `FindAsync` liefert Zeilen und Wörter samt `Containers`. Sichtbarkeit: Wörter, deren Mittelpunkt außerhalb
+  des Host-Bereichs liegt oder laut `TopLevelWindowAt` (`WindowFromPoint` → Root) nicht im Fenster des Hosts, fallen weg; die Zeile
+  wird aus den verbliebenen Wörtern neu gebildet. Identität `{rolle}|{hwnd}|{x,y,w,h relativ zum Fenster, auf 4 px}|{FNV-Hash des
+  Texts}`; `ResolveAsync` erkennt frisch und sucht gleichen Text mit Rechteck ± 3 px, sonst `ElementStale`. Generator-Profil:
+  `TargetKeys [name]`, `FuzzyKeys [name]` (Operator `~=`), Anker auf `word` vor Zwischen-Segmenten (`SpatialBeforeIntermediate`).
+- **Core-Erweiterungen:** `INode.AttachHost` (die `region` kennt ihren UIA-Host, `CrossTech` und der Router nutzen ihn für Pfade),
+  `GeneratorProfile.FuzzyKeys/SpatialBeforeIntermediate/OperatorFor`, `ActionTargetState.FocusByClick/NoSemanticActions`;
+  `ActionPlanner` plant für solche Ziele `click`/`focus` als Hardware-Klick und lehnt `type/select/invoke/sendKeys` mit
+  `noSemanticEquivalent` ab, `mode: semantic` ebenso; ohne Hardware in der Policy `modeNotAllowed`.
+- **Daemon:** `OcrInspectionDriver` (kein Claim, `CanClaimPrimary = false`, Properties `Role`, `Text`, `Line`, `BoundingRectangle`,
+  `HostWindow`, `Language`; `pid`/`process` des Hosts; Watch pollt), `OcrActionableDriver` (Zustand aus frischer Erkennung, Zielprozess
+  = Prozess des Top-Level-Fensters des Hosts, `ReceivesEvents` = Hit-Test im Host-Fenster) und `OcrActionTargetControl` in
+  `WindowsActionExecutors`. `DaemonHostOptions.OcrOptions` (sonst `config.json` `drivers.ocr`, Warnungen ins Log). Keine neue
+  Capability: `ocr` erscheint als Treiber in `driverStatus` (`ready` mit Sprache, `unavailable` mit Grund, `disabled`).
+  `ActionPolicy.KnownTechs` += `ocr`, `ProtectedProcesses.Guarded` += `mstsc.exe`, `msrdc.exe`, `vmconnect.exe` (SPEC-PHASE4 §3.5).
+- **Inspector:** „Inspect with ocr“ für jeden UIA-Knoten unterhalb des Desktops mit Rechteck, wenn `ocr` bereit ist
+  (`Workspace.inspectTechs`); Tooltip in `KNOWN_TECHS`.
+- **TestApp:** WinForms `--ocr [--ocr-scale F] [--click-log PFAD] [--title T]` (`OcrForm`): Panel `OcrCanvas` zeichnet bekannte Wörter
+  per GDI (keine UIA-Kinder), u. a. zweimal „Wert“ für Anker, `Geheimtext`/`Sichtbar` für die Verdeckung. stdin: `rects` (Tinten-
+  Rechteck je Wort in Bildschirmpixeln), `cover on|off` (randloses Fenster „Uix OCR Cover“ über `Geheimtext`), `exit`; erste Zeile
+  `ready`, Quittung `ok <befehl>`, Klick-Log `click <wort|-> x,y`. Helfer `tests/Shared/OcrTestApp.cs`.
+- **Genauigkeit:** Bei 1× liegen Wort-Rechtecke der echten Engine bis ~7 px daneben; erst die 2×-Vergrößerung bringt sie auf ± 1–2 px
+  (AK-O2 ≤ 3 px bei 100 % und 150 %). Die Engine liest bei einem Fenster als Host auch die Titelleiste mit.
+- **Review (S25):** behoben: (1) Objekt-Argumente gingen als Identitäts-`IUnknown` an WinRT (`TryGetComInstance`) – das trifft nur,
+  solange das erwartete Interface in der Implementierung zuerst steht; jetzt `WinRt.Argument(ref, iid)` per `QueryInterface`
+  (`ISoftwareBitmap`, `IBuffer`, `ILanguage`). (2) Nach `Cancel` wurde die `SoftwareBitmap` geschlossen, während die Erkennung noch lief
+  → bis 1 s auf das Ende warten, sonst nur die eigene Referenz freigeben. (3) `GetOrAdd`-Wettlauf konnte zwei Läufe starten und den
+  Eintrag des Gewinners entfernen → ein Lauf pro Bereich + Hash unter `_gate`, nur der Lauf selbst entfernt ihn. (4) Unerwartete
+  Probe-Fehler ließen den Status auf „nicht geprüft“ → jeder Fehler wird zum Grund. (5) Beim Beenden liefen eingereihte Jobs noch →
+  `ObjectDisposedException`. (6) Der Host-Bereich enthielt den unsichtbaren Resize-Rand des Fensters (Pixel der Fenster dahinter) →
+  `WindowProbe.VisibleWindowRect` (`DWMWA_EXTENDED_FRAME_BOUNDS`). Bewusst offen: Die Identität rundet auf 4 px, „veraltet“ erst ab
+  > 3 px (SPEC §4.3) – ein Wort, das über eine 4-px-Grenze zittert, bekommt eine neue `elementId`, die alte bleibt auflösbar.
+- **Tests:** `Uix.Driver.Ocr.Tests`: `WinRtInterfaceContractTests` (IIDs, Slots, Enum-Werte und Default-Interfaces gegen
+  `WinMetadata`, UUID v5 inkl. `IVectorView<String>`), `WinRtOcrEngineTests` (echte Engine, Rechtecke, 200 Läufe ohne Leck, zu großes
+  Bild), `OcrDriverTests` (Fake-Engine, die Wörter als eindeutige Farben im Bild findet – Kacheln/Vergrößerung laufen echt),
+  `OcrPipelineTests` (Optionen, Bildfunktionen, Kacheln, Worker, Aktionsplanung), `OcrRoutingTests` (Router: AK-O3 ohne Erkennung,
+  Pfad, Properties, Stale, Status), `OcrDesktopTests` (echter UIA + OCR gegen die Canvas: AK-O2 bei 1× und 1,5×, AK-O3 mit Picker,
+  AK-O5); `ActionPolicyTests` (Tech `ocr`, `guarded`); `CliOcrDesktopTests` (`status`/`validate`/`at --tech ocr`/`generate`, AK-O4
+  als Dry Run); `CliHardwareInputTests.AK_O4_an_ocr_word_is_clicked_by_hardware` (`Category=Input`); Vitest `multiTech.test.ts`.

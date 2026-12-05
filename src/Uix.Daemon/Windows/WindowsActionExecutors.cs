@@ -6,6 +6,8 @@ using Uix.Driver.Java;
 using Uix.Driver.Java.Actions;
 using Uix.Driver.Msaa;
 using Uix.Driver.Msaa.Actions;
+using Uix.Driver.Ocr;
+using Uix.Driver.Ocr.Actions;
 using Uix.Driver.Uia;
 using Uix.Platform.Windows;
 
@@ -14,7 +16,7 @@ namespace Uix.Daemon.Windows;
 /// <summary>
 /// The executors of a daemon with actions: semantic UIA (S20: own action threads, D2 MSAA default action for WinForms), semantic CDP
 /// (S21a: page events under a per-action grant), semantic MSAA (S21b: STA lanes) and Java (S21b: the bridge's call thread) and
-/// hardware input. Created only through <see cref="ActionComposition.ExecutorFactory"/>, i.e. only with <c>--allow-actions</c> (invariant 8).
+/// hardware input; OCR text (S25) only has the hardware path, with a target control that neither scrolls nor focuses. Created only through <see cref="ActionComposition.ExecutorFactory"/>, i.e. only with <c>--allow-actions</c> (invariant 8).
 /// </summary>
 public sealed class WindowsActionExecutors : IActionExecutors, IDisposable
 {
@@ -22,6 +24,7 @@ public sealed class WindowsActionExecutors : IActionExecutors, IDisposable
     private readonly CdpActionExecutor _cdp;
     private readonly MsaaActionExecutor _msaa;
     private readonly JavaActionExecutor _java;
+    private readonly OcrActionTargetControl _ocr;
     private readonly WindowsHardwarePlatform _hardwarePlatform;
 
     public WindowsActionExecutors(UiaDriver driver, CdpDriver cdp, MsaaDriver msaa, JavaDriver java, Win32UiThread ui, ActionRuntime runtime)
@@ -31,6 +34,7 @@ public sealed class WindowsActionExecutors : IActionExecutors, IDisposable
         _cdp = new CdpActionExecutor(cdp, _uia.DeadCaptionPointsAsync);
         _msaa = new MsaaActionExecutor(msaa, _uia.DeadCaptionPointsAsync);
         _java = new JavaActionExecutor(java, _uia.DeadCaptionPointsAsync);
+        _ocr = new OcrActionTargetControl(_uia.DeadCaptionPointsAsync);
         _hardwarePlatform = new WindowsHardwarePlatform(ui);
         Hardware = new HardwareExecutor(
             _hardwarePlatform, runtime.Platform, runtime.Drivers, Control, runtime.Policy, runtime.Log, runtime.PickerActive);
@@ -45,6 +49,7 @@ public sealed class WindowsActionExecutors : IActionExecutors, IDisposable
         string.Equals(tech, CdpDriver.TechName, StringComparison.OrdinalIgnoreCase) ? _cdp :
         string.Equals(tech, MsaaDriver.TechName, StringComparison.OrdinalIgnoreCase) ? _msaa :
         string.Equals(tech, JavaDriver.TechName, StringComparison.OrdinalIgnoreCase) ? _java :
+        string.Equals(tech, OcrDriver.TechName, StringComparison.OrdinalIgnoreCase) ? _ocr :
         null;
 
     public void Dispose() => _hardwarePlatform.Dispose();

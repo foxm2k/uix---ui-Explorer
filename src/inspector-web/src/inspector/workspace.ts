@@ -193,7 +193,8 @@ export class Workspace {
   /**
    * Drivers that can inspect `node` instead of its own driver ("Inspect with …", SPEC-PHASE3 §11): the `alternateTechs` the
    * daemon reports at a window that other drivers claim, inherited by the UIA elements inside it (the hit test at the
-   * element's centre finds that driver's element there). Only ready drivers, never the node's own tech.
+   * element's centre finds that driver's element there). Only ready drivers, never the node's own tech. OCR (S25) never claims a
+   * window: it is offered for every UIA element below the desktop that has a rectangle on screen (recognition runs only on click).
    */
   inspectTechs(node: TreeNode | undefined): readonly string[] {
     if (!node || !this.multitechSupported) {
@@ -211,6 +212,10 @@ export class Workspace {
           result.push(tech);
         }
       }
+    }
+    const rect = node.summary.rect;
+    if (own === 'uia' && ready.has('ocr') && node.parentId !== undefined && rect && rect.width > 0 && rect.height > 0 && !result.includes('ocr')) {
+      result.push('ocr');
     }
     return result;
   }

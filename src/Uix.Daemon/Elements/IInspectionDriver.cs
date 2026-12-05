@@ -10,7 +10,11 @@ namespace Uix.Daemon.Elements;
 /// <param name="Handle">The driver's native reference; only passed back to the same driver.</param>
 /// <param name="Summary">Protocol view of the element; <see cref="NodeSummary.ElementId"/> is assigned by the router.</param>
 /// <param name="NativeWindow">The element's own window handle (UIA attach points) or the attach window of an entry root; 0 = none.</param>
-public sealed record InspectedNode(string Identity, object Handle, NodeSummary Summary, long NativeWindow = 0);
+/// <param name="AttachHost">
+/// For an entry root attached to a host element rather than a window (OCR, SPEC-PHASE5 §4.2): that host element as a node of the host
+/// driver; takes precedence over <paramref name="NativeWindow"/> when the router builds the path.
+/// </param>
+public sealed record InspectedNode(string Identity, object Handle, NodeSummary Summary, long NativeWindow = 0, INode? AttachHost = null);
 
 /// <summary>How strongly a foreign driver wants a window (SPEC-PHASE3 §3.2).</summary>
 public enum ClaimLevel

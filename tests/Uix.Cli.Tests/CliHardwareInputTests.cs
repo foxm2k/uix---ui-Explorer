@@ -152,6 +152,39 @@ public sealed class CliHardwareInputTests : IAsyncLifetime
         Assert.Equal(cursor, ForegroundControl.CursorPosition());
     }
 
+    /// <summary>AK-O4 (SPEC-PHASE5 §9): a word on the GDI canvas found only by OCR is clicked by hardware and the click hits it.</summary>
+    [Fact]
+    public async Task AK_O4_an_ocr_word_is_clicked_by_hardware()
+    {
+        var clicks = Path.Combine(_directory, $"ocr-{Guid.NewGuid():N}.log");
+        var app = Own(await OcrTestApp.LaunchAsync(clickLog: clicks));
+        var daemon = Own(await ActionDaemon.StartWithHardwareAsync(_directory));
+        await using var client = await daemon.ConnectAsync();
+        await Wait.UntilAsync(() => CliDesktopTests.Uix("status", "--pipe", daemon.Pipe).Out.Contains("ocr: ", StringComparison.Ordinal), TimeSpan.FromSeconds(10));
+        if (!CliDesktopTests.Uix("status", "--pipe", daemon.Pipe).Out.Contains("ocr: ready", StringComparison.Ordinal))
+        {
+            Assert.Skip("The OCR driver is not ready (no OCR language installed?).");
+        }
+
+        var ink = (await app.RectsAsync()).Single(r => r.Text == "Speichern").Ink;
+        await WaitForIdleAsync();
+        var cursor = ForegroundControl.CursorPosition();
+        var start = _watch!.Count;
+
+        var result = await Click(client, new ClickParams { Selector = OcrTestApp.Canvas + " >> ocr::word[name~=\"Speichern\"]" });
+        Assert.Equal((ActionMode.Hardware, "sendInput.click"), (result.Mode, result.Method));
+        var log = new ActionLogFile(clicks);
+        await Wait.UntilAsync(() => log.Lines().Any(l => l.StartsWith("click Speichern ", StringComparison.Ordinal)), TimeSpan.FromSeconds(3),
+            "click log: " + string.Join(" | ", log.Lines()));
+        var point = log.Lines().First(l => l.StartsWith("click ", StringComparison.Ordinal)).Split(' ')[2].Split(',').Select(int.Parse).ToArray();
+        Assert.InRange(point[0], ink.X, ink.Right);
+        Assert.InRange(point[1], ink.Y - 3, ink.Bottom + 3);
+
+        AssertUndisturbed(start);
+        Assert.Empty(KeyboardState.PressedKeys());
+        Assert.Equal(cursor, ForegroundControl.CursorPosition());
+    }
+
     public async ValueTask DisposeAsync()
     {
         for (var i = _resources.Count - 1; i >= 0; i--)

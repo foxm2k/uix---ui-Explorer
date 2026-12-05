@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsTestProject>true</IsTestProject>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <!-- Test images are rendered with System.Drawing (GDI+); tests only, never in the product. -->
+    <UseWindowsForms>true</UseWindowsForms>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The shared test code uses FlaUI.Application and Uix.Protocol.Dtos.TreeView. -->
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Uix.Driver.Ocr\Uix.Driver.Ocr.csproj" />
+    <ProjectReference Include="..\..\src\Uix.Daemon\Uix.Daemon.csproj" />
+    <ProjectReference Include="..\..\src\Uix.Client\Uix.Client.csproj" />
+    <!-- Build order only: the desktop tests start artifacts/bin/Uix.TestApp.WinForms/<pivot>/Uix.TestApp.WinForms.exe. -->
+    <ProjectReference Include="..\TestApps\Uix.TestApp.WinForms\Uix.TestApp.WinForms.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\**\*.cs" Link="Shared\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="..\Uix.Daemon.Tests\Fakes\Fakes.cs" Link="Fakes\Fakes.cs" />
+    <Compile Include="..\Uix.Daemon.Tests\Fakes\MultiTechFakes.cs" Link="Fakes\MultiTechFakes.cs" />
+  </ItemGroup>
+</Project>

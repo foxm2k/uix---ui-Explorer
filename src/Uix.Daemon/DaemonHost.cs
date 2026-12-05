@@ -8,6 +8,8 @@ using Uix.Driver.Java;
 using Uix.Driver.Java.Actions;
 using Uix.Driver.Msaa;
 using Uix.Driver.Msaa.Actions;
+using Uix.Driver.Ocr;
+using Uix.Driver.Ocr.Actions;
 using Uix.Driver.Uia;
 using Uix.Platform.Windows;
 using Uix.Platform.Windows.Overlay;
@@ -22,6 +24,7 @@ namespace Uix.Daemon;
 /// <param name="CdpOptions">CDP driver settings (S15); <c>null</c> = <c>%LOCALAPPDATA%\Uix\config.json</c> plus <c>UIX_CDP_ENDPOINTS</c>.</param>
 /// <param name="MsaaOptions">MSAA/IA2 driver settings (S16); <c>null</c> = <c>drivers.msaa</c> of <c>%LOCALAPPDATA%\Uix\config.json</c>.</param>
 /// <param name="JavaOptions">Java Access Bridge settings (S17); <c>null</c> = <c>drivers.java</c> of <c>%LOCALAPPDATA%\Uix\config.json</c>.</param>
+/// <param name="OcrOptions">OCR driver settings (S25); <c>null</c> = <c>drivers.ocr</c> of <c>%LOCALAPPDATA%\Uix\config.json</c>.</param>
 /// <param name="Actions">Action policy (SPEC-PHASE4 §3.2); <c>null</c> = read-only.</param>
 /// <param name="ShutdownRunning">
 /// <c>--replace</c>: asks a daemon already running on this pipe to shut down (<c>system.shutdown</c>); the host then waits up to 5 s
@@ -33,6 +36,7 @@ public sealed record DaemonHostOptions(
     MsaaOptions? MsaaOptions = null,
     JavaOptions? JavaOptions = null,
     ActionPolicy? Actions = null,
+    OcrOptions? OcrOptions = null,
     Func<CancellationToken, Task>? ShutdownRunning = null);
 
 /// <summary>Composes the real Windows daemon (UIA driver, hooks, overlay) and runs it until cancelled or shut down.</summary>
@@ -161,6 +165,17 @@ public static class DaemonHost
 
         using var java = new JavaDriver(javaOptions);
         java.Log += message => log.Info($"java: {message}");
+
+        // S25: local OCR, strictly opt-in (invariant 22): the worker and the engine start with the first ocr:: segment or tech "ocr";
+        // only the language probe runs at start (a short-lived thread of its own, no capture), so driverStatus can name a missing
+        // OCR language (invariant 14).
+        var ocrOptions = options.OcrOptions ?? OcrOptions.Load();
+        foreach (var warning in ocrOptions.Warnings)
+        {
+            log.Warn($"ocr: {warning}");
+        }
+
+        using var ocr = new OcrDriver(ocrOptions, WindowsOcrScreen.Instance, OcrEngines.Windows, new UiaOcrHosts(driver));
         var registry = new ElementRegistry();
 
         // S20: executors exist only with --allow-actions (the factory is called only then, invariant 8); the flash overlay is lazy.
@@ -168,11 +183,11 @@ public static class DaemonHost
         var serverOptions = new DaemonServerOptions(pipeName, ServerVersion, CapabilitiesFor(options.Automation));
         await using var server = new DaemonServer(
             serverOptions, new WindowsPickerPlatform(ui, overlay),
-            new UiaElementService(driver, registry, foreign: [new CdpInspectionDriver(cdp), new MsaaInspectionDriver(msaa), new JavaInspectionDriver(java)], log: log), log,
+            new UiaElementService(driver, registry, foreign: [new CdpInspectionDriver(cdp), new MsaaInspectionDriver(msaa), new JavaInspectionDriver(java), new OcrInspectionDriver(ocr)], log: log), log,
             new WindowsHighlightPlatform(highlightPool), new WindowsScreenCapturePlatform(),
             new ActionComposition(
                 options.Actions ?? ActionPolicy.Disabled, new WindowsActionPlatform(),
-                [new UiaActionableDriver(driver), new CdpActionableDriver(cdp), new MsaaActionableDriver(msaa), new JavaActionableDriver(java)],
+                [new UiaActionableDriver(driver), new CdpActionableDriver(cdp), new MsaaActionableDriver(msaa), new JavaActionableDriver(java), new OcrActionableDriver(ocr)],
                 ExecutorFactory: runtime => new WindowsActionExecutors(driver, cdp, msaa, java, ui, runtime),
                 Flash: flash));
 
@@ -184,6 +199,17 @@ public static class DaemonHost
         _ = Task.Run(() => log.Info($"cdp driver: {(cdp.Availability.IsReady ? "ready – " : "")}{cdp.StatusDetail}"), CancellationToken.None);
         _ = Task.Run(() => log.Info($"msaa driver: {msaa.StatusDetail}"), CancellationToken.None);
         _ = Task.Run(() => log.Info($"java driver: {java.StatusDetail}"), CancellationToken.None);
+        _ = Task.Run(
+            async () =>
+            {
+                if (ocr.Options.Enabled)
+                {
+                    await ocr.ProbeAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+
+                log.Info($"ocr driver: {ocr.StatusDetail}");
+            },
+            CancellationToken.None);
         if (discoveryPath.Length > 0)
         {
             WriteDiscoveryFile(discoveryPath, pipeName, log);

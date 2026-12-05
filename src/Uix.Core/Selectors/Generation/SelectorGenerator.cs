@@ -153,11 +153,17 @@ public static class SelectorGenerator
                     await IncludeAnchorNthAsync(anchor, anchorKeys).ConfigureAwait(false);
                     strategy = GenerationStrategy.Nth;
                 }
+                else if (_profile.SpatialBeforeIntermediate && contexts.Count == 1 && Contains(contexts, chain[anchor]) &&
+                         await TrySpatialAnchorAsync(anchor, evaluations).ConfigureAwait(false))
+                {
+                    strategy = GenerationStrategy.SpatialAnchor; // OCR: a neighbouring word first (SPEC-PHASE5 §4.5)
+                }
                 else if (await TryIntermediateAnchorAsync(contexts, anchor, sets).ConfigureAwait(false))
                 {
                     strategy = GenerationStrategy.IntermediateAnchor;
                 }
-                else if (contexts.Count == 1 && Contains(contexts, chain[anchor]) && await TrySpatialAnchorAsync(anchor, evaluations).ConfigureAwait(false))
+                else if (!_profile.SpatialBeforeIntermediate && contexts.Count == 1 && Contains(contexts, chain[anchor]) &&
+                         await TrySpatialAnchorAsync(anchor, evaluations).ConfigureAwait(false))
                 {
                     strategy = GenerationStrategy.SpatialAnchor;
                 }
@@ -307,7 +313,7 @@ public static class SelectorGenerator
                     foreach (var key in _profile.LabelKeys)
                     {
                         var value = node.GetAttribute(key);
-                        if (_profile.IsStable(key, value) && nodes.Count(n => n.GetAttribute(key) == value) == 1)
+                        if (_profile.IsStable(key, value) && nodes.Count(n => _profile.ValueMatches(key, n.GetAttribute(key), value!)) == 1)
                         {
                             labels.Add(new Label(node, role, key, value!, SpatialGeometry.Gap(target.Bounds!.Value, node.Bounds!.Value)));
                             break;
@@ -322,7 +328,7 @@ public static class SelectorGenerator
         private void IncludeSpatial(Label label, SpatialRelation relation, string[] keys, int? nth)
         {
             var anchorAst = new SelectorAst([new Step(Combinator.Descendant, new Segment(null, label.Role,
-                [new Filter(label.Key, FilterOp.Equals, label.Value, false, default, default, default)], null, default, default))]);
+                [new Filter(label.Key, _profile.OperatorFor(label.Key), label.Value, false, default, default, default)], null, default, default))]);
             var text = SelectorFormatter.FormatAnchor(anchorAst, drivers, Driver(Target).Tech);
             Include(Target, keys, nth);
             _model = _model.With(Target, s => s with { Anchors = [new ModelAnchor(relation, text, null, Included: true, label.Node)] });
@@ -441,7 +447,8 @@ public static class SelectorGenerator
         private SelectorMatcher.CompiledStep Predicate(int index, string[] keys)
         {
             var node = chain[index];
-            var filters = keys.Select(k => new Filter(k, FilterOp.Equals, node.GetAttribute(k) ?? "", false, default, default, default)).ToArray();
+            var profile = ProfileOf(node);
+            var filters = keys.Select(k => new Filter(k, profile.OperatorFor(k), node.GetAttribute(k) ?? "", false, default, default, default)).ToArray();
             var segment = new Segment(null, _model.Segments[index].Role, filters, null, default, default);
             return new SelectorMatcher.CompiledStep(new Step(Combinator.Descendant, segment), Driver(index), MatchOptions.Default);
         }

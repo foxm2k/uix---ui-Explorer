@@ -38,6 +38,13 @@ public interface INode
     /// Empty for drivers without namespaces.
     /// </summary>
     IReadOnlyList<string> NamespacedKeys => [];
+
+    /// <summary>
+    /// For an entry root that is attached to a host element without a window of its own (SPEC-PHASE5 §4.2, OCR: any element with a
+    /// rectangle): that host element (a node of the host tech); <c>null</c> = attached by <see cref="NativeWindow"/> (CDP, MSAA, Java)
+    /// or no entry root. Chains and paths of foreign elements start with the host path down to this element.
+    /// </summary>
+    INode? AttachHost => null;
 }
 
 /// <summary>Whether a driver can work right now (SPEC-PHASE3 §3.1: missing prerequisites never stop the daemon).</summary>

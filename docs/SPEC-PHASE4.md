@@ -136,8 +136,9 @@ Selektor kann im Lauf des Wartens ein anderes Element treffen).
     `SecHealthUI.exe`.
 - **`guarded`** (nur mit `!` in der Allowlist): Terminals und Shells (`WindowsTerminal.exe`, `OpenConsole.exe`, `conhost.exe`,
   `cmd.exe`, `powershell.exe`, `pwsh.exe`, `wsl.exe`, `bash.exe`, `mintty.exe`), `explorer.exe`, `Taskmgr.exe`, `regedit.exe`,
-  `mmc.exe`, `ShellExperienceHost.exe`, `StartMenuExperienceHost.exe`, `SearchHost.exe`. Grund: Eingaben dort sind Code-Ausführung
-  bzw. wirken auf die Shell.
+  `mmc.exe`, `ShellExperienceHost.exe`, `StartMenuExperienceHost.exe`, `SearchHost.exe`; seit S25 (SPEC-PHASE5 §4.6) außerdem
+  Remote-Desktop- und VM-Clients (`mstsc.exe`, `msrdc.exe`, `vmconnect.exe`). Grund: Eingaben dort sind Code-Ausführung, wirken auf
+  die Shell bzw. auf einem anderen Rechner.
 - Die Listen stehen im Code (`ProtectedProcesses`) und in dieser Spezifikation; ein Contract-Test vergleicht beide.
 
 ### 3.6 Sensible Eingaben, Audit-Log und Redaction
