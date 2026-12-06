@@ -2,6 +2,12 @@ using System.CommandLine;
 using System.Text;
 using Uix.Cli.Commands;
 
+// S28: debug alias of the native host (SPEC-PHASE6 §4.1). Checked before anything touches the console: stdout carries only frames.
+if (args.Length > 0 && args[0] == "native-host")
+{
+    return await Uix.NativeHost.NativeHostProgram.RunAsync(args[1..], CancellationToken.None);
+}
+
 Console.OutputEncoding = Encoding.UTF8;
 
 var root = new RootCommand("Uix – UI explorer & selector daemon");
@@ -24,6 +30,7 @@ foreach (var action in ActionCommands.All())
 root.Subcommands.Add(StatusCommand.Create());
 root.Subcommands.Add(StopCommand.Create());
 root.Subcommands.Add(McpCommand.Create());
+root.Subcommands.Add(ExtCommand.Create());
 
 // No response files: "uix type <selector> @text" must type "@text", never read (or name) a file of that name (invariant 19).
 var parse = root.Parse(args, new ParserConfiguration { ResponseFileTokenReplacer = null });

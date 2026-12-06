@@ -31,8 +31,16 @@ public partial class RoutedElementService : IElementService
     /// <summary>Separates tech and identity in registry keys.</summary>
     public const char KeySeparator = '\u001f';
 
-    /// <summary>Order of stitched entry roots below one attach point (SPEC-PHASE3 §3.4); unknown techs follow alphabetically.</summary>
-    private static readonly string[] s_stitchOrder = ["java", "cdp"];
+    /// <summary>
+    /// Order of stitched entry roots below one attach point (SPEC-PHASE3 §3.4, SPEC-PHASE6 §6.2); unknown techs follow alphabetically.
+    /// </summary>
+    private static readonly string[] s_stitchOrder = ["java", "cdp", "web"];
+
+    /// <summary>
+    /// Techs that show the same content as an earlier one and are only stitched where it stitched nothing (a browser with a DevTools
+    /// endpoint and the extension: <c>cdp</c> wins, <c>web</c> stays reachable through <c>alternateTechs</c> and <c>web::</c>).
+    /// </summary>
+    private static readonly Dictionary<string, string> s_stitchedUnless = new(StringComparer.OrdinalIgnoreCase) { ["web"] = "cdp" };
 
     /// <summary>How long a "no claim" answer is trusted (endpoints and JVMs may appear later, SPEC-PHASE3 §3.2).</summary>
     public static readonly TimeSpan NegativeClaimLifetime = TimeSpan.FromSeconds(5);
@@ -359,6 +367,12 @@ public partial class RoutedElementService : IElementService
             .ThenBy(d => d.Tech, StringComparer.Ordinal);
         foreach (var driver in stitching)
         {
+            if (s_stitchedUnless.TryGetValue(driver.Tech, out var preferred) &&
+                result.Any(r => string.Equals(r.Item1.Tech, preferred, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
             try
             {
                 result.AddRange((await driver.GetEntryRootsAsync(window, view, cancellationToken).ConfigureAwait(false)).Select(r => (driver, r)));

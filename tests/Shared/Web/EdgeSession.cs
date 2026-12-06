@@ -7,7 +7,11 @@ namespace Uix.Tests.Shared;
 /// <param name="Urls">Pages to open: one app window (<paramref name="App"/>) or one tab per URL.</param>
 /// <param name="Scale">Chromium's device scale factor (<c>--force-device-scale-factor</c>).</param>
 /// <param name="ZoomPercent">Default browser zoom of the profile (written to its Preferences before the start).</param>
-public sealed record EdgeLaunch(IReadOnlyList<string> Urls, bool App = true, double Scale = 1.0, int ZoomPercent = 100, int X = 40, int Y = 40, int Width = 900, int Height = 780);
+/// <param name="Exe">Another Chromium build (S28: Playwright-Chromium with the test extension); <c>null</c> = Edge.</param>
+/// <param name="Extra">Additional command-line arguments (e.g. <c>--load-extension</c>).</param>
+public sealed record EdgeLaunch(
+    IReadOnlyList<string> Urls, bool App = true, double Scale = 1.0, int ZoomPercent = 100, int X = 40, int Y = 40, int Width = 900, int Height = 780,
+    string? Exe = null, IReadOnlyList<string>? Extra = null);
 
 /// <summary>
 /// A private Microsoft Edge for desktop tests (S15): its own temporary <c>--user-data-dir</c> (never the user's browser, which
@@ -52,7 +56,8 @@ internal sealed class EdgeSession : IDisposable
     public static EdgeSession Launch(EdgeLaunch launch)
     {
         ArgumentNullException.ThrowIfNull(launch);
-        if (EdgeExe is null)
+        var exe = launch.Exe ?? EdgeExe;
+        if (exe is null)
         {
             Assert.Skip("Microsoft Edge is not installed.");
         }
@@ -69,7 +74,7 @@ internal sealed class EdgeSession : IDisposable
 
         // ShellExecute: Edge must not inherit the test host's output handles. Edge hands over to a new browser process, and a
         // helper outside the killed tree (e.g. crashpad of the launcher) kept them open once, so `dotnet test` waited for hours.
-        var info = new ProcessStartInfo(EdgeExe!) { UseShellExecute = true };
+        var info = new ProcessStartInfo(exe) { UseShellExecute = true };
         foreach (var argument in new[]
                  {
                      $"--user-data-dir={profile}", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check",
@@ -80,6 +85,11 @@ internal sealed class EdgeSession : IDisposable
                      string.Create(CultureInfo.InvariantCulture, $"--window-position={launch.X},{launch.Y}"),
                      string.Create(CultureInfo.InvariantCulture, $"--window-size={launch.Width},{launch.Height}"),
                  })
+        {
+            info.ArgumentList.Add(argument);
+        }
+
+        foreach (var argument in launch.Extra ?? [])
         {
             info.ArgumentList.Add(argument);
         }

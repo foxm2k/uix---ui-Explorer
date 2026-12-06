@@ -11,9 +11,11 @@ using Uix.Driver.Msaa.Actions;
 using Uix.Driver.Ocr;
 using Uix.Driver.Ocr.Actions;
 using Uix.Driver.Uia;
+using Uix.Driver.Web;
 using Uix.Platform.Windows;
 using Uix.Platform.Windows.Overlay;
 using Uix.Protocol;
+using Uix.Protocol.Bridge;
 using Uix.Protocol.Dtos;
 
 namespace Uix.Daemon;
@@ -25,6 +27,10 @@ namespace Uix.Daemon;
 /// <param name="MsaaOptions">MSAA/IA2 driver settings (S16); <c>null</c> = <c>drivers.msaa</c> of <c>%LOCALAPPDATA%\Uix\config.json</c>.</param>
 /// <param name="JavaOptions">Java Access Bridge settings (S17); <c>null</c> = <c>drivers.java</c> of <c>%LOCALAPPDATA%\Uix\config.json</c>.</param>
 /// <param name="OcrOptions">OCR driver settings (S25); <c>null</c> = <c>drivers.ocr</c> of <c>%LOCALAPPDATA%\Uix\config.json</c>.</param>
+/// <param name="WebOptions">
+/// Settings of the browser-extension driver (S28); <c>null</c> = <c>drivers.web</c> of <c>%LOCALAPPDATA%\Uix\config.json</c>. Its
+/// bridge pipe is <c>&lt;pipe&gt;.web</c>.
+/// </param>
 /// <param name="Actions">Action policy (SPEC-PHASE4 §3.2); <c>null</c> = read-only.</param>
 /// <param name="ShutdownRunning">
 /// <c>--replace</c>: asks a daemon already running on this pipe to shut down (<c>system.shutdown</c>); the host then waits up to 5 s
@@ -37,7 +43,8 @@ public sealed record DaemonHostOptions(
     JavaOptions? JavaOptions = null,
     ActionPolicy? Actions = null,
     OcrOptions? OcrOptions = null,
-    Func<CancellationToken, Task>? ShutdownRunning = null);
+    Func<CancellationToken, Task>? ShutdownRunning = null,
+    WebOptions? WebOptions = null);
 
 /// <summary>Composes the real Windows daemon (UIA driver, hooks, overlay) and runs it until cancelled or shut down.</summary>
 public static class DaemonHost
@@ -177,6 +184,16 @@ public static class DaemonHost
         }
 
         using var ocr = new OcrDriver(ocrOptions, WindowsOcrScreen.Instance, OcrEngines.Windows, new UiaOcrHosts(driver));
+
+        // S28: the browser extension connects through its native host to the bridge pipe <pipe>.web; without a browser the driver is
+        // unavailable (invariant 14). Read-only: daemon.hello never offers actions in S28.
+        var webOptions = (options.WebOptions ?? WebOptions.Load()) with { ActionsEnabled = false };
+        foreach (var warning in webOptions.Warnings)
+        {
+            log.Warn($"web: {warning}");
+        }
+
+        await using var web = new WebDriver(webOptions, log: message => log.Info(message));
         var registry = new ElementRegistry();
 
         // S20: executors exist only with --allow-actions (the factory is called only then, invariant 8); the flash overlay is lazy.
@@ -185,7 +202,7 @@ public static class DaemonHost
         var serverOptions = new DaemonServerOptions(pipeName, ServerVersion, CapabilitiesFor(options.Automation));
         await using var server = new DaemonServer(
             serverOptions, new WindowsPickerPlatform(ui, overlay),
-            new UiaElementService(driver, registry, foreign: [new CdpInspectionDriver(cdp), new MsaaInspectionDriver(msaa), new JavaInspectionDriver(java), new OcrInspectionDriver(ocr)], log: log), log,
+            new UiaElementService(driver, registry, foreign: [new CdpInspectionDriver(cdp), new MsaaInspectionDriver(msaa), new JavaInspectionDriver(java), new OcrInspectionDriver(ocr), new WebInspectionDriver(web)], log: log), log,
             new WindowsHighlightPlatform(highlightPool), new WindowsScreenCapturePlatform(),
             new ActionComposition(
                 options.Actions ?? ActionPolicy.Disabled, new WindowsActionPlatform(),
@@ -197,6 +214,8 @@ public static class DaemonHost
         var run = server.RunAsync(cancellationToken);
         await server.Listening.ConfigureAwait(false);
         log.Info($"Uix daemon {ServerVersion} listening on \\\\.\\pipe\\{pipeName} (pid {Environment.ProcessId})");
+        web.StartBridge(BridgeInfo.PipeName(pipeName));
+        log.Info(webOptions.Enabled ? $"web driver: bridge pipe \\\\.\\pipe\\{BridgeInfo.PipeName(pipeName)}" : "web driver: disabled");
 
         // First endpoint scan in the background (cheap Win32 + loopback probes), so the first system.hello does not wait for it.
         _ = Task.Run(() => log.Info($"cdp driver: {(cdp.Availability.IsReady ? "ready – " : "")}{cdp.StatusDetail}"), CancellationToken.None);

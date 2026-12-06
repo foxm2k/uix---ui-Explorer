@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsTestProject>true</IsTestProject>
+    <TargetFramework>net10.0-windows</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Uix.NativeHost\Uix.NativeHost.csproj" />
+    <ProjectReference Include="..\..\src\Uix.Platform.Windows\Uix.Platform.Windows.csproj" />
+    <!-- Build order only: process tests run artifacts/bin/Uix.Cli/<pivot>/uix.exe (ext, native-host) and Uix.NativeHost.exe. -->
+    <ProjectReference Include="..\..\src\Uix.Cli\Uix.Cli.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The installer itself for the opt-in HKCU test (RegistryOptInTests); its host name parameter is reachable from tests only. -->
+    <Compile Include="..\..\src\Uix.Cli\Extension\ExtInstaller.cs" Link="Shared\ExtInstaller.cs" />
+  </ItemGroup>
+</Project>

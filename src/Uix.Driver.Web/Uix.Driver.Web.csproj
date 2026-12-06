@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    S28: driver web:: (SPEC-PHASE6 §6). Reads web pages through the Uix browser extension: bridge pipe <pipe>.web (NDJSON, the
+    daemon calls, the extension answers), DOM snapshots per tab, the CDP vocabulary, geometry and window mapping of Uix.Driver.Cdp.
+    Read-only in S28; never starts, stops or configures a browser.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>Uix.Driver.Web</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Uix.Core\Uix.Core.csproj" />
+    <ProjectReference Include="..\Uix.Protocol\Uix.Protocol.csproj" />
+    <ProjectReference Include="..\Uix.Platform.Windows\Uix.Platform.Windows.csproj" />
+    <ProjectReference Include="..\Uix.Driver.Cdp\Uix.Driver.Cdp.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Uix.Driver.Web.Tests" />
+  </ItemGroup>
+</Project>

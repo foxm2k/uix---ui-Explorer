@@ -31,7 +31,8 @@ public sealed partial class SelectorService
     /// <param name="webAlternative">
     /// <c>selector.generate</c> (S18, SPEC-PHASE3 §5.2): for a UIA element in Chromium content with a ready <c>cdp</c> driver, add
     /// the CDP selector of the same element as the first alternative (best effort within the budget, never replacing the UIA
-    /// selector). The picker leaves it out (its notification has no alternatives).
+    /// selector). Without a ready <c>cdp</c> driver (or without a CDP answer) the <c>web</c> driver of the browser extension stands in
+    /// (S28, SPEC-PHASE6 §6.2). The picker leaves it out (its notification has no alternatives).
     /// </param>
     public async Task<SelectorGenerateResult> GenerateAsync(string elementId, TimeSpan timeout, CancellationToken cancellationToken, bool webAlternative = false)
     {
@@ -81,11 +82,26 @@ public sealed partial class SelectorService
     /// </summary>
     private async Task<string?> TryWebAlternativeAsync(INode node, CancellationToken budget, CancellationToken caller)
     {
-        const string Web = "cdp";
+        foreach (var tech in s_webAlternativeTechs)
+        {
+            if (await TryWebAlternativeAsync(node, tech, budget, caller).ConfigureAwait(false) is { } text)
+            {
+                return text;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Drivers that may give the web alternative, in order: DevTools first, the browser extension second.</summary>
+    private static readonly string[] s_webAlternativeTechs = ["cdp", "web"];
+
+    private async Task<string?> TryWebAlternativeAsync(INode node, string tech, CancellationToken budget, CancellationToken caller)
+    {
         if (!string.Equals(node.Tech, elements.Drivers.DefaultTech, StringComparison.OrdinalIgnoreCase)
             || !string.Equals(node.GetAttribute("fw"), "Chrome", StringComparison.OrdinalIgnoreCase)
             || node is not { Bounds: { Width: > 0, Height: > 0 } bounds, IsOffscreen: false }
-            || !elements.Drivers.TryGet(Web, out var driver) || !driver.Availability.IsReady)
+            || !elements.Drivers.TryGet(tech, out var driver) || !driver.Availability.IsReady)
         {
             return null;
         }
@@ -94,7 +110,7 @@ public sealed partial class SelectorService
         own.CancelAfter(WebAlternativeBudget);
         try
         {
-            var located = await elements.FromPointAsync(bounds.X + (bounds.Width / 2), bounds.Y + (bounds.Height / 2), Web, strict: true, own.Token)
+            var located = await elements.FromPointAsync(bounds.X + (bounds.Width / 2), bounds.Y + (bounds.Height / 2), tech, strict: true, own.Token)
                 .ConfigureAwait(false);
             if (located?.Node.Rect is not { } rect
                 || Math.Abs(rect.X - bounds.X) > WebAlternativeTolerancePx || Math.Abs(rect.Y - bounds.Y) > WebAlternativeTolerancePx

@@ -1,0 +1,592 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:uix:bridge:v1",
+  "title": "Uix extension bridge v1",
+  "bridgeVersion": 1,
+  "requests": [
+    {
+      "name": "tabs.list",
+      "params": "TabsListParams",
+      "result": "TabsListResult"
+    },
+    {
+      "name": "dom.snapshot",
+      "params": "DomSnapshotParams",
+      "result": "DomSnapshotResult"
+    },
+    {
+      "name": "dom.hitTest",
+      "params": "DomHitTestParams",
+      "result": "DomHitTestResult"
+    }
+  ],
+  "notifications": [
+    {
+      "name": "host.hello",
+      "params": "HostHello"
+    },
+    {
+      "name": "ext.hello",
+      "params": "ExtHello"
+    },
+    {
+      "name": "daemon.hello",
+      "params": "DaemonHello"
+    },
+    {
+      "name": "tabs.changed",
+      "params": "TabsChanged"
+    },
+    {
+      "name": "chunk",
+      "params": "BridgeChunk"
+    }
+  ],
+  "errorCodes": {
+    "UnknownMethod": -32601,
+    "InvalidParams": -32602,
+    "TabGone": -32100,
+    "NoSiteAccess": -32101,
+    "NotScriptable": -32102,
+    "TooLarge": -32103,
+    "Timeout": -32104,
+    "Refused": -32105
+  },
+  "$defs": {
+    "BridgeAttribute": {
+      "title": "BridgeAttribute",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ]
+    },
+    "BridgeChunk": {
+      "title": "BridgeChunk",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer"
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "last": {
+          "type": "boolean"
+        },
+        "data": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "seq",
+        "last",
+        "data"
+      ]
+    },
+    "BridgeFrame": {
+      "title": "BridgeFrame",
+      "type": "object",
+      "properties": {
+        "frameId": {
+          "type": "integer"
+        },
+        "parentFrameId": {
+          "type": "integer"
+        },
+        "documentId": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "metrics": {
+          "$ref": "#/$defs/BridgeMetrics"
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BridgeNode"
+          }
+        }
+      },
+      "required": [
+        "frameId",
+        "parentFrameId",
+        "documentId",
+        "url",
+        "metrics",
+        "nodes"
+      ]
+    },
+    "BridgeMetrics": {
+      "title": "BridgeMetrics",
+      "type": "object",
+      "properties": {
+        "devicePixelRatio": {
+          "type": "number"
+        },
+        "offsetX": {
+          "type": "number"
+        },
+        "offsetY": {
+          "type": "number"
+        },
+        "scale": {
+          "type": "number"
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "innerWidth": {
+          "type": "number"
+        },
+        "innerHeight": {
+          "type": "number"
+        },
+        "scrollX": {
+          "type": "number"
+        },
+        "scrollY": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "devicePixelRatio",
+        "visible",
+        "innerWidth",
+        "innerHeight"
+      ]
+    },
+    "BridgeNode": {
+      "title": "BridgeNode",
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "integer"
+        },
+        "parent": {
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/$defs/BridgeNodeKind"
+        },
+        "role": {
+          "type": "string"
+        },
+        "control": {
+          "type": "boolean"
+        },
+        "attributes": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/BridgeAttribute"
+          }
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "nodeValue": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "axRole": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rect": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BridgeRect"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "contentBox": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BridgeRect"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "childFrameId": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "clips": {
+          "type": "boolean"
+        },
+        "shadowRootType": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sensitive": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "index",
+        "parent",
+        "kind",
+        "role"
+      ]
+    },
+    "BridgeNodeKind": {
+      "title": "BridgeNodeKind",
+      "enum": [
+        "document",
+        "element",
+        "shadowRoot",
+        "text",
+        "comment",
+        "other"
+      ]
+    },
+    "BridgeRect": {
+      "title": "BridgeRect",
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "width": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ]
+    },
+    "BridgeTab": {
+      "title": "BridgeTab",
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "integer"
+        },
+        "windowId": {
+          "type": "integer"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "url": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "width": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "height": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "discarded": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "tabId",
+        "windowId",
+        "active",
+        "url",
+        "title"
+      ]
+    },
+    "BridgeWindow": {
+      "title": "BridgeWindow",
+      "type": "object",
+      "properties": {
+        "windowId": {
+          "type": "integer"
+        },
+        "left": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "top": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "width": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "height": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "state": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "focused": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "windowId"
+      ]
+    },
+    "DaemonHello": {
+      "title": "DaemonHello",
+      "type": "object",
+      "properties": {
+        "bridgeVersion": {
+          "type": "integer"
+        },
+        "actions": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "bridgeVersion",
+        "actions"
+      ]
+    },
+    "DomHitTestParams": {
+      "title": "DomHitTestParams",
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "integer"
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "tabId",
+        "x",
+        "y"
+      ]
+    },
+    "DomHitTestResult": {
+      "title": "DomHitTestResult",
+      "type": "object",
+      "properties": {
+        "frameId": {
+          "type": "integer"
+        },
+        "documentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "index": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "frameId",
+        "index"
+      ]
+    },
+    "DomSnapshotParams": {
+      "title": "DomSnapshotParams",
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "integer"
+        },
+        "maxNodes": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "tabId"
+      ]
+    },
+    "DomSnapshotResult": {
+      "title": "DomSnapshotResult",
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "integer"
+        },
+        "frames": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BridgeFrame"
+          }
+        },
+        "skipped": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "tabId",
+        "frames"
+      ]
+    },
+    "ExtHello": {
+      "title": "ExtHello",
+      "type": "object",
+      "properties": {
+        "bridgeVersion": {
+          "type": "integer"
+        },
+        "extensionVersion": {
+          "type": "string"
+        },
+        "profileId": {
+          "type": "string"
+        },
+        "browserName": {
+          "type": "string"
+        },
+        "browserVersion": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "bridgeVersion",
+        "extensionVersion",
+        "profileId",
+        "browserName",
+        "browserVersion"
+      ]
+    },
+    "HostHello": {
+      "title": "HostHello",
+      "type": "object",
+      "properties": {
+        "hostVersion": {
+          "type": "string"
+        },
+        "origin": {
+          "type": "string"
+        },
+        "browserPid": {
+          "type": "integer"
+        },
+        "browserExe": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "parentWindow": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "hostVersion",
+        "origin",
+        "browserPid"
+      ]
+    },
+    "TabsChanged": {
+      "title": "TabsChanged",
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "TabsListParams": {
+      "title": "TabsListParams",
+      "type": "object"
+    },
+    "TabsListResult": {
+      "title": "TabsListResult",
+      "type": "object",
+      "properties": {
+        "tabs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BridgeTab"
+          }
+        },
+        "windows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BridgeWindow"
+          }
+        }
+      },
+      "required": [
+        "tabs",
+        "windows"
+      ]
+    }
+  }
+}

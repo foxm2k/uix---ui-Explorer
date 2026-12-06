@@ -127,10 +127,14 @@ WAIT_EVENT
 
 // Action guard (Phase 4, S19): pipe client, process tree, AppContainer tokens
 GetNamedPipeClientProcessId
+GetNamedPipeServerProcessId
 CreateToolhelp32Snapshot
 Process32FirstW
 Process32NextW
 PROCESSENTRY32W
+
+// Registry app hives (S28: uix ext tests write into a private hive, never into HKCU)
+RegLoadAppKey
 
 // Hardware input (Phase 4, S20): SendInput, foreground, cursor, keyboard state, input desktop, caption hit test
 SendInput

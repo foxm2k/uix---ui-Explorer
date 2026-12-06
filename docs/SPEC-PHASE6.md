@@ -1,6 +1,7 @@
 # SPEC – Uix Phase 6 (Browser-Extension `web::` und SAP GUI Scripting `sap::`)
-Status: v0.2 · 2026-12-05 · Planung mit dem User abgestimmt (Entscheidungen E1–E12, §17), Probes P-W1…P-W5 ausgewertet
-(`docs/ARCHITECTURE.md` §17.1: Frame-Verknüpfung per `postMessage`, Tab-Zuordnung über Render-Widgets, AK-W4 präzisiert), P-S1 vor S30 · verbindlich für Phase 6, ergänzt `SPEC.md` und `docs/SPEC-PHASE2.md` …
+Status: v0.3 · 2026-12-06 · Planung mit dem User abgestimmt (Entscheidungen E1–E12, §17), Probes P-W1…P-W5 ausgewertet
+(`docs/ARCHITECTURE.md` §17.1: Frame-Verknüpfung per `postMessage`, Tab-Zuordnung über Render-Widgets, AK-W4 präzisiert), S28 umgesetzt
+(ARCHITECTURE §17.2), P-S1 vor S30 · verbindlich für Phase 6, ergänzt `SPEC.md` und `docs/SPEC-PHASE2.md` …
 `docs/SPEC-PHASE5.md`. Bei Widerspruch gilt für Phase-6-Themen dieses Dokument; alles, was hier nicht geändert wird, gilt
 unverändert aus den anderen.
 
@@ -37,7 +38,7 @@ Verbindungsaufbau zu SAP-Systemen; ein 32-Bit-Helper-Prozess.
      Service Worker (MV3) ⇄ chrome.runtime.connectNative("uix.bridge")
        Uix.NativeHost (stdin/stdout, 4-Byte-Längenpräfix, vom Browser gestartet)
          ⇄ \\.\pipe\uix.v1.<sessionId>.web   (NDJSON, CurrentUserOnly, nur Bridge-Methoden)
-           WebBridgeService (Daemon) ⇄ WebDriver (Uix.Driver.Web) ⇄ RoutedElementService
+           WebBridgeServer (Uix.Driver.Web, im Daemon gestartet) ⇄ WebDriver ⇄ RoutedElementService
 ```
 - **Rollen:** Der Daemon ist auf der Bridge der **Aufrufer**, die Extension das **Treiber-Backend**: Befehle gehen Daemon → Extension
   (`dom.*`, `tabs.*`, ab S29a `act.*`), Ergebnisse und wenige Meldungen (`ext.hello`, `tabs.changed`) zurück. Die Extension ruft nie
@@ -70,7 +71,9 @@ Verbindungsaufbau zu SAP-Systemen; ein 32-Bit-Helper-Prozess.
   Größen und Fehlercodes, **nie** Nachrichteninhalte (Invariante 19).
 - stdin-EOF (Port geschlossen, Service Worker beendet, Browser zu) beendet den Host sofort (Pipe zu, Exit 0).
 - Der Host prüft, dass der Pipe-Server ein Uix-Daemon desselben Benutzers ist (`GetNamedPipeServerProcessId`, Image-Name); der Daemon
-  prüft umgekehrt, dass der Client der Web-Pipe ein Native Host ist und seine Elternkette zu einem Chromium-Browser führt.
+  prüft umgekehrt, dass der Client der Web-Pipe ein Native Host ist und seine Elternkette zu einem Chromium-Browser führt (die
+  gemeldete `browserPid` muss ein Vorfahr mit Chromium-Image sein; nur In-Process-Tests schalten das ab, weil der Host dort nicht unter
+  dem Browser läuft).
 
 ### 4.2 Installation (`uix ext`)
 ```

@@ -96,7 +96,7 @@ public static class PageWindowMapper
     /// How well a window rectangle (physical) matches Chromium's window bounds (DIP): scale from the width, then the distance of
     /// height and position. <see cref="double.MaxValue"/> if either is unknown.
     /// </summary>
-    internal static double BoundsScore(NodeBounds? physical, NodeBounds? dip)
+    public static double BoundsScore(NodeBounds? physical, NodeBounds? dip)
     {
         if (physical is not { } p || dip is not { } d || d.Width <= 0 || d.Height <= 0 || p.Width <= 0)
         {

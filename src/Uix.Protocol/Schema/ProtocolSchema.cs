@@ -18,7 +18,12 @@ public static class ProtocolSchema
     /// <summary>Relative path (from the repository root) of the exported method list.</summary>
     public const string MethodsFile = "protocol/schema/methods.json";
 
+    /// <summary>Relative path of the bridge schema (types, requests and notifications of the extension bridge, SPEC-PHASE6 §2).</summary>
+    public const string BridgeFile = "protocol/schema/bridge.schema.json";
+
     private const string DtoNamespace = "Uix.Protocol.Dtos";
+
+    private const string BridgeNamespace = "Uix.Protocol.Bridge";
 
     private static readonly JsonSerializerOptions FileFormat = new()
     {
@@ -31,8 +36,59 @@ public static class ProtocolSchema
     /// <summary>The type schema: <c>$defs</c> with one entry per DTO/enum, sorted by name.</summary>
     public static JsonObject BuildTypes()
     {
+        var defsNode = BuildDefs(RootTypes(), DtoNamespace);
+        return new JsonObject
+        {
+            ["$schema"] = "https://json-schema.org/draft/2020-12/schema",
+            ["$id"] = $"urn:uix:protocol:v{ProtocolInfo.Version}",
+            ["title"] = $"Uix protocol v{ProtocolInfo.Version}",
+            ["$defs"] = defsNode,
+        };
+    }
+
+    /// <summary>
+    /// The internal bridge between daemon and extension (SPEC-PHASE6 §2): its own version, <c>$defs</c> of the bridge DTOs, and the
+    /// requests and notifications with their type names. Not part of the client protocol.
+    /// </summary>
+    public static JsonObject BuildBridge()
+    {
+        var requests = new JsonArray();
+        foreach (var method in Bridge.BridgeProtocol.Requests)
+        {
+            requests.Add(new JsonObject { ["name"] = method.Name, ["params"] = method.ParamsType.Name, ["result"] = method.ResultType.Name });
+        }
+
+        var notifications = new JsonArray();
+        foreach (var notification in Bridge.BridgeProtocol.Notifications)
+        {
+            notifications.Add(new JsonObject { ["name"] = notification.Name, ["params"] = notification.ParamsType.Name });
+        }
+
+        var errorCodes = new JsonObject();
+        foreach (var field in typeof(Bridge.BridgeErrorCodes).GetFields().Where(f => f.IsLiteral).OrderBy(f => f.MetadataToken))
+        {
+            errorCodes[field.Name] = (int)field.GetRawConstantValue()!;
+        }
+
+        var roots = Bridge.BridgeProtocol.Requests.SelectMany(m => new[] { m.ParamsType, m.ResultType })
+            .Concat(Bridge.BridgeProtocol.Notifications.Select(n => n.ParamsType));
+        return new JsonObject
+        {
+            ["$schema"] = "https://json-schema.org/draft/2020-12/schema",
+            ["$id"] = $"urn:uix:bridge:v{Bridge.BridgeInfo.Version}",
+            ["title"] = $"Uix extension bridge v{Bridge.BridgeInfo.Version}",
+            ["bridgeVersion"] = Bridge.BridgeInfo.Version,
+            ["requests"] = requests,
+            ["notifications"] = notifications,
+            ["errorCodes"] = errorCodes,
+            ["$defs"] = BuildDefs(roots, BridgeNamespace),
+        };
+    }
+
+    private static JsonObject BuildDefs(IEnumerable<Type> rootTypes, string ns)
+    {
         var defs = new SortedDictionary<string, JsonNode>(StringComparer.Ordinal);
-        var pending = new Queue<Type>(RootTypes());
+        var pending = new Queue<Type>(rootTypes);
         var seen = new HashSet<Type>();
         while (pending.TryDequeue(out var type))
         {
@@ -41,7 +97,7 @@ public static class ProtocolSchema
                 continue;
             }
 
-            var schema = Export(type, nested => pending.Enqueue(nested));
+            var schema = Export(type, nested => pending.Enqueue(nested), ns);
             var entry = new JsonObject { ["title"] = type.Name };
             foreach (var (key, value) in schema.AsObject())
             {
@@ -60,13 +116,7 @@ public static class ProtocolSchema
             defsNode[name] = schema;
         }
 
-        return new JsonObject
-        {
-            ["$schema"] = "https://json-schema.org/draft/2020-12/schema",
-            ["$id"] = $"urn:uix:protocol:v{ProtocolInfo.Version}",
-            ["title"] = $"Uix protocol v{ProtocolInfo.Version}",
-            ["$defs"] = defsNode,
-        };
+        return defsNode;
     }
 
     /// <summary>Methods, notifications and error codes with the names of their <c>$defs</c> types.</summary>
@@ -118,12 +168,12 @@ public static class ProtocolSchema
         ArgumentNullException.ThrowIfNull(parameterType);
         var defs = new Dictionary<string, JsonNode>(StringComparer.Ordinal);
         var pending = new Queue<Type>();
-        var root = Export(parameterType, pending.Enqueue);
+        var root = Export(parameterType, pending.Enqueue, DtoNamespace);
         while (pending.TryDequeue(out var nested))
         {
             if (!defs.ContainsKey(nested.Name))
             {
-                defs[nested.Name] = Export(nested, pending.Enqueue);
+                defs[nested.Name] = Export(nested, pending.Enqueue, DtoNamespace);
             }
         }
 
@@ -167,7 +217,7 @@ public static class ProtocolSchema
             .Concat(ProtocolMethods.Notifications.Select(n => n.ParamsType))
             .Concat(ProtocolMethods.ExtraTypes);
 
-    private static JsonNode Export(Type type, Action<Type> onNested)
+    private static JsonNode Export(Type type, Action<Type> onNested, string ns)
     {
         var options = new JsonSchemaExporterOptions
         {
@@ -175,7 +225,7 @@ public static class ProtocolSchema
             TransformSchemaNode = (context, node) =>
             {
                 var nodeType = Nullable.GetUnderlyingType(context.TypeInfo.Type) ?? context.TypeInfo.Type;
-                if (context.Path.IsEmpty || nodeType.Namespace != DtoNamespace)
+                if (context.Path.IsEmpty || nodeType.Namespace != ns)
                 {
                     return node;
                 }

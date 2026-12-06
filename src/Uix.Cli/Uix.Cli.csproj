@@ -13,6 +13,8 @@
     <ProjectReference Include="..\Uix.Daemon\Uix.Daemon.csproj" />
     <ProjectReference Include="..\Uix.Client\Uix.Client.csproj" />
     <ProjectReference Include="..\Uix.Mcp\Uix.Mcp.csproj" />
+    <!-- S28: `uix native-host` alias and `uix ext install` (copies Uix.NativeHost.exe from this output folder). -->
+    <ProjectReference Include="..\Uix.NativeHost\Uix.NativeHost.csproj" />
   </ItemGroup>
 
   <!--

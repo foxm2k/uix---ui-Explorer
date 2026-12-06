@@ -1,6 +1,6 @@
 # Architektur – Uix
-Status: v2.2 · 2026-12-05 · Phase 2, 3, 4 (S19–S23) und 5 (S24–S27) automatisiert umgesetzt, offen ist der gesammelte manuelle
-Endtest (Phase 1–5); Phase 6 (S28–S30) geplant · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md` … `docs/SPEC-PHASE6.md`
+Status: v2.3 · 2026-12-06 · Phase 2, 3, 4 (S19–S23) und 5 (S24–S27) automatisiert umgesetzt, offen ist der gesammelte manuelle
+Endtest (Phase 1–5); Phase 6 läuft (S28 umgesetzt, S29a–S30 offen) · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md` … `docs/SPEC-PHASE6.md`
 (das *Was*) um das *Wie*
 
 ## 1. Überblick
@@ -109,9 +109,9 @@ Wurzelauflösung) mit der Erfassung im Router (`RoutedElementService.Snapshot.cs
 `Uix.Platform.Windows/Input`, zustandsloser Code-Export in `Uix.Core/Codegen`.
 
 **Ab S28 (Phase 6, `docs/SPEC-PHASE6.md`, §17):** `Uix.NativeHost` (net10.0-windows, nur `Protocol`: Native-Messaging-Framing ↔
-Web-Bridge-Pipe), `Uix.Protocol/Bridge` (interne Bridge-DTOs, `bridgeVersion`), `Uix.Driver.Web` (net10.0-windows, nur `Core` +
-`Platform.Windows`; DOM-Modell, Vokabular und Geometrie wie CDP), im Daemon die Web-Bridge (Pipe `….web`, Sitzungen) und
-`Windows/WebInspectionDriver`, Verwaltung `uix ext` in `Uix.Cli` (Registry über ein übergebenes Wurzelhandle), Extension
+Web-Bridge-Pipe), `Uix.Protocol/Bridge` (interne Bridge-DTOs, `bridgeVersion`), `Uix.Driver.Web` (net10.0-windows, `Core`,
+`Protocol`, `Platform.Windows`, `Driver.Cdp`; DOM-Modell, Vokabular und Geometrie wie CDP, dazu die Web-Bridge `WebBridgeServer` mit
+Pipe `….web` und Sitzungen), im Daemon `Windows/WebInspectionDriver` und der Start der Bridge (`DaemonHost`), Verwaltung `uix ext` in `Uix.Cli` (Registry über ein übergebenes Wurzelhandle), Extension
 `src/browser-extension` (Vite + TypeScript, MV3). **Ab S30:** `Uix.Driver.Sap` (`ISapGuiApi`, rohes `IDispatch`, STA-Lane) und die
 Test-COM-App `Uix.TestApp.SapFake`.
 
@@ -480,7 +480,7 @@ Details und Probe-Ergebnisse: §16.
  Content-Script (isolierte Welt, pro Frame) ⇄ Service Worker ⇄ connectNative("uix.bridge")
    ⇄ Uix.NativeHost (4-Byte-Längenpräfix ↔ NDJSON, Origin-Pinning, Stücke ≤ 8 MB, Daemon → Browser ≤ 1 MB)
    ⇄ \\.\pipe\uix.v1.<sessionId>.web  (nur Bridge-Methoden, CurrentUserOnly)
-   ⇄ Web-Bridge im Daemon (Sitzungen: browserPid, Profil, Extension) ⇄ WebDriver (Uix.Driver.Web) ⇄ RoutedElementService
+   ⇄ WebBridgeServer (Uix.Driver.Web, im Daemon gestartet; Sitzungen: browserPid, Profil, Extension) ⇄ WebDriver ⇄ RoutedElementService
 ```
 - Der Daemon ruft (`tabs.*`, `dom.*`, ab S29a `act.*`), die Extension antwortet; die Bridge kennt keine Client-Methoden.
 - Viewport-Ursprung und Tab-Zuordnung kommen aus dem Daemon (Render-Widget, UIA-Dokument), Rechtecke in CSS-Pixeln aus der Extension.
@@ -571,7 +571,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S25 OCR-Treiber** | `Uix.Driver.Ocr` mit WinRT-ABI-Interop, `IOcrEngine`/`FakeOcrEngine`, Attach an UIA-Elemente mit Rechteck, `region/line/word`, Cache, Kacheln, Sichtbarkeit, Generator-Profil, Hardware-Aktionen, `guarded` RDP/VM-Clients; Canvas-Fläche in der TestApp | Fake-Tests, IID-Contract-Test, Desktop gegen die Canvas-Fläche, `Category=Input`-Klick; AK-O1…O5 |
 | ✅ | **S26 LLM-Snapshot & Set-of-Mark** | `page.snapshot`, `page.annotatedScreenshot`, interaktive Rollen pro Treiber, Verdichtung, Textformat, Ziffernschrift, CLI `uix snapshot`/`screenshot --annotate`, Python, MCP-Tools 13/14 mit Phase-5-Baseline | Core-/Daemon-Tests, Pixeltests, MCP-Snapshot- und Präfix-Test, Desktop multi-tech; AK-V1…V4 |
 | ✅ | **S27 Recorder & Code-Export** | `recorder.*`, `code.export`, Recorder-Hooks, Bündelung, Zielauflösung, Datenschutz, `● REC`, `Uix.Core/Codegen` (Python/C#/PowerShell), ergonomische Überladungen in `Uix.Client`, Recorder-Ansicht im Inspector; Probe P-R1 vorab | Fake-Hooks, Codegen-Snapshots + Ausführung, Inspector, `Category=Input` mit markierter Eingabe; AK-R1…R5, AK-T4 |
-| ⬜ | **S28 Browser-Extension lesend (Phase 6)** | `Uix.NativeHost` (+ `uix native-host`), `uix ext install/uninstall/status` (HKCU, App-Hive-Tests), Bridge-DTOs + `SchemaExport`, MV3-Extension `src/browser-extension` (Service Worker, Content-Scripts, Shadow-DOM, Frames/OOPIF, Popup, Test-Build), `Uix.Driver.Web` + Web-Bridge + Claims/Stitching, Koordinaten, `driverStatus`; Probes P-W1…P-W5 vorab | Host-Fuzzing, App-Hive, Vitest, Playwright-Chromium mit Test-Bridge gegen die Web-TestApp, CDP/UIA als Vergleich; AK-W1…W5 |
+| ✅ | **S28 Browser-Extension lesend (Phase 6)** | `Uix.NativeHost` (+ `uix native-host`), `uix ext install/uninstall/status` (HKCU, App-Hive-Tests), Bridge-DTOs + `SchemaExport`, MV3-Extension `src/browser-extension` (Service Worker, Content-Scripts, Shadow-DOM, Frames/OOPIF, Popup, Test-Build), `Uix.Driver.Web` + Web-Bridge + Claims/Stitching, Koordinaten, `driverStatus`; Probes P-W1…P-W5 vorab | Host-Fuzzing, App-Hive, Vitest, Playwright-Chromium mit Test-Bridge gegen die Web-TestApp, CDP/UIA als Vergleich; AK-W1…W5 |
 | ⬜ | **S29a `web::`-Aktionen** | `act.*` in der Extension, `WebActionableDriver`/`WebActionExecutor`, `allowedOrigins` Pflicht, `SyntheticEvents`, Hardware-`sendKeys` | Fake-Extension (Read-only-Beweis), Chromium-Desktop, `Category=Input`; AK-W6 |
 | ⬜ | **S29b `web::`-Integration** | Snapshot/Set-of-Mark, Recorder (`preferTech: "web"`), Inspector, CLI, Python, MCP-Baseline | Daemon-/Desktop-/Inspector-/MCP-Tests; AK-W7 |
 | ⬜ | **S30 SAP GUI Scripting** (ggf. S30a/S30b) | `Uix.Driver.Sap` (`ISapGuiApi`, rohes `IDispatch`, ROT, STA-Lane), Vokabular, Grids, Generator, Diagnosen, Aktionen hinter dem Guard (`guarded`, OK-Code-Flag); `Uix.TestApp.SapFake`; Probe P-S1 vorab | `FakeSapGuiApi`, Test-COM-App über die ROT, manueller Prüfplan; AK-S1…S5 |
@@ -616,6 +616,27 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   unverändert. Registry nur über `uix ext install` (HKCU), Tests im App-Hive (`RegLoadAppKey`), echte HKCU-Schreibvorgänge nur opt-in
   (`UIX_TEST_REGISTRY=1`). Test-Browser ist Playwright-Chromium (Skip ohne). Neue Dev-Abhängigkeit nur `@types/chrome` (MIT). SAP
   clean-room ohne SAP-Binaries, nur explizit, `guarded`.
+
+### Übergabe (Stand nach S28 · 2026-12-06)
+- **Stand:** Phase 6 läuft. Probes P-W1…P-W5 ausgewertet (§17.1, keine Kernentscheidung gekippt). S28 (Browser-Extension lesend,
+  Treiber `web::`, AK-W1…W5) ist umgesetzt – Details, Entscheidungen und Tests in §17.2. Client-Protokoll unverändert
+  (`protocolVersion` 1, keine neue Methode); intern neu: Bridge-DTOs `bridgeVersion` 1 mit `bridge.schema.json`/`bridge.ts`. MCP
+  unverändert (`*.phase5.json`).
+- **Tests:** Clean-Build ohne Warnungen; `SchemaExport --check` aktuell; Extension lint/Vitest (23) grün, Inspector-Vitest (323) grün;
+  Unit/Contract 1716 (1715 grün, 1 Skip = `RegistryOptInTests` ohne Opt-in); Desktop/CLI nacheinander ohne `UIX_TEST_INPUT`/`UIX_TEST_REGISTRY`: 326 (320 grün, 6 Skips = Hardware-Input). Im parallelen Unit-Lauf scheiterten einmal unter Last `SetOfMarkRendererTests` (Zeitbudget) und `TreeRpcTests.Unexpected_driver_failure…` (abgeschnittenes `system.hello`); einzeln und sequenziell grün, S28 berührt diesen Code nicht. Die Web-E2E-Tests
+  brauchen Playwright-Chromium unter `%LOCALAPPDATA%\ms-playwright` (sonst Skip).
+- **Wichtige Entscheidungen:** Die Bridge (`WebBridgeServer`) liegt in `Uix.Driver.Web`, der Daemon startet sie nur; der Kanal besitzt
+  und schließt die Pipe. Die Vorfahren-Prüfung des Browsers ist im Daemon immer an, nur In-Process-E2E schalten sie ab. `web` wird nur
+  gestitcht, wo `cdp` nichts stitcht. `web` ist noch kein Policy-Tech (`techNotAllowed`), das kommt mit S29a – Abweichung von SPEC-PHASE6 §12, vom User zu bestätigen (§17.2).
+- **Nächster Schritt S29a (`web::`-Aktionen, SPEC-PHASE6 §8.3/§9, AK-W6):** `act.*` in `rpc.ts`/`commands.ts` und im Content-Script
+  (nur nach `daemon.hello { actions: true }`, fester Katalog; `insertText` zuerst, Fallback nativer Setter, Warnung `SyntheticEvents`),
+  `WebOptions.ActionsEnabled` aus `--allow-actions` (heute in `DaemonHost` fest `false`), `ActionPolicy.KnownTechs` + `web` mit
+  Pflicht-`allowedOrigins` (gegen die URL aus `tabs.list`/Frame, nicht aus der Seite), Warnzeile für Policies ohne `techs`,
+  `WebActionableDriver`/`WebActionExecutor` (Frist 1 s → `dispatched` + `TargetBusy`), `sendKeys` nur über die Hardware-Pipeline;
+  Contract-Test „read-only-Daemon schickt nie `act.*`“ gegen `FakeBridge` (`Requests`). E2E wie S28 über `ExtensionFixture`, mit
+  einem Aktions-Daemon auf privater Pipe (`--exit-with`) bzw. In-Process mit `ActionHarness`.
+- **Offen:** gesammelter manueller Endtest Phase 1–5 plus S28-01…06 (`docs/manual-tests.md`, echtes Profil nur manuell, schreibt
+  HKCU); `UIX_TEST_REGISTRY`-Opt-in-Test einmal nach Ankündigung (DoD Phase 6); S29b, S30 (Probe P-S1 vorab); S31.
 
 ### Übergabe (Stand nach S27 · Phase 5 automatisiert fertig · 2026-12-05)
 - **Stand:** S24–S27 sind fertig (SPEC-PHASE5 §11 „automatisiert erfüllt“). S27 (Aktions-Recorder mit Code-Export, SPEC-PHASE5 §6,
@@ -2554,3 +2575,79 @@ Tab-Zuordnung), AK-W4 präzisiert.
   lösen aber Default-Aktionen aus (Label-Klick schaltet die Checkbox mit einem `change` `isTrusted: true`, Link-Klick navigiert zum
   Anker, Klick im geschlossenen Shadow-DOM kommt an); `focus()` feuert ohne Fensterfokus kein `focus`-Event. `select`: `selected` +
   `input`/`change` (synthetisch). → Plan E6 bestätigt (`insertText` zuerst, Fallback nativer Setter, Warnung `SyntheticEvents`).
+
+### 17.2 Umsetzung S28 (Browser-Extension lesend, Treiber `web::`)
+- **Projekte:** `Uix.Protocol/Bridge` (`BridgeDtos`, `BridgeInfo`: `bridgeVersion` 1, Methoden, Fehlercodes -32100…-32105, Pipe-Name
+  `<clientPipe>.web`, feste IDs `ProductionExtensionId`/`TestExtensionId`, `BrowserImages`); `SchemaExport` schreibt
+  `protocol/schema/bridge.schema.json` und `src/browser-extension/src/generated/bridge.ts` (`BridgeTypeScriptGenerator`), `--check`
+  prüft beide. `Uix.NativeHost` (nur `Protocol` + `Platform.Windows`-Prozessinfo): `NativeMessaging` (4-Byte-LE-Framing, Grenzen),
+  `NativeHostRelay` (Host-Hello zuerst, kompakte NDJSON-Zeilen, `MaxDepth` 256, Stücke `chunk { id, seq, last, data }` ≤ 32 MB,
+  Daemon-Nachrichten > 1 MiB → Bridge-Fehler `TooLarge` an den Daemon, Discovery alle 2 s, nach Reconnect `host.hello` + gespeichertes
+  `ext.hello` erneut), `HostLog` (nur Methoden, Größen, Codes); Alias `uix native-host`. `uix ext install/uninstall/status` in
+  `Uix.Cli/Extension/ExtInstaller.cs` gegen ein übergebenes Registry-Wurzelhandle; die versteckten Optionen `--registry-hive DATEI`
+  (privater Hive per `RegLoadAppKey`, `Uix.Platform.Windows/AppHive.cs`) und `--root ORDNER` gibt es nur für Tests.
+  `Uix.Driver.Web` hängt an `Core`, `Protocol`, `Platform.Windows` und `Driver.Cdp` (Geometrie `CdpGeometry`, Render-Widgets,
+  `PageWindowMapper.BoundsScore`; Vokabular und Generator-Profil von `cdp`).
+- **Bridge im Treiber, nicht im Daemon:** `WebBridgeServer` (in `Uix.Driver.Web/WebBridge.cs`) lauscht auf `<pipe>.web`
+  (`CurrentUserOnly`), prüft den Client (Image in `WebOptions.HostImages`, `host.hello.origin` = `chrome-extension://[a-p]{32}/`,
+  `browserPid` > 0 und – `RequireBrowserAncestor`, im Daemon immer an – Vorfahr des Clients mit Chromium-Image) und baut daraus
+  `JsonRpcBridgeChannel` + `WebSession`. `ext.hello` wird in beliebiger Reihenfolge zu `host.hello` angenommen (StreamJsonRpc stellt
+  die beiden Notifications parallel zu). Der Kanal besitzt die Pipe und schließt sie beim Dispose (`UixWire.CreateHandler` lässt
+  Streams offen) – sonst merkt ein Host den Neustart des Daemons nicht (Regressionstest `Stopping_the_driver_closes_the_pipe…`).
+  Verbindungsende → `WebSession.DisposeAsync`, Elemente der Sitzung `ElementStale`. Sitzungsschlüssel `browserPid-profileId`; eine neue
+  Verbindung mit gleichem Schlüssel ersetzt die alte. Der Daemon startet die Bridge nach `server.Listening` (`DaemonHost`, Log-Zeile mit
+  Pipe), `drivers.web.enabled` aus `config.json` (`WebOptions.Load`; unbekannte Schlüssel → Warnung im Log); `ActionsEnabled` ist in
+  S28 immer `false` (`daemon.hello { actions: false }`).
+- **Treiber:** `WebSession` cacht `tabs.list` 500 ms (invalidiert durch `tabs.changed`) und DOM-Aufnahmen pro Tab (300 ms, frisch
+  100 ms, gemeinsame Aufnahme, Refresh-ahead für Hit-Tests). `WebSnapshotBuilder` baut aus `dom.snapshot` die Frames, hängt verknüpfte
+  Frames unter ihr `iframe` (Frame-Versatz = Content-Box, verkettet; Clip = Viewport ∩ Dokument ∩ clippende Elemente), lässt `head`,
+  `script`, `style`, `template` in `control`/`content` weg und meldet unverknüpfte Frames als übersprungen. `WebPlacement` ordnet Tabs
+  über `PageWindowMapper` mit synthetischen Metriken Render-Widgets zu (Skalierung = physische / DIP-Fensterbreite). Physische
+  Rechtecke über `CdpGeometry.ToPhysical`. Hit-Test: Render-Widget unter dem Punkt → `ToCss` → `dom.hitTest` → nächstes Control.
+  Properties ohne Werte (nur `IsSensitive`, Frame/Dokument/Index, Tab, Browser, Extension-Version, `attr.*`). Fehler: Sitzung zu →
+  `ElementStale`; Bridge-`Timeout` → `TimeoutException` (nur dieser Tab); andere Bridge-Fehler → stale.
+- **Router:** `WebInspectionDriver` (Daemon) = `supplement` + Stitching, `CanClaimPrimary` false; `s_stitchOrder = java, cdp, web`
+  und `s_stitchedUnless { web → cdp }`: hat `cdp` ein Fenster gestitcht, bleibt `web` nur in `alternateTechs` (Unit-Test
+  `Web_is_only_stitched_where_cdp_stitched_nothing…`). Die Generator-Alternative versucht `cdp`, dann `web`.
+- **Abweichungen von SPEC-PHASE6 (mit dem User zu bestätigen):** (1) §12 nennt `web` in `ActionPolicy.techs` für S28; umgesetzt ist
+  es noch nicht (`ActionPolicy.KnownTechs` ohne `web`, Ziele im `web`-Inhalt → `techNotAllowed`), weil es ohne die Pflicht für
+  `allowedOrigins` und ohne `act.*` (beides S29a) nur eine Lücke im Default wäre. (2) Tabs ohne Site-Freigabe bzw. nicht skriptbare
+  Seiten erscheinen als Einstiegswurzel ohne Kinder; den Grund nennt der Hinweis `PartialResult` („no site access granted …“), nicht
+  `NoForeignContent` (§5.3), weil der Core-Matcher `NoForeignContent` nur ohne Einstiegswurzel meldet.
+- **Bekannt:** Die Test-Schalter des Hosts (`UIX_NATIVE_HOST_TRUSTED_SERVER`, `UIX_NATIVE_HOST_BROWSER_PID`) wirken auch im
+  ausgelieferten Host; wer die Umgebung des Browsers setzen kann, ist ohnehin derselbe Benutzer (Bedrohungsmodell §8.1). Das Popup zeigt
+  nach dem Ende des Daemons weiter „verbunden“, bis der Port neu aufgebaut wird (der Host hält den Port offen und meldet den Verlust
+  nicht); erst mit S29b angehen.
+- **Review-Fixes:** Hängende Tabs schlagen nach einer abgelaufenen Anfrage sofort fehl (`WebPageHungException`), eine Probe alle
+  500 ms beendet den Zustand; Suchen über mehrere Tabs laufen parallel. Die Extension injiziert und fragt pro Frame mit Frist (500 ms,
+  Snapshot 1,2 s), adressiert jede Nachricht an die `documentId` des Frames und häuft keine Aufrufe an einen hängenden Renderer an
+  (Hauptframe → Bridge-Fehler `Timeout`). Bridge-Fehler außer `TabGone` → `AccessDenied` bzw. übersprungener Teil mit Grund statt
+  stilles „veraltet“. Accept-Schleife ohne Absturz/Log-Flut, Versionsprüfung `bridgeVersion`, Relay ohne HTML-Escaping (Grenze auf
+  den gesendeten Text), `uix ext status --pipe`, `--root` nur mit `--registry-hive`, `uninstall` löscht nur den eigenen Schlüssel,
+  Opt-in-Test `RegistryOptInTests` (`UIX_TEST_REGISTRY=1`, Name `uix.test.<guid>`, nicht ausgeführt).
+- **Extension** (`src/browser-extension`, Vite + TS, `npm run build:all` → `artifacts/browser-extension/prod|test`, von
+  `Uix.NativeHost.csproj` mitgebaut, `-p:SkipBrowserExtension=true` überspringt): Service Worker `background/` (`rpc.ts` feste
+  Befehlsliste, Parameterprüfung vor dem Handler, Stücke surrogat-sicher; `connection.ts` Backoff 0,5 … 30 s, Reset nach langer
+  Verbindung, Alarm 0,5 min, Tab-/Navigations-Listener; `commands.ts` `tabs.list`, `dom.snapshot` (Injektion per
+  `executeScript({ files: ['content.js'], allFrames: true })`, Frame-Handshake, Eltern vor Kindern, Knotenbudget), `dom.hitTest`
+  (Abstieg durch Frames); `nativeTransport.ts` bzw. im Test-Build `testTransport.ts` (WebSocket zur Loopback-Test-Bridge, Port aus
+  `test-bridge.json`)); Content-Script `content/` (`dom.ts` Baum mit offenem/geschlossenem Shadow-DOM, `accname.ts` Näherung,
+  `sensitive.ts`; liest keine Werte); Popup (Verbindung, Freigabe „diese Site“/„alle Sites“). `scripts/manifest.mjs` erzeugt beide
+  Manifeste (ID aus `key`).
+- **Tests:** `Uix.Protocol.Tests/BridgeContractTests` (DTO-Regeln, Methodenlisten, Client-Pipe kennt keine Bridge-Methode);
+  `Uix.NativeHost.Tests` (Framing inkl. Fuzzing, Relay mit Fake-Browser und Fake-Daemon, Prozess-Tests mit falschem Origin → Exit 2,
+  stdout nur Frames, `uix ext` im App-Hive idempotent); Vitest der Extension (RPC, Verbindung mit Fake-Timern, Befehle mit Fake-API,
+  Quelltext-/Manifest-Vertrag) und `ExtensionBundleContractTests` über die gebauten Bundles (AK-W5); `Uix.Driver.Web.Tests` mit
+  `FakeBridge`/`FakeBrowser` (Treiber, Router, Caches, Hänger, Stale) und echter Pipe (`WebBridgeServerTests`); Desktop-E2E
+  (`Desktop/`): `ExtensionFixture` installiert den Host per `uix ext install --registry-hive … --root …` in einen Temp-Ordner, startet
+  Playwright-Chromium (Temp-Profil, `--load-extension` mit einer Kopie des Test-Builds) und eine `TestBridge` (Loopback-WebSocket ↔
+  echter `Uix.NativeHost.exe` mit Umgebung `UIX_PIPE`, `UIX_NATIVE_HOST_TRUSTED_SERVER`, `UIX_NATIVE_HOST_BROWSER_PID`,
+  `UIX_NATIVE_HOST_LOG`), einen In-Process-`WebDriver` mit `RequireBrowserAncestor = false` (der Host hängt in Tests nicht unter dem
+  Browser) und einen In-Process-Daemon mit dem Produktions-Router. Abgedeckt: AK-W1 (Generator eindeutig für alle `id`/`data-testid`),
+  AK-W2 (≤ 2 px gegen UIA und CDP bei 1.0, Skalierung 1.5 und Zoom 125 %, `devicePixelRatio` geprüft), AK-W3 (CDP-Korpus mit `web::`,
+  Namen ≥ 95 %, gemessen 23/23 gleich), AK-W4 (Navigation → stale, hängender Tab → `Timeout` nur dort, Service-Worker-Stopp → Reconnect ≈ 0,2 s nach
+  Navigation, Daemon-Neustart → Host verbindet neu, Browser-Ende → `unavailable` + stale).
+- **Offen/bekannt:** Der strikte Hit-Test über den Daemon (`element.fromPoint { tech: "web" }`) überspringt sich, wenn ein fremdes
+  Fenster das Test-Chromium verdeckt (wie bei CDP); den Hit-Test der Extension selbst prüft ein eigener Test ohne Sichtbarkeit.
+  Ohne Playwright-Chromium überspringen sich die E2E-Klassen. Echte Profile, Popup-Freigaben, Edge-Sidebar/Split Screen nur manuell
+  (`docs/manual-tests.md` S28-xx).

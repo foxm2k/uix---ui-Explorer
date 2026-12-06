@@ -75,6 +75,43 @@ public sealed class MultiTechRoutingTests : IAsyncDisposable
     // ---- tree --------------------------------------------------------------------------------------------------------
 
     [Fact]
+    public async Task Web_is_only_stitched_where_cdp_stitched_nothing_and_stays_an_alternate_tech()
+    {
+        // S28 (SPEC-PHASE6 §6.2): a browser with a DevTools endpoint and the extension shows its page once, through cdp.
+        static FakeInspectionDriver Foreign(string tech)
+        {
+            var (_, root) = FakeTree.WithForeign();
+            var selector = new FakeForeignDriver(root, tech);
+            return new FakeInspectionDriver(selector, selector.Root)
+            {
+                CanClaimPrimary = false,
+                Claim = w => w.Handle is 0x100 or 0x101 ? new WindowClaim(ClaimLevel.Supplement, Stitch: true) : WindowClaim.None,
+            };
+        }
+
+        var web = Foreign("web");
+        var cdp = Foreign("cdp");
+        var service = new RoutedElementService(_host, [web, cdp], new ElementRegistry(capacity: 500), _probe, _log, _time);
+        async Task<IReadOnlyList<NodeSummary>> WindowChildrenAsync()
+        {
+            var root = Assert.Single(await service.GetRootsAsync(TreeView.Control, Ct));
+            var window = (await service.GetChildrenAsync(root.ElementId, TreeView.Control, 0, 1000, Ct)).Nodes.Single(n => n.AutomationId == "ForeignWindow");
+            return (await service.GetChildrenAsync(window.ElementId, TreeView.Control, 0, 1000, Ct)).Nodes;
+        }
+
+        var children = await WindowChildrenAsync();
+        Assert.Equal(["uia:ToolBar", "uia:ForeignHost", "uia:SecondHost", "cdp:Zweite Seite"], children.Select(n => $"{n.Tech}:{n.AutomationId ?? n.Name}"));
+        Assert.Equal(["cdp"], (await service.GetChildrenAsync(children[1].ElementId, TreeView.Control, 0, 1000, Ct)).Nodes.Select(n => n.Tech));
+        Assert.Equal(["cdp", "web"], children[1].AlternateTechs!.Order(StringComparer.Ordinal));
+
+        // Without a DevTools endpoint the extension's content is stitched.
+        cdp.Claim = _ => WindowClaim.None;
+        service = new RoutedElementService(_host, [web, cdp], new ElementRegistry(capacity: 500), _probe, _log, _time);
+        children = await WindowChildrenAsync();
+        Assert.Equal("web:Zweite Seite", $"{children[^1].Tech}:{children[^1].Name}");
+    }
+
+    [Fact]
     public async Task Children_of_an_attach_point_end_with_its_stitched_entry_roots()
     {
         var window = await WindowAsync();

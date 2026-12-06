@@ -890,3 +890,34 @@ Vorbereitung: WPF-TestApp mit `--actions --action-log %TEMP%\wpf-actions.log`, d
 - [ ] S27-08 **Erhöhtes Fenster und Web (mit Zeit):** eine als Administrator gestartete App anklicken und darin tippen → Schritt
   redigiert (`elevated`), kein Text; im privaten Test-Edge (S15) auf einen Button mit `data-testid` klicken → Selektor bevorzugt die
   `cdp::`-Variante mit `attr.data-testid`
+
+## S28 – Browser-Extension lesend, Treiber `web::` (Phase 6)
+Automatisch abgesichert:
+- Host (`Uix.NativeHost.Tests`): Framing mit Fuzzing und byteweiser Zustellung, Relay (Host-Hello zuerst, kompakte Zeilen, zu tiefe/
+  kaputte Nachrichten verworfen und nie geloggt, Stücke, > 1 MiB → `TooLarge`, Warten ohne Daemon, Reconnect mit beiden Hellos,
+  EOF → Exit 0), falscher Origin → Exit 2, stdout nur Frames; `uix ext install/status/uninstall` idempotent im App-Hive, ungültige IDs
+  und Browser ohne Schreibzugriff.
+- Extension (Vitest): feste Befehlsliste, Parameterprüfung, Backoff/Reconnect, Snapshot-Reihenfolge, fehlende Freigabe/nicht skriptbar,
+  Knotenbudget, Hit-Test-Abstieg; Quelltext- und Manifest-Vertrag; `ExtensionBundleContractTests` über die gebauten Bundles.
+- Treiber/Router (`Uix.Driver.Web.Tests`, `MultiTechRoutingTests`): Rechtecke, Bäume, Properties ohne Werte, Caches, Hänger nur pro
+  Tab, Stale, Ersetzen einer Verbindung, Client-Prüfung der Bridge-Pipe, `web` nur gestitcht, wo `cdp` nichts stitcht.
+- Echt (Playwright-Chromium + Test-Build + echter Native Host): AK-W1…W4 inklusive Skalierung 1.5, Zoom 125 %, Service-Worker-Stopp,
+  Daemon-Neustart und Browser-Ende.
+
+Vorbereitung (nur manuell, schreibt HKCU): `uix ext install` (Edge und Chrome), dann in Edge `edge://extensions` → Entwicklermodus →
+„Entpackt laden“ → `artifacts\browser-extension\prod` (ID `ojlnpanoofjepfhkkehjgkmfeggbnkbn`). Zum Schluss `uix ext uninstall` und die
+Extension entfernen.
+- [ ] S28-01 **Popup:** Symbol der Extension → Popup zeigt „Daemon verbunden“ (bzw. nicht verbunden, wenn kein Daemon läuft), Version,
+  Freigabe „diese Site“/„alle Sites“; nach dem Widerruf liest Uix die Seite nicht mehr (`uix validate "… >> web::*"` meldet den Grund)
+- [ ] S28-02 **Echtes Profil:** nach Freigabe für eine Site (z. B. die Web-TestApp über `localhost`) liefert
+  `uix validate "window[process=\"msedge.exe\"] >> web::button"` Treffer; `uix status` zeigt `web: ready – edge … (pid …, extension 0.1.0)`;
+  Passwortfelder zeigen in `uix props` keinen Wert
+- [ ] S28-03 **Kein Autostart:** ohne laufenden Daemon bleibt der Browser ruhig (kein `uix.exe`-Prozess entsteht); startet man den
+  Daemon, verbindet sich der Host binnen ~2 s (`uix status`)
+- [ ] S28-04 **Highlight:** `uix highlight "window[process=\"msedge.exe\"] >> web::button[attr.data-testid=\"save\"]"` → Rahmen liegt
+  genau auf dem Button, auch nach Zoom (Strg +) und auf einem Monitor mit anderer Skalierung
+- [ ] S28-05 **Edge-Sidebar und Split Screen (falls per Policy möglich):** mit geöffneter Sidebar bzw. zwei Tabs im Split Screen liegen
+  die Rahmen weiter genau (Viewport-Ursprung kommt aus dem Render-Widget, nicht aus der Extension)
+- [ ] S28-06 **`uix ext status`:** zeigt pro Browser Registrierung, Manifest, Host-Version und die verbundene Sitzung; nach
+  `uix ext uninstall` sind die Schlüssel unter `HKCU\Software\Microsoft\Edge\NativeMessagingHosts\uix.bridge` und
+  `…\Google\Chrome\…` weg, fremde Hosts unverändert

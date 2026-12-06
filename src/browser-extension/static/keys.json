@@ -1,0 +1,11 @@
+{
+  "//": "Public keys only (SPKI, base64): they pin the extension ids (SPEC-PHASE6 §4.3). No private key exists in the repository.",
+  "prod": {
+    "id": "ojlnpanoofjepfhkkehjgkmfeggbnkbn",
+    "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnBPBFoXaqlZMr1nmyPdhy+EzU5mJRwc+hOX4qdhlWt3iyH9NPQKaGjCw9M72KgB5h57euG89YGLFFX+LEGHzojEuFwjDyn7PL9SnB7nlB7N9V6g1qeNTWZxTAqgqfBTRgykIcDxGY8kxiFTJXM4hq3AMuJS+msOakmxXlD+ygBJ5RdwZ3St3MJ5Q8j1v18SEMOQZPscsvo65owFUBhWuKHoSNS0/gEziGK3IaNCzS3yxWa+jNx03HSEt1VASNqPEeJTICj0H4Yk3/QZ3AA6cSJt3NLhqaTn5AP3sH15xzOD1zy/BdJP9vlwFqNQELQllh3TeOcheWuc0nUQAepTGMQIDAQAB"
+  },
+  "test": {
+    "id": "oghhnhgoaaclmmgmafifmfmkagplabhl",
+    "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAkM6EuW7+x0ESB3zN37ux4QA3h/b7URRGVfDoEOcOlIaweTixpEJup9CA0PkxdkBEGdDcn/WqNfBP3CzgjlfscyHt1iDeNX/DS9T5CREYk6jEPY8UArNQLq5756IbsX/2zECcdcteiK36mCeg1DpTQ84lLejod83MTiFS5HDhK9ftK9VcZw9i4qAQqsgzXz18oD2z6WTlrvGdgofuUtgIEm/LBSge6gPik5qzZ2A7RiVewOknG8Uvip/tALuJNFjuWxjLan4cCP0tsFyh5RB1I/0Ufwh1CuLhJnBUk0KT9hHpBeYFYJ8ha/mrotTdazHxSSPWheCyCcfSMKdKZHqx5QIDAQAB"
+  }
+}

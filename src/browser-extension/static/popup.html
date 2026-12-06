@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Uix Bridge</title>
+    <style>
+      body { font: 13px system-ui, sans-serif; margin: 12px; min-width: 280px; color: #1f2328; }
+      h1 { font-size: 14px; margin: 0 0 8px; }
+      .row { margin: 6px 0; }
+      .muted { color: #57606a; }
+      button { margin: 4px 4px 0 0; }
+    </style>
+  </head>
+  <body>
+    <h1>Uix Bridge</h1>
+    <div class="row" id="connection">Connection: …</div>
+    <div class="row" id="site">Site access: …</div>
+    <div class="row">
+      <button id="grant-site" type="button">Allow this site</button>
+      <button id="grant-all" type="button">Allow all sites</button>
+      <button id="revoke" type="button">Revoke access</button>
+    </div>
+    <div class="row muted" id="version"></div>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

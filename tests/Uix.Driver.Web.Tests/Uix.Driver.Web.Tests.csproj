@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsTestProject>true</IsTestProject>
+    <TargetFramework>net10.0-windows</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Uix.Driver.Web\Uix.Driver.Web.csproj" />
+    <ProjectReference Include="..\..\src\Uix.Daemon\Uix.Daemon.csproj" />
+    <ProjectReference Include="..\..\src\Uix.Client\Uix.Client.csproj" />
+    <!-- E2E: uix.exe (ext install) and the native host next to it; building them also builds the extension. -->
+    <ProjectReference Include="..\..\src\Uix.Cli\Uix.Cli.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\**\*.cs" Link="Shared\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="..\Uix.Daemon.Tests\Fakes\Fakes.cs" Link="Fakes\Fakes.cs" />
+    <Compile Include="..\Uix.Daemon.Tests\Fakes\MultiTechFakes.cs" Link="Fakes\MultiTechFakes.cs" />
+  </ItemGroup>
+</Project>

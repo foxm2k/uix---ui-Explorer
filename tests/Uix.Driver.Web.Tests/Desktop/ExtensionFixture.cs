@@ -1,0 +1,413 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Globalization;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Uix.Client;
+using Uix.Core.Drivers;
+using Uix.Daemon;
+using Uix.Daemon.Tests.Fakes;
+using Uix.Daemon.Windows;
+using Uix.Driver.Cdp;
+using Uix.Driver.Uia;
+using Uix.Protocol.Bridge;
+using Uix.Protocol.Dtos;
+using Uix.Tests.Shared;
+
+namespace Uix.Driver.Web.Tests.Desktop;
+
+internal static class Paths
+{
+    public static string Root { get; } = FindRoot();
+
+    public static string Pivot { get; } =
+        AppContext.BaseDirectory.Contains($"{Path.DirectorySeparatorChar}release", StringComparison.OrdinalIgnoreCase) ? "release" : "debug";
+
+    public static string UixExe => Path.Combine(Root, "artifacts", "bin", "Uix.Cli", Pivot, "uix.exe");
+
+    public static string TestExtension => Path.Combine(Root, "artifacts", "browser-extension", "test");
+
+    /// <summary>Newest Playwright Chromium (P-W1: loads <c>--load-extension</c>), <c>null</c> if there is none.</summary>
+    public static string? Chromium { get; } = FindChromium();
+
+    private static string? FindChromium()
+    {
+        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ms-playwright");
+        if (!Directory.Exists(root))
+        {
+            return null;
+        }
+
+        return Directory.GetDirectories(root, "chromium-*")
+            .Select(d => (Dir: d, Build: int.TryParse(Path.GetFileName(d)["chromium-".Length..], NumberStyles.None, CultureInfo.InvariantCulture, out var b) ? b : -1))
+            .Where(d => d.Build >= 0)
+            .OrderByDescending(d => d.Build)
+            .Select(d => Path.Combine(d.Dir, "chrome-win64", "chrome.exe"))
+            .FirstOrDefault(File.Exists);
+    }
+
+    private static string FindRoot()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "Uix.slnx")))
+            {
+                return dir.FullName;
+            }
+        }
+
+        throw new InvalidOperationException("Repository root (Uix.slnx) not found.");
+    }
+}
+
+/// <summary>
+/// A private Playwright Chromium with the test build of the extension and the Web TestApp (S28 E2E, SPEC-PHASE6 §13): the native host
+/// is installed by <c>uix ext install</c> into a private app hive and a temp folder (never HKCU), started per connection by the
+/// loopback <see cref="TestBridge"/> and connected to the bridge pipe of an in-process web driver. The router (UIA + web) runs in an
+/// in-process daemon with a client; a CDP driver bound to exactly this browser's debugging port gives the comparison values.
+/// Never touches the user's browsers or profiles.
+/// </summary>
+public abstract class ExtensionFixture : IAsyncLifetime
+{
+    private readonly string _clientPipe = $"uix.test.web.{Guid.NewGuid():N}";
+    private readonly string _temp = Path.Combine(Path.GetTempPath(), $"uix-web-{Guid.NewGuid():N}");
+    private readonly ConcurrentDictionary<string, string> _hostEnvironment = new(StringComparer.OrdinalIgnoreCase);
+    private DaemonServer? _server;
+    private Task? _run;
+    private int _disposed;
+
+    internal WebTestServer Server { get; } = new();
+
+    internal EdgeSession? Browser { get; private set; }
+
+    internal TestBridge? Bridge { get; private set; }
+
+    internal UiaDriver Uia { get; } = new();
+
+    internal WebDriver Web { get; private set; } = null!;
+
+    internal CdpDriver Cdp { get; private set; } = null!;
+
+    /// <summary>UIA host, web and CDP for in-process selector comparisons (the daemon's router has no CDP).</summary>
+    internal DriverRegistry Drivers { get; private set; } = null!;
+
+    internal string BridgePipe => BridgeInfo.PipeName(_clientPipe);
+
+    internal string HostLog => Path.Combine(_temp, "native-host.log");
+
+    /// <summary>The browser window of the test page (title = page title).</summary>
+    public string Window => "window[process=\"chrome.exe\", name^=\"Uix Web TestApp\"]";
+
+    private protected virtual EdgeLaunch Launch(string chromium, string extension) =>
+        new(["about:blank"], App: false, Exe: chromium, Extra: [$"--load-extension={extension}", $"--disable-extensions-except={extension}"]);
+
+    public async ValueTask InitializeAsync()
+    {
+        if (Paths.Chromium is null || !File.Exists(Path.Combine(Paths.TestExtension, "manifest.json")))
+        {
+            return;
+        }
+
+        try
+        {
+            await StartAsync();
+        }
+        catch
+        {
+            await DisposeAsync(); // xUnit does not dispose a fixture whose initialization failed
+            throw;
+        }
+    }
+
+    private async Task StartAsync()
+    {
+        Directory.CreateDirectory(_temp);
+
+        // 1. Native host: installed like `uix ext install` does it, but into a private hive and folder, allowing the test id.
+        var root = Path.Combine(_temp, "uix");
+        var install = await RunAsync(Paths.UixExe, "ext", "install", "--browser", "chromium", "--extension-id", BridgeInfo.TestExtensionId,
+            "--registry-hive", Path.Combine(_temp, "hive.dat"), "--root", root);
+        if (install.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"uix ext install failed ({install.ExitCode}): {install.Output}");
+        }
+
+        var hostExe = Directory.GetFiles(Path.Combine(root, "native-host"), "Uix.NativeHost.exe", SearchOption.AllDirectories).Single();
+
+        // 2. Web driver with its bridge pipe (the native host checks that the pipe's server is this test host).
+        Web = new WebDriver(new WebOptions { RequireBrowserAncestor = false });
+        Web.StartBridge(BridgePipe);
+        _hostEnvironment["UIX_PIPE"] = _clientPipe;
+        _hostEnvironment["UIX_NATIVE_HOST_TRUSTED_SERVER"] = Environment.ProcessPath!;
+        _hostEnvironment["UIX_NATIVE_HOST_LOG"] = HostLog;
+        Bridge = new TestBridge(hostExe, _hostEnvironment);
+
+        // 3. A private copy of the test build that knows the bridge port.
+        var extension = Path.Combine(_temp, "extension");
+        CopyDirectory(Paths.TestExtension, extension);
+        await File.WriteAllTextAsync(Path.Combine(extension, "test-bridge.json"), JsonSerializer.Serialize(new { port = Bridge.Port }));
+
+        // 4. Chromium (temp profile) – Chromium ignores the start URL (P-W1): navigate through its own debugging port.
+        Browser = EdgeSession.Launch(Launch(Paths.Chromium!, extension));
+        _hostEnvironment["UIX_NATIVE_HOST_BROWSER_PID"] = Browser.ProcessId.ToString(CultureInfo.InvariantCulture);
+        Cdp = new CdpDriver(new CdpOptions { AutoDiscover = false, Endpoints = [CdpEndpoint.Loopback(Browser.Port)] });
+        Drivers = new DriverRegistry([new UiaSelectorDriver(Uia), Web, Cdp], "uia");
+        await NavigateAsync(Server.Url("index.html"));
+
+        // 5. In-process daemon: UIA host + web driver behind the production router.
+        var service = new UiaElementService(Uia, new ElementRegistry(), foreign: [new WebInspectionDriver(Web)]);
+        _server = new DaemonServer(new DaemonServerOptions(_clientPipe, "9.9.9-test", ["picker", "multitech"]), new FakePickerPlatform(), service);
+        _run = _server.RunAsync(CancellationToken.None);
+
+        await using var client = await ConnectAsync(CancellationToken.None);
+        await WaitForAsync(client, " >> *[aid=\"cancel\"]", 1, "UIA");
+        await WaitForAsync(client, " >> web::button[attr.id=\"oop-btn\"]", 1, "web");
+        var cdpOop = await WaitAsync(async () => (await MatchAsync(" >> cdp::button[attr.id=\"oop-btn\"]")).Count == 1, TimeSpan.FromSeconds(30));
+        if (!cdpOop)
+        {
+            throw new InvalidOperationException("The CDP comparison driver does not see the test page.");
+        }
+    }
+
+    private async Task WaitForAsync(UixClient client, string selector, int count, string what)
+    {
+        var sw = Stopwatch.StartNew();
+        while (true)
+        {
+            var result = await client.SelectorValidateAsync(new SelectorValidateParams { Text = Window + selector });
+            if (result.Count >= count)
+            {
+                return;
+            }
+
+            if (sw.Elapsed > TimeSpan.FromSeconds(45))
+            {
+                var log = File.Exists(HostLog) ? await File.ReadAllTextAsync(HostLog) : "(no host log)";
+                throw new InvalidOperationException(
+                    $"{what} not ready: '{selector}' {result.Count} ({string.Join("; ", result.Diagnostics.Select(d => d.Message))}); " +
+                    $"bridge connections {Bridge?.Connections}, sessions {Web.Sessions.Count}; host log: {log}");
+            }
+
+            await Task.Delay(200);
+        }
+    }
+
+    /// <summary>Matches a selector relative to <see cref="Window"/> in-process (UIA, web and the CDP comparison driver).</summary>
+    internal async Task<IReadOnlyList<INode>> MatchAsync(string relative, CancellationToken cancellationToken = default)
+    {
+        var parsed = Uix.Core.Selectors.SelectorEngine.Analyze(Window + relative, Drivers);
+        if (parsed.Ast is null)
+        {
+            throw new InvalidOperationException(string.Join("; ", parsed.Diagnostics.Select(d => d.Message)));
+        }
+
+        return (await Uix.Core.Selectors.SelectorMatcher.MatchAsync(parsed.Ast, Drivers, null, cancellationToken)).Matches;
+    }
+
+    internal static async Task<bool> WaitAsync(Func<Task<bool>> condition, TimeSpan timeout)
+    {
+        var sw = Stopwatch.StartNew();
+        while (sw.Elapsed < timeout)
+        {
+            if (await condition())
+            {
+                return true;
+            }
+
+            await Task.Delay(100);
+        }
+
+        return await condition();
+    }
+
+    internal Task<UixClient> ConnectAsync(CancellationToken cancellationToken) => UixClient.ConnectAsync(
+        new UixClientOptions { ClientName = "web-desktop", PipeName = _clientPipe, AutoStart = false, ConnectTimeout = TimeSpan.FromSeconds(2) }, cancellationToken);
+
+    /// <summary>Skips the test without Playwright-Chromium or without a built test extension.</summary>
+    internal void RequireBrowser()
+    {
+        if (Browser is null)
+        {
+            Assert.Skip(Paths.Chromium is null
+                ? "Playwright-Chromium is not installed (%LOCALAPPDATA%\\ms-playwright\\chromium-*)."
+                : "The test build of the extension is missing (artifacts/browser-extension/test; build Uix.NativeHost).");
+        }
+    }
+
+    // ---- the test harness's own DevTools access (navigation, tabs, service worker) – never used by Uix itself ----
+
+    private static readonly HttpClient s_http = new(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(5) };
+
+    internal async Task<JsonArray> TargetsAsync() =>
+        JsonNode.Parse(await s_http.GetStringAsync(new Uri($"{Browser!.Endpoint}/json/list")))!.AsArray();
+
+    /// <summary>Navigates the first page target (or the given one).</summary>
+    internal async Task NavigateAsync(string url, string? targetId = null)
+    {
+        var targets = await TargetsAsync();
+        var page = targets.First(t => (string?)t!["type"] == "page" && (targetId is null || (string?)t["id"] == targetId))!;
+        await SendAsync((string)page["webSocketDebuggerUrl"]!, "Page.navigate", new JsonObject { ["url"] = url });
+    }
+
+    /// <summary>Opens a new tab with a URL; returns its target id (= tab in Chromium).</summary>
+    internal async Task<string> NewTabAsync(string url)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Put, new Uri($"{Browser!.Endpoint}/json/new?{url}"));
+        using var response = await s_http.SendAsync(request);
+        return (string)JsonNode.Parse(await response.Content.ReadAsStringAsync())!["id"]!;
+    }
+
+    internal async Task CloseTargetAsync(string targetId) => await s_http.GetStringAsync(new Uri($"{Browser!.Endpoint}/json/close/{targetId}"));
+
+    /// <summary>Activates a tab (brings it to front in its window).</summary>
+    internal async Task ActivateAsync(string targetId) => await s_http.GetStringAsync(new Uri($"{Browser!.Endpoint}/json/activate/{targetId}"));
+
+    /// <summary>Sends one DevTools command to a target; <paramref name="wait"/> false = do not wait for the answer (hang tests).</summary>
+    internal static async Task SendAsync(string webSocketUrl, string method, JsonObject parameters, bool wait = true)
+    {
+        using var socket = new ClientWebSocket();
+        await socket.ConnectAsync(new Uri(webSocketUrl), CancellationToken.None);
+        var message = new JsonObject { ["id"] = 1, ["method"] = method, ["params"] = parameters }.ToJsonString();
+        await socket.SendAsync(Encoding.UTF8.GetBytes(message), WebSocketMessageType.Text, true, CancellationToken.None);
+        if (!wait)
+        {
+            await Task.Delay(200);
+            socket.Abort();
+            return;
+        }
+
+        var buffer = new byte[1 << 16];
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (true)
+        {
+            var result = await socket.ReceiveAsync(buffer, timeout.Token);
+            var text = Encoding.UTF8.GetString(buffer, 0, result.Count);
+            if (text.Contains("\"id\":1", StringComparison.Ordinal))
+            {
+                break;
+            }
+        }
+    }
+
+    // ---- lifetime ----
+
+    /// <summary>Idempotent: a failed initialization already disposed.</summary>
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            if (_server is not null)
+            {
+                _server.RequestShutdown();
+                await _run!.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+
+            if (Web is not null)
+            {
+                await Web.DisposeAsync();
+            }
+
+            if (Cdp is not null)
+            {
+                await Cdp.DisposeAsync();
+            }
+        }
+        finally
+        {
+            Browser?.Dispose();
+            if (Bridge is not null)
+            {
+                await Bridge.DisposeAsync();
+            }
+
+            Uia.Dispose();
+            Server.Dispose();
+            TryDelete(_temp);
+            GC.SuppressFinalize(this);
+        }
+    }
+
+    /// <summary>Replaces the web driver by a new one on the same bridge pipe (AK-W4 "daemon restart"); the router keeps the old.</summary>
+    internal async Task<WebDriver> RestartWebDriverAsync()
+    {
+        await Web.DisposeAsync();
+        Web = new WebDriver(new WebOptions { RequireBrowserAncestor = false });
+        Web.StartBridge(BridgePipe);
+        Drivers = new DriverRegistry([new UiaSelectorDriver(Uia), Web, Cdp], "uia");
+        return Web;
+    }
+
+    private static async Task<(int ExitCode, string Output)> RunAsync(string exe, params string[] arguments)
+    {
+        var info = new ProcessStartInfo(exe) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, CreateNoWindow = true };
+        foreach (var argument in arguments)
+        {
+            info.ArgumentList.Add(argument);
+        }
+
+        info.Environment["UIX_PIPE"] = $"uix.test.none.{Guid.NewGuid():N}"; // `ext status` must never reach a session daemon
+        using var process = Process.Start(info)!;
+        process.StandardInput.Close();
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(60));
+        return (process.ExitCode, await output + await error);
+    }
+
+    private static void CopyDirectory(string source, string target)
+    {
+        Directory.CreateDirectory(target);
+        foreach (var file in Directory.GetFiles(source, "*", SearchOption.AllDirectories))
+        {
+            var destination = Path.Combine(target, Path.GetRelativePath(source, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            File.Copy(file, destination);
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        for (var attempt = 0; attempt < 10; attempt++)
+        {
+            try
+            {
+                if (Directory.Exists(path))
+                {
+                    Directory.Delete(path, recursive: true);
+                }
+
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Thread.Sleep(200);
+            }
+        }
+    }
+}
+
+/// <summary>Scale 1.0, zoom 100 %.</summary>
+public sealed class ExtensionAppFixture : ExtensionFixture;
+
+/// <summary>Scale 1.5 (<c>--force-device-scale-factor</c>).</summary>
+public sealed class ExtensionScaledFixture : ExtensionFixture
+{
+    private protected override EdgeLaunch Launch(string chromium, string extension) =>
+        base.Launch(chromium, extension) with { Scale = 1.5, Width = 700, Height = 560 };
+}
+
+/// <summary>Browser zoom 125 % (profile default zoom).</summary>
+public sealed class ExtensionZoomedFixture : ExtensionFixture
+{
+    private protected override EdgeLaunch Launch(string chromium, string extension) => base.Launch(chromium, extension) with { ZoomPercent = 125 };
+}
+
+/// <summary>A browser of its own for the lifecycle tests (service worker stop, navigation, hung tab, restart, browser end).</summary>
+public sealed class ExtensionLifecycleFixture : ExtensionFixture;

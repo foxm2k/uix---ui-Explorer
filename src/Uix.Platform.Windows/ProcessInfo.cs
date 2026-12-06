@@ -65,6 +65,49 @@ public static class ProcessInfo
         return PInvoke.GetNamedPipeClientProcessId(pipe, out var pid) && pid != 0 ? (int)pid : null;
     }
 
+    /// <summary>Process at the other end of a named-pipe connection (client side: the server), <c>null</c> if unknown.</summary>
+    public static int? PipeServerProcessId(SafePipeHandle pipe)
+    {
+        ArgumentNullException.ThrowIfNull(pipe);
+        return PInvoke.GetNamedPipeServerProcessId(pipe, out var pid) && pid != 0 ? (int)pid : null;
+    }
+
+    /// <summary>
+    /// The process and its ancestors (pid and image name), innermost first, from one toolhelp snapshot; stops at a cycle, at a
+    /// missing parent or after <paramref name="maxDepth"/> entries. A parent id may have been reused by a newer process: callers
+    /// treat the chain as a hint (S28: the browser above a native host's <c>cmd.exe</c>).
+    /// </summary>
+    public static IReadOnlyList<(int ProcessId, string ImageName)> AncestorChain(int pid, int maxDepth = 8)
+    {
+        var all = new Dictionary<int, (int Parent, string Image)>();
+        using (var snapshot = PInvoke.CreateToolhelp32Snapshot_SafeHandle(CREATE_TOOLHELP_SNAPSHOT_FLAGS.TH32CS_SNAPPROCESS, 0))
+        {
+            if (snapshot.IsInvalid)
+            {
+                return [];
+            }
+
+            var entry = new PROCESSENTRY32W { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32W>() };
+            if (PInvoke.Process32FirstW(snapshot, ref entry))
+            {
+                do
+                {
+                    all[(int)entry.th32ProcessID] = ((int)entry.th32ParentProcessID, entry.szExeFile.ToString());
+                }
+                while (PInvoke.Process32NextW(snapshot, ref entry));
+            }
+        }
+
+        var chain = new List<(int, string)>();
+        var seen = new HashSet<int>();
+        for (var current = pid; chain.Count < maxDepth && seen.Add(current) && all.TryGetValue(current, out var info); current = info.Parent)
+        {
+            chain.Add((current, info.Image));
+        }
+
+        return chain;
+    }
+
     private static unsafe bool? IsAppContainer(HANDLE process)
     {
         HANDLE token;

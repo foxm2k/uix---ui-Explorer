@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    S28: Native Messaging host of the browser extension (SPEC-PHASE6 §4). Started by the browser (through cmd.exe), relays
+    length-prefixed JSON frames on stdio to NDJSON lines on the daemon's bridge pipe. Deliberately small: protocol constants,
+    pipe and a few Win32 process facts; no UI Automation, no driver. `uix native-host` is a debug alias with the same code.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>Uix.NativeHost</RootNamespace>
+    <AssemblyName>Uix.NativeHost</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Uix.Protocol\Uix.Protocol.csproj" />
+    <ProjectReference Include="..\Uix.Platform.Windows\Uix.Platform.Windows.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Uix.NativeHost.Tests" />
+  </ItemGroup>
+
+  <!--
+    S28: the browser extension (src/browser-extension) is built with npm next to its native host, into
+    artifacts/browser-extension/prod and …/test (SPEC-PHASE6 §5.4). Incremental: npm only runs when an input is newer than the
+    manifests. Skip with -p:SkipBrowserExtension=true.
+  -->
+  <PropertyGroup>
+    <BrowserExtensionDir>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', 'browser-extension'))</BrowserExtensionDir>
+    <BrowserExtensionOut>$(ArtifactsPath)\browser-extension\</BrowserExtensionOut>
+  </PropertyGroup>
+  <ItemGroup>
+    <BrowserExtensionInput Include="$(BrowserExtensionDir)src\**\*;$(BrowserExtensionDir)static\**\*;$(BrowserExtensionDir)scripts\*.mjs"
+                           Exclude="$(BrowserExtensionDir)src\**\*.test.ts" />
+    <BrowserExtensionInput Include="$(BrowserExtensionDir)package.json;$(BrowserExtensionDir)package-lock.json;$(BrowserExtensionDir)tsconfig*.json" />
+  </ItemGroup>
+  <Target Name="InstallBrowserExtension" Condition="'$(SkipBrowserExtension)' != 'true' And !Exists('$(BrowserExtensionDir)node_modules\.package-lock.json')">
+    <Message Importance="high" Text="browser-extension: npm ci" />
+    <Exec Command="npm ci --no-audit --no-fund" WorkingDirectory="$(BrowserExtensionDir)" />
+  </Target>
+  <Target Name="BuildBrowserExtension" AfterTargets="Build" DependsOnTargets="InstallBrowserExtension" Condition="'$(SkipBrowserExtension)' != 'true'"
+          Inputs="@(BrowserExtensionInput)" Outputs="$(BrowserExtensionOut)prod\manifest.json;$(BrowserExtensionOut)test\manifest.json">
+    <Message Importance="high" Text="browser-extension: npm run build:all" />
+    <Exec Command="npm run build:all" WorkingDirectory="$(BrowserExtensionDir)" />
+  </Target>
+</Project>

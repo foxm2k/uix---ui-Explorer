@@ -4,7 +4,7 @@ using Uix.Tools.SchemaExport;
 
 // Exports the protocol schema (protocol/schema/*.json), regenerates the Python client types (python/src/uix/_generated/*.py,
 // PythonClientGenerator, no external tools) and the TypeScript types (src/inspector-web/src/generated/protocol.ts) via
-// json-schema-to-typescript. Deterministic: running it twice changes nothing.
+// json-schema-to-typescript, and the bridge types of the extension (src/browser-extension/src/generated/bridge.ts). Deterministic: running it twice changes nothing.
 // Usage: dotnet run --project tools/SchemaExport [-- --check] [-- --no-ts]
 //   --check   only compare, write nothing; exit 1 if any output is out of date
 //   --no-ts   skip the TypeScript step (no Node.js needed)
@@ -20,6 +20,11 @@ var outputs = new List<(string Path, string Content)>
     (ProtocolSchema.TypesFile, types),
     (ProtocolSchema.MethodsFile, methods),
 };
+
+// The extension bridge (SPEC-PHASE6 §2): its schema and the TypeScript types of the extension (own generator, no Node.js needed).
+var bridge = ProtocolSchema.Format(ProtocolSchema.BuildBridge());
+outputs.Add((ProtocolSchema.BridgeFile, bridge));
+outputs.Add((BridgeTypeScriptGenerator.OutputFile, BridgeTypeScriptGenerator.Generate(bridge)));
 
 // The Python files come from the schema text itself (the same input a reader of protocol/schema sees).
 outputs.AddRange(PythonClientGenerator.Generate(types, methods));
