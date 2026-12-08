@@ -103,8 +103,8 @@ uix ext status    [--json]
 - `permissions`: `nativeMessaging`, `scripting`, `tabs`, `webNavigation`, `storage`, `alarms`. **Nicht:** `debugger`, `management`,
   `cookies`, `downloads`, `webRequest`, `history`, `clipboard*`, `<all_urls>` als feste Host-Berechtigung.
 - **Host-Berechtigungen (E5):** `optional_host_permissions: ["<all_urls>"]`. Der User gewährt im Popup der Extension „diese Site“ oder
-  „alle Sites“ (Widerruf jederzeit). Ohne Freigabe liest die Extension eine Seite nicht; das Ergebnis nennt den Grund
-  (`NoForeignContent` „no site access granted to the Uix extension“).
+  „alle Sites“ (Widerruf jederzeit). Ohne Freigabe liest die Extension eine Seite nicht; das Ergebnis nennt den Grund als Hinweis
+  `PartialResult` („no site access granted to the Uix extension“, §5.3).
 - Popup: Verbindungsstatus (Daemon verbunden/nicht), Freigaben, Version. Keine Konfiguration von Uix-Funktionen.
 
 ### 5.2 Service Worker und Lebensdauer
@@ -130,8 +130,10 @@ uix ext status    [--json]
   verworfener Tab.
 - Werte sensibler Felder (`input[type=password]`, `autocomplete` mit `current-password`/`new-password`/`one-time-code`) liest das
   Content-Script **nie** (Invariante 19, Contract-Test über den Quelltext und Laufzeit-Test).
-- Nicht skriptbare Seiten (`edge://`, `chrome://`, Store-Seiten, PDF-Viewer, `file://` ohne Freigabe, Seiten anderer Extensions):
-  Einstiegswurzel ohne Kinder und `NoForeignContent` mit Grund.
+- Tabs ohne Site-Freigabe und nicht skriptbare Seiten (`edge://`, `chrome://`, Store-Seiten, PDF-Viewer, `file://` ohne Freigabe,
+  Seiten anderer Extensions): Einstiegswurzel ohne Kinder; Selektoren nennen den Grund im Hinweis **`PartialResult`** (z. B. „no site
+  access granted to the Uix extension“, „the page cannot be scripted by extensions“), nicht als `NoForeignContent` – den meldet der
+  Core-Matcher nur, wenn es gar keine Einstiegswurzel gibt (Abgleich nach S28, mit dem User bestätigt 2026-12-08).
 
 ### 5.4 Build
 - `src/browser-extension`: TypeScript `strict`, kein `any`, gebaut mit Vite (Service Worker als ES-Modul, Content-Script als IIFE).
@@ -301,9 +303,10 @@ uix ext status    [--json]
 ## 12. Protokoll-Delta
 | Änderung | Slice |
 |---|---|
-| Tech `web` in `drivers`/`driverStatus`, `tech`-Parametern, `ActionPolicy.techs`; `driverStatus.detail` nennt die Sitzungen | S28 |
+| Tech `web` in `drivers`/`driverStatus` und `tech`-Parametern; `driverStatus.detail` nennt die Sitzungen | S28 |
 | Bridge-DTOs `Uix.Protocol/Bridge` → `bridge.schema.json`, `bridge.ts` (intern, `bridgeVersion` 1) | S28 |
-| `allowedOrigins` gilt auch für `web` und ist dort Pflicht; Warnung `SyntheticEvents`; Bridge `act.*` | S29a |
+| Tech `web` in `ActionPolicy.techs` (erst zusammen mit der `allowedOrigins`-Pflicht und `act.*`; in S28 → `techNotAllowed`, Abgleich mit dem User 2026-12-08) | S29a |
+| `allowedOrigins` gilt auch für `web` und ist dort Pflicht; Warnung `SyntheticEvents`; Bridge `dom.state` (lesend) und `act.*` | S29a |
 | Tech `sap`; Policy `actions.sap.allowOkCode`; `ActionDenied okCodeNotAllowed`; `guarded` `saplogon.exe`/`saplgpad.exe` | S30 |
 | Konfiguration `drivers.web { enabled }`, `drivers.sap { enabled }` in `config.json` | S28/S30 |
 
