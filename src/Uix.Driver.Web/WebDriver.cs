@@ -492,6 +492,16 @@ public sealed class WebDriver : IDriver, IAsyncDisposable
     /// </summary>
     internal async Task<(WebPageSnapshot Snapshot, WebElement? Node)> ResolveAsync(WebHandle handle, TimeSpan maxAge, CancellationToken cancellationToken)
     {
+        var (_, snapshot, node) = await ResolveWithSessionAsync(handle, maxAge, cancellationToken).ConfigureAwait(false);
+        return (snapshot, node);
+    }
+
+    /// <summary>Windows and processes of the machine (action checks: the window under a point, the browser's top-level window).</summary>
+    internal ICdpHost Host => _host;
+
+    /// <summary><see cref="ResolveAsync"/> with the session of the element (state reads and actions, S29a).</summary>
+    internal async Task<(WebSession Session, WebPageSnapshot Snapshot, WebElement? Node)> ResolveWithSessionAsync(WebHandle handle, TimeSpan maxAge, CancellationToken cancellationToken)
+    {
         if (!_sessions.TryGetValue(handle.SessionKey, out var session) || session.IsClosed)
         {
             throw new ElementStaleException("The browser of this element is no longer connected (closed, or the extension stopped). Query the tree again.");
@@ -506,12 +516,12 @@ public sealed class WebDriver : IDriver, IAsyncDisposable
                 var snapshot = await session.SnapshotAsync(page, attempt > 0 ? TimeSpan.Zero : maxAge, cancellationToken).ConfigureAwait(false);
                 if (handle.IsEntryRoot)
                 {
-                    return (snapshot, snapshot.Document);
+                    return (session, snapshot, snapshot.Document);
                 }
 
                 if (snapshot.Find(handle.FrameId!.Value, handle.Index) is { } dom && dom.DocumentId == handle.DocumentId)
                 {
-                    return (snapshot, dom);
+                    return (session, snapshot, dom);
                 }
             }
 

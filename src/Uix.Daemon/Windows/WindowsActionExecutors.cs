@@ -9,6 +9,8 @@ using Uix.Driver.Msaa.Actions;
 using Uix.Driver.Ocr;
 using Uix.Driver.Ocr.Actions;
 using Uix.Driver.Uia;
+using Uix.Driver.Web;
+using Uix.Driver.Web.Actions;
 using Uix.Platform.Windows;
 
 namespace Uix.Daemon.Windows;
@@ -16,7 +18,8 @@ namespace Uix.Daemon.Windows;
 /// <summary>
 /// The executors of a daemon with actions: semantic UIA (S20: own action threads, D2 MSAA default action for WinForms), semantic CDP
 /// (S21a: page events under a per-action grant), semantic MSAA (S21b: STA lanes) and Java (S21b: the bridge's call thread) and
-/// hardware input; OCR text (S25) only has the hardware path, with a target control that neither scrolls nor focuses. Created only through <see cref="ActionComposition.ExecutorFactory"/>, i.e. only with <c>--allow-actions</c> (invariant 8).
+/// hardware input; web pages (S29a) through the extension's content script, with the policy's allowedOrigins checked again before
+/// every command; OCR text (S25) only has the hardware path, with a target control that neither scrolls nor focuses. Created only through <see cref="ActionComposition.ExecutorFactory"/>, i.e. only with <c>--allow-actions</c> (invariant 8).
 /// </summary>
 public sealed class WindowsActionExecutors : IActionExecutors, IDisposable
 {
@@ -25,9 +28,10 @@ public sealed class WindowsActionExecutors : IActionExecutors, IDisposable
     private readonly MsaaActionExecutor _msaa;
     private readonly JavaActionExecutor _java;
     private readonly OcrActionTargetControl _ocr;
+    private readonly WebActionExecutor _web;
     private readonly WindowsHardwarePlatform _hardwarePlatform;
 
-    public WindowsActionExecutors(UiaDriver driver, CdpDriver cdp, MsaaDriver msaa, JavaDriver java, Win32UiThread ui, ActionRuntime runtime)
+    public WindowsActionExecutors(UiaDriver driver, CdpDriver cdp, MsaaDriver msaa, JavaDriver java, WebDriver web, Win32UiThread ui, ActionRuntime runtime)
     {
         ArgumentNullException.ThrowIfNull(runtime);
         _uia = new UiaActionExecutor(driver, MsaaWindowDefaultAction.Run);
@@ -35,6 +39,7 @@ public sealed class WindowsActionExecutors : IActionExecutors, IDisposable
         _msaa = new MsaaActionExecutor(msaa, _uia.DeadCaptionPointsAsync);
         _java = new JavaActionExecutor(java, _uia.DeadCaptionPointsAsync);
         _ocr = new OcrActionTargetControl(_uia.DeadCaptionPointsAsync);
+        _web = new WebActionExecutor(web, runtime.Policy.AllowsOrigin, _uia.DeadCaptionPointsAsync);
         _hardwarePlatform = new WindowsHardwarePlatform(ui);
         Hardware = new HardwareExecutor(
             _hardwarePlatform, runtime.Platform, runtime.Drivers, Control, runtime.Policy, runtime.Log, runtime.PickerActive);
@@ -50,6 +55,7 @@ public sealed class WindowsActionExecutors : IActionExecutors, IDisposable
         string.Equals(tech, MsaaDriver.TechName, StringComparison.OrdinalIgnoreCase) ? _msaa :
         string.Equals(tech, JavaDriver.TechName, StringComparison.OrdinalIgnoreCase) ? _java :
         string.Equals(tech, OcrDriver.TechName, StringComparison.OrdinalIgnoreCase) ? _ocr :
+        string.Equals(tech, WebDriver.TechName, StringComparison.OrdinalIgnoreCase) ? _web :
         null;
 
     public void Dispose() => _hardwarePlatform.Dispose();

@@ -5,6 +5,48 @@
 /** Version of the extension bridge (`ext.hello.bridgeVersion`). */
 export const BRIDGE_VERSION = 1;
 
+export type ActButton = 'left' | 'right' | 'middle';
+
+export interface ActClickParams {
+  target: BridgeTarget;
+  button?: ActButton;
+  clickCount?: number;
+  ctrl?: boolean;
+  shift?: boolean;
+  alt?: boolean;
+  offsetX?: number;
+  offsetY?: number;
+}
+
+export interface ActFocusParams {
+  target: BridgeTarget;
+}
+
+export type ActOutcome = 'done' | 'gone' | 'notVisible' | 'occluded' | 'notEnabled' | 'notEditable' | 'notFound' | 'unsupported' | 'sensitive';
+
+export interface ActResult {
+  outcome: ActOutcome;
+  verified?: boolean;
+  fallback?: boolean;
+  scrolled?: boolean;
+}
+
+export interface ActScrollParams {
+  target: BridgeTarget;
+}
+
+export interface ActSelectParams {
+  target: BridgeTarget;
+  additive?: boolean;
+}
+
+export interface ActTypeParams {
+  target: BridgeTarget;
+  text: string;
+  replace?: boolean;
+  sensitive?: boolean;
+}
+
 export interface BridgeAttribute {
   name: string;
   value: string;
@@ -77,6 +119,16 @@ export interface BridgeTab {
   discarded?: boolean;
 }
 
+export interface BridgeTarget {
+  tabId: number;
+  frameId: number;
+  documentId: string;
+  index: number;
+  topDocumentId?: string;
+  frameUrl?: string;
+  topUrl?: string;
+}
+
 export interface BridgeWindow {
   windowId: number;
   left?: number;
@@ -116,6 +168,19 @@ export interface DomSnapshotResult {
   truncated?: boolean;
 }
 
+export interface DomStateParams {
+  target: BridgeTarget;
+}
+
+export interface DomStateResult {
+  found: boolean;
+  enabled?: boolean;
+  editable?: boolean;
+  focusable?: boolean;
+  focused?: boolean;
+  sensitive?: boolean;
+}
+
 export interface ExtHello {
   bridgeVersion: number;
   extensionVersion: string;
@@ -149,6 +214,12 @@ export interface BridgeRequestMap {
   'tabs.list': { params: TabsListParams; result: TabsListResult };
   'dom.snapshot': { params: DomSnapshotParams; result: DomSnapshotResult };
   'dom.hitTest': { params: DomHitTestParams; result: DomHitTestResult };
+  'dom.state': { params: DomStateParams; result: DomStateResult };
+  'act.click': { params: ActClickParams; result: ActResult };
+  'act.type': { params: ActTypeParams; result: ActResult };
+  'act.select': { params: ActSelectParams; result: ActResult };
+  'act.focus': { params: ActFocusParams; result: ActResult };
+  'act.scroll': { params: ActScrollParams; result: ActResult };
 }
 
 /** Notifications in either direction: params per name. */
@@ -168,6 +239,12 @@ export const BRIDGE_REQUESTS: readonly BridgeRequest[] = [
   'tabs.list',
   'dom.snapshot',
   'dom.hitTest',
+  'dom.state',
+  'act.click',
+  'act.type',
+  'act.select',
+  'act.focus',
+  'act.scroll',
 ];
 
 /** JSON-RPC error codes of the bridge. */
@@ -180,4 +257,6 @@ export const BridgeErrorCodes = {
   TooLarge: -32103,
   Timeout: -32104,
   Refused: -32105,
+  NotDelivered: -32106,
+  DocumentChanged: -32107,
 } as const;

@@ -27,6 +27,21 @@ internal sealed class FakeBridge : IBridgeChannel
     /// <summary>Tabs whose snapshot never answers.</summary>
     public HashSet<int> Hung { get; } = [];
 
+    /// <summary>Every request with its parameters (S29a: full-text checks of what went to the extension).</summary>
+    public ConcurrentQueue<(string Method, object Params)> Calls { get; } = new();
+
+    /// <summary><c>dom.state</c> of the emulated content script.</summary>
+    public Func<DomStateParams, DomStateResult> State { get; set; } = _ => new DomStateResult { Found = true, Enabled = true, Focusable = true };
+
+    /// <summary><c>act.*</c> of the emulated content script (method, params).</summary>
+    public Func<string, object, ActResult> Act { get; set; } = (_, _) => new ActResult { Outcome = ActOutcome.Done, Verified = true };
+
+    /// <summary><c>act.*</c> never answer (a page busy in its handler).</summary>
+    public bool ActHangs { get; set; }
+
+    /// <summary>The <c>act.*</c> requests that reached the extension.</summary>
+    public IReadOnlyList<(string Method, object Params)> Actions => Calls.Where(c => c.Method.StartsWith(BridgeMethods.ActionPrefix, StringComparison.Ordinal)).ToArray();
+
     public event Action<int?>? TabsChanged;
 
     public Task Completion => _completion.Task;
@@ -39,6 +54,13 @@ internal sealed class FakeBridge : IBridgeChannel
         }
 
         Requests.Enqueue(method);
+        Calls.Enqueue((method, parameters));
+        if (ActHangs && method.StartsWith(BridgeMethods.ActionPrefix, StringComparison.Ordinal))
+        {
+            await Task.Delay(timeout, cancellationToken);
+            throw new TimeoutException();
+        }
+
         if (parameters is DomSnapshotParams asked)
         {
             SnapshotTabs.Enqueue(asked.TabId);
@@ -55,6 +77,8 @@ internal sealed class FakeBridge : IBridgeChannel
             BridgeMethods.TabsList => Tabs,
             BridgeMethods.DomSnapshot when parameters is DomSnapshotParams p => Snapshots.TryGetValue(p.TabId, out var s) ? s() : throw new BridgeException(BridgeErrorCodes.TabGone, $"Tab {p.TabId} is closed."),
             BridgeMethods.DomHitTest => HitTest((DomHitTestParams)parameters),
+            BridgeMethods.DomState => State((DomStateParams)parameters),
+            _ when BridgeMethods.ActionRequests.Contains(method) => Act(method, parameters),
             _ => throw new BridgeException(BridgeErrorCodes.UnknownMethod, method),
         };
         return (TResult)result;

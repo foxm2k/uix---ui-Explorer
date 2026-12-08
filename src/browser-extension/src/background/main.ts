@@ -1,8 +1,12 @@
 import type { ExtHello } from '../generated/bridge.ts';
 import { BRIDGE_VERSION } from '../generated/bridge.ts';
+import type { ActClickParams, ActFocusParams, ActScrollParams, ActSelectParams, ActTypeParams, DomStateParams } from '../generated/bridge.ts';
 import type { PopupStatus } from '../shared/messages.ts';
+import { isFrameTokenReport } from '../shared/messages.ts';
+import { actClick, actFocus, actScroll, actSelect, actType, domState } from './actions.ts';
 import { chromeApi } from './api.ts';
 import { domHitTest, domSnapshot, tabsList } from './commands.ts';
+import { FrameTokenInbox } from './frameTokens.ts';
 import { BridgeConnection, type TransportFactory } from './connection.ts';
 import { KeepAliveAlarm } from './names.ts';
 import { nativeTransport } from './nativeTransport.ts';
@@ -17,10 +21,19 @@ import { testTransport } from './testTransport.ts';
 
 const factory: TransportFactory = __UIX_TEST__ ? testTransport : nativeTransport;
 
+const inbox = new FrameTokenInbox();
+
+// Parameters are checked by `rpc.checkParams` before a handler runs.
 const handlers: Handlers = {
   'tabs.list': () => tabsList(chromeApi),
-  'dom.snapshot': (params) => domSnapshot(chromeApi, { tabId: params.tabId as number, maxNodes: (params.maxNodes as number | undefined) ?? undefined }),
+  'dom.snapshot': (params) => domSnapshot(chromeApi, { tabId: params.tabId as number, maxNodes: (params.maxNodes as number | undefined) ?? undefined }, inbox),
   'dom.hitTest': (params) => domHitTest(chromeApi, { tabId: params.tabId as number, x: params.x as number, y: params.y as number }),
+  'dom.state': (params) => domState(chromeApi, params as unknown as DomStateParams),
+  'act.click': (params) => actClick(chromeApi, params as unknown as ActClickParams),
+  'act.type': (params) => actType(chromeApi, params as unknown as ActTypeParams),
+  'act.select': (params) => actSelect(chromeApi, params as unknown as ActSelectParams),
+  'act.focus': (params) => actFocus(chromeApi, params as unknown as ActFocusParams),
+  'act.scroll': (params) => actScroll(chromeApi, params as unknown as ActScrollParams),
 };
 
 async function profileId(): Promise<string> {
@@ -86,6 +99,15 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 });
 chrome.webNavigation.onCommitted.addListener((details) => {
   wake(details.tabId);
+});
+
+// Frame handshake step 2: a content script reports a token; the frame's identity is what the browser says about the sender.
+chrome.runtime.onMessage.addListener((message: unknown, sender) => {
+  if (sender.id === chrome.runtime.id && sender.tab?.id !== undefined && sender.frameId !== undefined && isFrameTokenReport(message)) {
+    inbox.report(message.token, sender.tab.id, sender.frameId, sender.documentId);
+  }
+
+  return false;
 });
 
 // The popup asks for the connection state (extension-internal; no external messaging exists, invariant 24).

@@ -88,6 +88,34 @@ public sealed partial class ActionPolicyTests : IDisposable
         Assert.Contains("ocr", ActionPolicyLoader.Load(new ActionStartOptions { AllowActions = true }, all).Techs);
     }
 
+    [Fact]
+    public void Web_is_a_known_tech_that_needs_allowed_origins()
+    {
+        // S29a (SPEC-PHASE6 §8.3): naming web without allowedOrigins is refused at the start.
+        var bare = Write("web.json", """{"actions":{"allowedProcesses":["msedge.exe"],"techs":["web"]}}""");
+        Assert.Contains("allowedOrigins", Assert.Throws<ActionPolicyException>(() => ActionPolicyLoader.Load(new ActionStartOptions { AllowActions = true }, bare)).Message);
+
+        var withOrigins = Write("web-origins.json", """{"actions":{"allowedProcesses":["msedge.exe"],"techs":["web"],"allowedOrigins":["http://localhost/"]}}""");
+        var policy = ActionPolicyLoader.Load(new ActionStartOptions { AllowActions = true }, withOrigins);
+        Assert.Equal(["web"], policy.Techs);
+        Assert.True(policy.TechsExplicit);
+        Assert.Empty(policy.StartWarnings);
+
+        // The default "all drivers" includes web since Phase 6: the start succeeds, the log warns, the guard denies web without origins.
+        var all = ActionPolicyLoader.Load(new ActionStartOptions { AllowActions = true }, Write("all.json", """{"actions":{"allowedProcesses":["a.exe"]}}"""));
+        Assert.Contains("web", all.Techs);
+        Assert.False(all.TechsExplicit);
+        Assert.Contains("denied until actions.allowedOrigins", Assert.Single(all.StartWarnings), StringComparison.Ordinal);
+        var allWithOrigins = ActionPolicyLoader.Load(new ActionStartOptions { AllowActions = true },
+            Write("all-origins.json", """{"actions":{"allowedProcesses":["a.exe"],"allowedOrigins":["http://localhost/"]}}"""));
+        Assert.Contains("http://localhost/", Assert.Single(allWithOrigins.StartWarnings), StringComparison.Ordinal);
+
+        // Explicit techs without web: no warning, nothing about web.
+        var uia = ActionPolicyLoader.Load(new ActionStartOptions { AllowActions = true }, Write("uia.json", """{"actions":{"allowedProcesses":["a.exe"],"techs":["uia"]}}"""));
+        Assert.Empty(uia.StartWarnings);
+        Assert.Empty(ActionPolicy.Disabled.StartWarnings);
+    }
+
     [Theory]
     [InlineData("mstsc.exe")]
     [InlineData("MSRDC.EXE")]
@@ -103,7 +131,7 @@ public sealed partial class ActionPolicyTests : IDisposable
     [InlineData("""{"actions":{"allowedProcesses":"a.exe"}}""", "array of strings")]
     [InlineData("""{"actions":{"allowedProcesses":["*.exe"]}}""", "wildcard")]
     [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"modes":["mouse"]}}""", "'mouse' is invalid")]
-    [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"techs":["web"]}}""", "unknown driver 'web'")]
+    [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"techs":["sap"]}}""", "unknown driver 'sap'")]
     [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"techs":[]}}""", "at least one driver")]
     [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"sensitiveInput":"yes"}}""", "'yes' is invalid")]
     [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"defaultTimeoutMs":70000}}""", "0 to 60000")]

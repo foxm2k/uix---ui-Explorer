@@ -107,6 +107,17 @@
     closed.innerHTML = '<input data-testid="sh-closed-in" aria-label="Zu Eingabe"><button type="button" data-testid="sh-closed-btn">Zu</button>';
     watchField(closed.querySelector('input'), 'sh-closed-in', false);
     watchButton(closed.querySelector('button'), 'sh-closed-btn');
+
+    // Chromium fires `focus` only while the browser window has the system focus; the active element changes either way (S29a
+    // E2E: the test browser may be in the background), so it is logged as `active <id>` too.
+    let lastActive = document.activeElement;
+    setInterval(() => {
+      const active = document.activeElement;
+      if (active !== lastActive) {
+        lastActive = active;
+        if (active && active.id) { log(`active ${active.id}`); }
+      }
+    }, 50);
   </script>
 </body>
 </html>

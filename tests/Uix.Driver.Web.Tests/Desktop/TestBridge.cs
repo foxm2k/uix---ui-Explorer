@@ -88,6 +88,14 @@ internal sealed class TestBridge : IAsyncDisposable
         };
         info.ArgumentList.Add(BridgeInfo.OriginOf(BridgeInfo.TestExtensionId));
         info.ArgumentList.Add("--parent-window=0");
+
+        // The extension may connect before the fixture knows the browser's pid (S29a: the page loads with the browser via --app=):
+        // a host without it would announce browser 0 and be turned away by the daemon.
+        for (var waited = 0; waited < 300 && !_environment.ContainsKey("UIX_NATIVE_HOST_BROWSER_PID"); waited++)
+        {
+            await Task.Delay(100);
+        }
+
         foreach (var (name, value) in _environment)
         {
             info.Environment[name] = value;

@@ -18,6 +18,36 @@
       "name": "dom.hitTest",
       "params": "DomHitTestParams",
       "result": "DomHitTestResult"
+    },
+    {
+      "name": "dom.state",
+      "params": "DomStateParams",
+      "result": "DomStateResult"
+    },
+    {
+      "name": "act.click",
+      "params": "ActClickParams",
+      "result": "ActResult"
+    },
+    {
+      "name": "act.type",
+      "params": "ActTypeParams",
+      "result": "ActResult"
+    },
+    {
+      "name": "act.select",
+      "params": "ActSelectParams",
+      "result": "ActResult"
+    },
+    {
+      "name": "act.focus",
+      "params": "ActFocusParams",
+      "result": "ActResult"
+    },
+    {
+      "name": "act.scroll",
+      "params": "ActScrollParams",
+      "result": "ActResult"
     }
   ],
   "notifications": [
@@ -50,9 +80,157 @@
     "NotScriptable": -32102,
     "TooLarge": -32103,
     "Timeout": -32104,
-    "Refused": -32105
+    "Refused": -32105,
+    "NotDelivered": -32106,
+    "DocumentChanged": -32107
   },
   "$defs": {
+    "ActButton": {
+      "title": "ActButton",
+      "enum": [
+        "left",
+        "right",
+        "middle"
+      ]
+    },
+    "ActClickParams": {
+      "title": "ActClickParams",
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/BridgeTarget"
+        },
+        "button": {
+          "$ref": "#/$defs/ActButton"
+        },
+        "clickCount": {
+          "type": "integer"
+        },
+        "ctrl": {
+          "type": "boolean"
+        },
+        "shift": {
+          "type": "boolean"
+        },
+        "alt": {
+          "type": "boolean"
+        },
+        "offsetX": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "offsetY": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "target"
+      ]
+    },
+    "ActFocusParams": {
+      "title": "ActFocusParams",
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/BridgeTarget"
+        }
+      },
+      "required": [
+        "target"
+      ]
+    },
+    "ActOutcome": {
+      "title": "ActOutcome",
+      "enum": [
+        "done",
+        "gone",
+        "notVisible",
+        "occluded",
+        "notEnabled",
+        "notEditable",
+        "notFound",
+        "unsupported",
+        "sensitive"
+      ]
+    },
+    "ActResult": {
+      "title": "ActResult",
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "$ref": "#/$defs/ActOutcome"
+        },
+        "verified": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "fallback": {
+          "type": "boolean"
+        },
+        "scrolled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "outcome"
+      ]
+    },
+    "ActScrollParams": {
+      "title": "ActScrollParams",
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/BridgeTarget"
+        }
+      },
+      "required": [
+        "target"
+      ]
+    },
+    "ActSelectParams": {
+      "title": "ActSelectParams",
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/BridgeTarget"
+        },
+        "additive": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "target"
+      ]
+    },
+    "ActTypeParams": {
+      "title": "ActTypeParams",
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/BridgeTarget"
+        },
+        "text": {
+          "type": "string"
+        },
+        "replace": {
+          "type": "boolean"
+        },
+        "sensitive": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "target",
+        "text"
+      ]
+    },
     "BridgeAttribute": {
       "title": "BridgeAttribute",
       "type": "object",
@@ -341,6 +519,48 @@
         "title"
       ]
     },
+    "BridgeTarget": {
+      "title": "BridgeTarget",
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "integer"
+        },
+        "frameId": {
+          "type": "integer"
+        },
+        "documentId": {
+          "type": "string"
+        },
+        "index": {
+          "type": "integer"
+        },
+        "topDocumentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "frameUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "topUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "tabId",
+        "frameId",
+        "documentId",
+        "index"
+      ]
+    },
     "BridgeWindow": {
       "title": "BridgeWindow",
       "type": "object",
@@ -491,6 +711,45 @@
       "required": [
         "tabId",
         "frames"
+      ]
+    },
+    "DomStateParams": {
+      "title": "DomStateParams",
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/BridgeTarget"
+        }
+      },
+      "required": [
+        "target"
+      ]
+    },
+    "DomStateResult": {
+      "title": "DomStateResult",
+      "type": "object",
+      "properties": {
+        "found": {
+          "type": "boolean"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "editable": {
+          "type": "boolean"
+        },
+        "focusable": {
+          "type": "boolean"
+        },
+        "focused": {
+          "type": "boolean"
+        },
+        "sensitive": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "found"
       ]
     },
     "ExtHello": {

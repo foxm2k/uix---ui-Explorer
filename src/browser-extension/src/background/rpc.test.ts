@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BridgeErrorCodes } from '../generated/bridge.ts';
 import { BridgeError } from './commands.ts';
-import { ChunkChars, checkParams, dispatch, sendMaybeChunked, type Handlers, type RpcState } from './rpc.ts';
+import { ChunkChars, checkParams, dispatch, MaxTypeChars, MaxUrlChars, sendMaybeChunked, type Handlers, type RpcState } from './rpc.ts';
 
 function setup(overrides: Partial<Handlers> = {}) {
   const sent: Record<string, unknown>[] = [];
@@ -13,6 +13,18 @@ function setup(overrides: Partial<Handlers> = {}) {
     },
     'dom.snapshot': () => Promise.resolve({ tabId: 1, frames: [], truncated: false }),
     'dom.hitTest': () => Promise.resolve({ frameId: -1, index: -1 }),
+    'dom.state': () => Promise.resolve({ found: false }),
+    'act.click': () => {
+      calls.push('act.click');
+      return Promise.resolve({ outcome: 'done' });
+    },
+    'act.type': () => {
+      calls.push('act.type');
+      return Promise.resolve({ outcome: 'done' });
+    },
+    'act.select': () => Promise.resolve({ outcome: 'done' }),
+    'act.focus': () => Promise.resolve({ outcome: 'done' }),
+    'act.scroll': () => Promise.resolve({ outcome: 'done' }),
     ...overrides,
   };
   const state: RpcState = { daemonHello: undefined };
@@ -28,7 +40,7 @@ describe('dispatch', () => {
 
   it('refuses every method outside the fixed list without calling anything', async () => {
     const s = setup();
-    for (const method of ['act.click', 'eval', 'tabs.create', '__proto__', 'constructor', 'toString']) {
+    for (const method of ['act.eval', 'eval', 'tabs.create', '__proto__', 'constructor', 'toString']) {
       await dispatch({ jsonrpc: '2.0', id: 1, method, params: {} }, s.handlers, s.out, s.state);
     }
 
@@ -73,6 +85,50 @@ describe('dispatch', () => {
     await dispatch({ jsonrpc: '2.0', method: 'daemon.hello', params: { bridgeVersion: 1, actions: false } }, s.handlers, s.out, s.state);
     expect(s.sent).toEqual([]);
     expect(s.state.daemonHello).toEqual({ bridgeVersion: 1, actions: false });
+  });
+});
+
+describe('actions (S29a)', () => {
+  const target = { tabId: 1, frameId: 0, documentId: 'D0', index: 5, topDocumentId: 'D0', frameUrl: 'http://localhost/', topUrl: 'http://localhost/' };
+
+  it('refuses act.* before and without a daemon hello that allows actions, and never calls the handler', async () => {
+    const s = setup();
+    await dispatch({ jsonrpc: '2.0', id: 1, method: 'act.click', params: { target } }, s.handlers, s.out, s.state);
+    await dispatch({ jsonrpc: '2.0', method: 'daemon.hello', params: { bridgeVersion: 1, actions: false } }, s.handlers, s.out, s.state);
+    await dispatch({ jsonrpc: '2.0', id: 2, method: 'act.type', params: { target, text: 'geheim' } }, s.handlers, s.out, s.state);
+    expect(s.calls).toEqual([]);
+    expect(s.sent.map((m) => (m.error as { code: number }).code)).toEqual([BridgeErrorCodes.Refused, BridgeErrorCodes.Refused]);
+    expect(JSON.stringify(s.sent)).not.toContain('geheim');
+
+    await dispatch({ jsonrpc: '2.0', method: 'daemon.hello', params: { bridgeVersion: 1, actions: true } }, s.handlers, s.out, s.state);
+    await dispatch({ jsonrpc: '2.0', id: 3, method: 'act.click', params: { target } }, s.handlers, s.out, s.state);
+    expect(s.calls).toEqual(['act.click']);
+  });
+
+  it('serves dom.state to a read-only daemon (pure read)', async () => {
+    const s = setup();
+    await dispatch({ jsonrpc: '2.0', id: 1, method: 'dom.state', params: { target: { tabId: 1, frameId: 0, documentId: 'D0', index: 5 } } }, s.handlers, s.out, s.state);
+    expect(s.sent).toEqual([{ jsonrpc: '2.0', id: 1, result: { found: false } }]);
+  });
+
+  it('checks action parameters, including the approved documents and URLs', () => {
+    expect(checkParams('act.click', { target })).toBeUndefined();
+    expect(checkParams('act.click', { target: { ...target, topUrl: undefined } })).toBeDefined();
+    expect(checkParams('act.click', { target: { ...target, documentId: '' } })).toBeDefined();
+    // S29a review: long page URLs (data in the query) must not make every action invalid.
+    const longUrl = 'http://localhost/?q=' + 'a'.repeat(20_000);
+    expect(checkParams('act.click', { target: { ...target, topUrl: longUrl, frameUrl: longUrl } })).toBeUndefined();
+    expect(checkParams('act.click', { target: { ...target, topUrl: 'x'.repeat(MaxUrlChars + 1) } })).toBeDefined();
+    expect(checkParams('act.click', { target, button: 'back' })).toBeDefined();
+    expect(checkParams('act.click', { target, clickCount: 3 })).toBeDefined();
+    expect(checkParams('act.click', { target, offsetX: -1 })).toBeDefined();
+    expect(checkParams('act.type', { target, text: 5 })).toBeDefined();
+    expect(checkParams('act.type', { target, text: 'x'.repeat(MaxTypeChars + 1) })).toBeDefined();
+    expect(checkParams('act.type', { target, text: '' })).toBeUndefined();
+    expect(checkParams('act.select', { target, additive: 'yes' })).toBeDefined();
+    expect(checkParams('dom.state', { target: { tabId: 1, frameId: 0, documentId: 'D0', index: 0 } })).toBeDefined();
+    // Error texts never contain the typed text.
+    expect(checkParams('act.type', { target: {}, text: 'geheim' })).not.toContain('geheim');
   });
 });
 

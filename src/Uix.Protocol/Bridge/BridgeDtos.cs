@@ -277,6 +277,185 @@ public sealed record DomHitTestResult
 }
 
 /// <summary>
+/// The element a state read or an action addresses (SPEC-PHASE6 §5.3 identity): tab, frame, the frame's document and the node index
+/// in that document. For <c>act.*</c> the daemon adds what its guard approved (SPEC-PHASE6 §8.3): the extension checks right before
+/// the dispatch, from the browser's own view (<c>webNavigation</c>), that the frame and the tab still show exactly these documents and
+/// URLs; otherwise it answers <see cref="BridgeErrorCodes.DocumentChanged"/> and does nothing.
+/// </summary>
+public sealed record BridgeTarget
+{
+    public required int TabId { get; init; }
+
+    public required int FrameId { get; init; }
+
+    public required string DocumentId { get; init; }
+
+    public required int Index { get; init; }
+
+    /// <summary><c>act.*</c>: the main frame's document id the guard saw.</summary>
+    public string? TopDocumentId { get; init; }
+
+    /// <summary><c>act.*</c>: the frame's URL (browser side) the guard checked against <c>allowedOrigins</c>.</summary>
+    public string? FrameUrl { get; init; }
+
+    /// <summary><c>act.*</c>: the tab's URL (main frame, browser side) the guard checked against <c>allowedOrigins</c>.</summary>
+    public string? TopUrl { get; init; }
+}
+
+/// <summary><c>dom.state</c>: what an action needs to know about an element, read fresh in its frame. Pure read (no focus, no scroll).</summary>
+public sealed record DomStateParams
+{
+    public required BridgeTarget Target { get; init; }
+}
+
+/// <summary>The state of an element (never its value).</summary>
+public sealed record DomStateResult
+{
+    /// <summary>The node still exists in its document and is connected.</summary>
+    public required bool Found { get; init; }
+
+    /// <summary>Not <c>:disabled</c> (also through <c>fieldset</c>/<c>optgroup</c>) and not <c>aria-disabled="true"</c>.</summary>
+    public bool Enabled { get; init; }
+
+    /// <summary>A text field without <c>readonly</c>, or <c>contenteditable</c>.</summary>
+    public bool Editable { get; init; }
+
+    public bool Focusable { get; init; }
+
+    /// <summary>The element is the document's (deep, through shadow roots) active element.</summary>
+    public bool Focused { get; init; }
+
+    /// <summary>A field for secrets (password, <c>autocomplete</c> current-/new-password, one-time-code), read now.</summary>
+    public bool Sensitive { get; init; }
+}
+
+/// <summary>Mouse button of <c>act.click</c>.</summary>
+public enum ActButton
+{
+    Left,
+    Right,
+    Middle,
+}
+
+/// <summary>
+/// <c>act.click</c> (also <c>invoke</c>, SPEC-PHASE6 §9): pointer and mouse events (<c>composed</c>) at the element's centre or at an
+/// offset, after scrolling it into view if needed and checking that the point reaches it (<c>elementsFromPoint</c>, shadow roots).
+/// </summary>
+public sealed record ActClickParams
+{
+    public required BridgeTarget Target { get; init; }
+
+    public ActButton Button { get; init; } = ActButton.Left;
+
+    /// <summary>1 or 2.</summary>
+    public int ClickCount { get; init; } = 1;
+
+    public bool Ctrl { get; init; }
+
+    public bool Shift { get; init; }
+
+    public bool Alt { get; init; }
+
+    /// <summary>Click point relative to the element's border box (CSS pixels); absent = the centre.</summary>
+    public double? OffsetX { get; init; }
+
+    public double? OffsetY { get; init; }
+}
+
+/// <summary>
+/// <c>act.type</c>: focus, select (replace) or caret to the end (append), the <c>insertText</c> editing command; fallback: the native
+/// value setter plus <c>input</c>/<c>change</c> (SPEC-PHASE6 §9, P-W5). The text never appears in a log or an answer.
+/// </summary>
+public sealed record ActTypeParams
+{
+    public required BridgeTarget Target { get; init; }
+
+    public required string Text { get; init; }
+
+    public bool Replace { get; init; } = true;
+
+    /// <summary>
+    /// The guard treated the target as sensitive and allowed it (<c>--allow-sensitive-input</c>). If the field is sensitive now but
+    /// was not then, the extension types nothing (<see cref="ActOutcome.Sensitive"/>, invariant 19).
+    /// </summary>
+    public bool Sensitive { get; init; }
+
+    /// <summary>Never prints the text (invariant 19), only its length.</summary>
+    public override string ToString() =>
+        $"ActTypeParams {{ Target = {Target}, Text = <redacted {Text?.Length ?? 0} chars>, Replace = {Replace}, Sensitive = {Sensitive} }}";
+}
+
+/// <summary>
+/// <c>act.select</c>: selects the target <c>option</c> of its <c>select</c> (the daemon resolves <c>itemText</c>/<c>itemNth</c> from its
+/// snapshot, like CDP) and fires <c>input</c>/<c>change</c>; without <see cref="Additive"/> the other options are deselected.
+/// </summary>
+public sealed record ActSelectParams
+{
+    public required BridgeTarget Target { get; init; }
+
+    public bool Additive { get; init; }
+}
+
+/// <summary><c>act.focus</c>: <c>focus({ preventScroll: true })</c>; also the keyboard focus for hardware input.</summary>
+public sealed record ActFocusParams
+{
+    public required BridgeTarget Target { get; init; }
+}
+
+/// <summary><c>act.scroll</c>: scrolls the element into view (hardware input on an element below the fold).</summary>
+public sealed record ActScrollParams
+{
+    public required BridgeTarget Target { get; init; }
+}
+
+/// <summary>What an action did in the page.</summary>
+public enum ActOutcome
+{
+    /// <summary>Carried out (events dispatched, text inserted, option selected, focus moved, scrolled).</summary>
+    Done,
+
+    /// <summary>The node is no longer in its document (removed): nothing was done.</summary>
+    Gone,
+
+    /// <summary>The element has no box in view, even after scrolling: nothing was done.</summary>
+    NotVisible,
+
+    /// <summary>Another element covers the click point (<c>elementsFromPoint</c>): nothing was done.</summary>
+    Occluded,
+
+    NotEnabled,
+
+    NotEditable,
+
+    /// <summary>The named option does not exist: nothing was done.</summary>
+    NotFound,
+
+    /// <summary>The action does not apply to this element (e.g. <c>select</c> on a <c>div</c>, focus on a non-focusable element).</summary>
+    Unsupported,
+
+    /// <summary><c>act.type</c>: the field is sensitive now but was not when the guard checked it: nothing was typed.</summary>
+    Sensitive,
+}
+
+/// <summary>Result of <c>act.*</c>. Never carries a value of the page or the typed text.</summary>
+public sealed record ActResult
+{
+    public required ActOutcome Outcome { get; init; }
+
+    /// <summary>
+    /// Checked in the page after the action: the field shows the expected text (compared in the page, never for sensitive fields), the
+    /// option is selected, the element has the focus; absent = not checkable.
+    /// </summary>
+    public bool? Verified { get; init; }
+
+    /// <summary><c>act.type</c>: the <c>insertText</c> command did not apply and the native value setter was used.</summary>
+    public bool Fallback { get; init; }
+
+    /// <summary><c>act.click</c>/<c>act.scroll</c>: the element was scrolled into view first.</summary>
+    public bool Scrolled { get; init; }
+}
+
+/// <summary>
 /// One piece of a large extension message (<see cref="BridgeMethods.Chunk"/>): the host concatenates <see cref="Data"/> of all
 /// pieces with the same <see cref="Id"/> in <see cref="Seq"/> order and forwards the result as one message.
 /// </summary>
@@ -299,6 +478,12 @@ public static class BridgeProtocol
         new(BridgeMethods.TabsList, typeof(TabsListParams), typeof(TabsListResult)),
         new(BridgeMethods.DomSnapshot, typeof(DomSnapshotParams), typeof(DomSnapshotResult)),
         new(BridgeMethods.DomHitTest, typeof(DomHitTestParams), typeof(DomHitTestResult)),
+        new(BridgeMethods.DomState, typeof(DomStateParams), typeof(DomStateResult)),
+        new(BridgeMethods.ActClick, typeof(ActClickParams), typeof(ActResult)),
+        new(BridgeMethods.ActType, typeof(ActTypeParams), typeof(ActResult)),
+        new(BridgeMethods.ActSelect, typeof(ActSelectParams), typeof(ActResult)),
+        new(BridgeMethods.ActFocus, typeof(ActFocusParams), typeof(ActResult)),
+        new(BridgeMethods.ActScroll, typeof(ActScrollParams), typeof(ActResult)),
     ];
 
     public static IReadOnlyList<ProtocolNotification> Notifications { get; } =

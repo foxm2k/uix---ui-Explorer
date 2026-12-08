@@ -1,6 +1,7 @@
 using Uix.Core.Actions;
 using Uix.Core.Drivers;
 using Uix.Driver.Cdp;
+using Uix.Driver.Web;
 using Uix.Protocol;
 
 namespace Uix.Daemon.Actions;
@@ -244,9 +245,18 @@ public sealed class ActionGuard(ActionPolicy policy, IActionPlatform? platform, 
             return Denied("techNotAllowed", $"The policy does not allow actions through the '{tech}' driver (allowed: {string.Join(", ", Policy.Techs)}).", relevant.ImageName);
         }
 
-        // 7: allowedOrigins (cdp only, SPEC-PHASE4 §3.3): the page and the element's own document (an iframe of another site
-        // counts as well). Without URLs a cdp target is refused; other drivers have none and are not affected.
-        if (Policy.AllowedOrigins.Count > 0 && string.Equals(tech, CdpDriver.TechName, StringComparison.OrdinalIgnoreCase))
+        // 7: allowedOrigins (SPEC-PHASE4 §3.3, SPEC-PHASE6 §8.3): the page and the element's own document (an iframe of another site
+        // counts as well). cdp: only if the policy names origins. web: always – without allowedOrigins no web action at all. The URLs
+        // are the browser's (CDP target/frame tree, extension webNavigation), never the page's own location. Without URLs the target
+        // is refused; other drivers have none and are not affected.
+        var web = string.Equals(tech, WebDriver.TechName, StringComparison.OrdinalIgnoreCase);
+        if (web && Policy.AllowedOrigins.Count == 0)
+        {
+            return Denied("originNotAllowed",
+                "Actions through the browser extension (web) need actions.allowedOrigins in the policy; it names no page (SPEC-PHASE6 §8.3).", relevant.ImageName);
+        }
+
+        if (Policy.AllowedOrigins.Count > 0 && (web || string.Equals(tech, CdpDriver.TechName, StringComparison.OrdinalIgnoreCase)))
         {
             foreach (var url in new[] { state.PageUrl, state.DocumentUrl }.Distinct())
             {

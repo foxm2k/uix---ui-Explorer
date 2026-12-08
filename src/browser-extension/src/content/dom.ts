@@ -40,78 +40,22 @@ export class NodeTable {
   }
 }
 
-/** `iframe`/`frame` elements of this document whose child frame introduced itself (handshake, SPEC-PHASE6 §5.3). */
-export class FrameLinks {
-  private readonly links = new WeakMap<Element, number>();
-  private readonly linked = new Set<number>();
-  private nonce: string | undefined;
-  private waiters: (() => void)[] = [];
-
-  /** Accepts introductions with this nonce from now on (one per snapshot). */
-  prepare(nonce: string): void {
-    this.nonce = nonce;
-  }
-
-  frameIdOf(element: Element): number | undefined {
-    return this.links.get(element);
-  }
-
-  /**
-   * A `message` event from a child frame: `{ uixNonce, uixFrameId }` with the current nonce. The frame element is the one whose
-   * `contentWindow` is the event's source (a page cannot forge `event.source`), searched through shadow roots.
-   */
-  onMessage(event: MessageEvent, root: Document): void {
-    const data: unknown = event.data;
-    if (this.nonce === undefined || typeof data !== 'object' || data === null || !('uixNonce' in data) || !('uixFrameId' in data)) {
-      return;
-    }
-
-    if (data.uixNonce !== this.nonce || typeof data.uixFrameId !== 'number' || !Number.isInteger(data.uixFrameId) || event.source === null) {
-      return;
-    }
-
-    const frame = findFrameElement(root, event.source);
-    if (frame) {
-      this.links.set(frame, data.uixFrameId);
-      this.linked.add(data.uixFrameId);
-      for (const wake of this.waiters.splice(0)) {
-        wake();
-      }
-    }
-  }
-
-  /** Waits until all expected child frames introduced themselves, at most `timeoutMs`. */
-  async waitFor(frameIds: readonly number[], timeoutMs: number): Promise<void> {
-    const deadline = Date.now() + timeoutMs;
-    while (frameIds.some((id) => !this.linked.has(id))) {
-      const left = deadline - Date.now();
-      if (left <= 0) {
-        return;
-      }
-
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, left);
-        this.waiters.push(() => {
-          clearTimeout(timer);
-          resolve();
-        });
-      });
-    }
-  }
+/** What the snapshot and the hit test need from the frame handshake (`frames.ts`). */
+export interface LinkLookup {
+  frameIdOf(element: Element): number | undefined;
 }
 
-function findFrameElement(root: Document, source: MessageEventSource): Element | undefined {
+/** `iframe`/`frame` elements of the document, also inside open and closed shadow roots (handshake step 1). */
+export function* frameElements(root: Document): Generator<Element> {
   for (const element of allElements(root)) {
-    if ((element.localName === 'iframe' || element.localName === 'frame') && (element as HTMLIFrameElement).contentWindow === source) {
-      return element;
+    if (element.localName === 'iframe' || element.localName === 'frame') {
+      yield element;
     }
   }
-
-  return undefined;
 }
 
 /** All elements of the document, also inside open and closed shadow roots. */
-function* allElements(root: Document): Generator<Element> {
+export function* allElements(root: Document): Generator<Element> {
   const stack: Node[] = [root];
   for (let node = stack.pop(); node !== undefined; node = stack.pop()) {
     if (node.nodeType === Node.ELEMENT_NODE) {
@@ -152,7 +96,7 @@ export function metrics(win: Window): BridgeMetrics {
  * Snapshot of the document in pre-order (shadow root first, then children, as CDP): at most `maxNodes` nodes. Rectangles are CSS
  * pixels relative to this frame's viewport; `iframe`s carry their content box and the linked child frame id.
  */
-export function snapshot(doc: Document, table: NodeTable, links: FrameLinks, maxNodes: number): { nodes: BridgeNode[]; truncated: boolean } {
+export function snapshot(doc: Document, table: NodeTable, links: LinkLookup, maxNodes: number): { nodes: BridgeNode[]; truncated: boolean } {
   const nodes: BridgeNode[] = [];
   const stack: { node: Node; parent: number; excluded: boolean }[] = [{ node: doc, parent: -1, excluded: false }];
   for (let item = stack.pop(); item !== undefined; item = stack.pop()) {
@@ -184,7 +128,7 @@ export function snapshot(doc: Document, table: NodeTable, links: FrameLinks, max
   return { nodes, truncated: false };
 }
 
-function describe(node: Node, table: NodeTable, links: FrameLinks, parent: number, excluded: boolean, doc: Document): BridgeNode {
+function describe(node: Node, table: NodeTable, links: LinkLookup, parent: number, excluded: boolean, doc: Document): BridgeNode {
   const index = table.indexOf(node);
   switch (node.nodeType) {
     case Node.DOCUMENT_NODE:
@@ -211,7 +155,7 @@ function describe(node: Node, table: NodeTable, links: FrameLinks, parent: numbe
   }
 }
 
-function describeElement(element: Element, index: number, parent: number, excluded: boolean, links: FrameLinks): BridgeNode {
+function describeElement(element: Element, index: number, parent: number, excluded: boolean, links: LinkLookup): BridgeNode {
   const role = element.localName.toLowerCase();
   const control = !excluded && !excludedTags.has(role);
   const sensitive = isSensitive(element);
@@ -317,7 +261,7 @@ function truncate(text: string, max: number): string {
  * The element at a point (CSS pixels, this frame's viewport): `elementFromPoint`, then down through shadow roots; a linked frame
  * element hands the point on to its child frame (in that frame's viewport).
  */
-export function hitTest(doc: Document, table: NodeTable, links: FrameLinks, x: number, y: number): { kind: 'element'; index: number } | { kind: 'frame'; frameId: number; x: number; y: number } | { kind: 'none' } {
+export function hitTest(doc: Document, table: NodeTable, links: LinkLookup, x: number, y: number): { kind: 'element'; index: number } | { kind: 'frame'; frameId: number; x: number; y: number } | { kind: 'none' } {
   let element = doc.elementFromPoint(x, y);
   if (element === null) {
     return { kind: 'none' };

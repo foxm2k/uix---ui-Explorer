@@ -7,8 +7,9 @@ import type {
   TabsListResult,
 } from '../generated/bridge.ts';
 import { BridgeErrorCodes } from '../generated/bridge.ts';
-import type { HitReply, SnapshotReply } from '../shared/messages.ts';
+import type { HitReply, LinkReply, SnapshotReply } from '../shared/messages.ts';
 import type { BrowserApi, FrameInfo } from './api.ts';
+import type { FrameTokenInbox } from './frameTokens.ts';
 
 /** A bridge error with its code (answered as JSON-RPC error; the message never contains page content). */
 export class BridgeError extends Error {
@@ -53,7 +54,7 @@ export async function tabsList(api: BrowserApi): Promise<TabsListResult> {
 export const FrameTimeoutMs = 500;
 /** How long one frame may take for its snapshot. */
 export const SnapshotTimeoutMs = 1200;
-const TimedOut = Symbol('timed out');
+export const TimedOut = Symbol('timed out');
 
 /**
  * Frames that did not answer in time, per API instance, until the late call settles: a hung renderer gets no new messages piled up
@@ -61,8 +62,13 @@ const TimedOut = Symbol('timed out');
  */
 const stalled = new WeakMap<BrowserApi, Set<string>>();
 
+/** Whether a frame still owes the answer to an earlier message (it gets no new one until then). */
+export function isStalled(api: BrowserApi, tabId: number, frame: FrameInfo): boolean {
+  return stalled.get(api)?.has(`${tabId}:${frame.frameId}:${frame.documentId ?? ''}`) ?? false;
+}
+
 /** Runs `op` for a frame with a deadline; `TimedOut` if it does not settle in time or the frame is still stalled from before. */
-async function bounded<T>(api: BrowserApi, tabId: number, frame: FrameInfo, ms: number, op: () => Promise<T>): Promise<T | typeof TimedOut> {
+export async function bounded<T>(api: BrowserApi, tabId: number, frame: FrameInfo, ms: number, op: () => Promise<T>): Promise<T | typeof TimedOut> {
   let set = stalled.get(api);
   if (set === undefined) {
     set = new Set();
@@ -99,7 +105,7 @@ async function bounded<T>(api: BrowserApi, tabId: number, frame: FrameInfo, ms: 
   }
 }
 
-function notResponding(tabId: number): BridgeError {
+export function notResponding(tabId: number): BridgeError {
   return new BridgeError(BridgeErrorCodes.Timeout, `The page in tab ${tabId} is not responding.`);
 }
 
@@ -163,32 +169,40 @@ async function readableFrames(api: BrowserApi, tabId: number): Promise<{ frames:
   return { frames, injected, skipped };
 }
 
+/** How long the snapshot waits for child frames to report their handshake tokens. */
+export const LinkWaitMs = 300;
+
 /**
  * `dom.snapshot`: every readable frame of the tab. Frame elements are linked to their child frames by the handshake (SPEC-PHASE6
- * §5.3): all frames get a nonce, every child introduces itself to its parent, then each frame takes its snapshot (waiting briefly
- * for the introductions it expects). Messages go to the frame's document only, so a frame that navigated meanwhile is skipped
- * instead of reporting the new document's nodes under the old document id.
+ * §5.3, `content/frames.ts`, `frameTokens.ts`): every frame posts a one-time token into each of its frame elements, the children
+ * report them with the identity the browser gives them, and only unambiguous links are bound; then each frame takes its snapshot.
+ * Messages go to the frame's document only, so a frame that navigated meanwhile is skipped instead of reporting the new document's
+ * nodes under the old document id.
  */
-export async function domSnapshot(api: BrowserApi, params: DomSnapshotParams): Promise<DomSnapshotResult> {
+export async function domSnapshot(api: BrowserApi, params: DomSnapshotParams, inbox: FrameTokenInbox): Promise<DomSnapshotResult> {
   const tabId = params.tabId;
   const { frames, injected, skipped, reason } = await readableFrames(api, tabId);
   if (reason !== undefined) {
     return { tabId, frames: [], skipped: [reason], truncated: false };
   }
 
-  const nonce = api.randomId();
+  const handshake = api.randomId();
   const reachable = new Set<number>();
   const silent = new Set<number>();
+  const issued = new Map<number, string[]>();
   await Promise.all(
     frames
       .filter((f) => injected.has(f.frameId))
       .map(async (f) => {
         try {
-          const answer = await bounded(api, tabId, f, FrameTimeoutMs, () => api.sendToFrame(tabId, f, { uix: 'prepare', nonce }));
+          const answer = await bounded(api, tabId, f, FrameTimeoutMs, () => api.sendToFrame(tabId, f, { uix: 'link', handshake }));
           if (answer === TimedOut) {
             silent.add(f.frameId);
-          } else if (answer === true) {
+          } else if (isLinkReply(answer)) {
             reachable.add(f.frameId);
+            if (answer.tokens.length > 0) {
+              issued.set(f.frameId, answer.tokens);
+            }
           }
         } catch {
           // the frame navigated or its content script is gone
@@ -199,10 +213,17 @@ export async function domSnapshot(api: BrowserApi, params: DomSnapshotParams): P
     throw notResponding(tabId);
   }
 
+  const children = frames.filter((c) => c.frameId !== 0 && reachable.has(c.frameId) && issued.has(c.parentFrameId)).map((c) => c.frameId);
+  await inbox.waitFor(tabId, [...issued.values()].flat(), children, LinkWaitMs);
+  const confirmed = inbox.resolve(tabId, issued, frames);
   await Promise.all(
     frames
-      .filter((f) => f.frameId !== 0 && reachable.has(f.frameId))
-      .map((f) => bounded(api, tabId, f, FrameTimeoutMs, () => api.sendToFrame(tabId, f, { uix: 'announce', nonce, frameId: f.frameId })).catch(() => undefined)),
+      .filter((f) => confirmed.has(f.frameId))
+      .map((parent) =>
+        bounded(api, tabId, parent, FrameTimeoutMs, () =>
+          api.sendToFrame(tabId, parent, { uix: 'bind', handshake, links: confirmed.get(parent.frameId) ?? [] }),
+        ).catch(() => undefined),
+      ),
   );
 
   let budget = Math.max(1, params.maxNodes ?? DefaultMaxNodes);
@@ -224,11 +245,10 @@ export async function domSnapshot(api: BrowserApi, params: DomSnapshotParams): P
       break;
     }
 
-    const expectChildren = frames.filter((c) => c.parentFrameId === frame.frameId && reachable.has(c.frameId)).map((c) => c.frameId);
     let reply: SnapshotReply | null | typeof TimedOut;
     try {
       reply = (await bounded(api, tabId, frame, SnapshotTimeoutMs, () =>
-        api.sendToFrame(tabId, frame, { uix: 'snapshot', nonce, maxNodes: budget, expectChildren }),
+        api.sendToFrame(tabId, frame, { uix: 'snapshot', maxNodes: budget }),
       )) as SnapshotReply | null | typeof TimedOut;
     } catch {
       reply = null;
@@ -315,4 +335,8 @@ export async function domHitTest(api: BrowserApi, params: DomHitTestParams): Pro
   }
 
   return { frameId: -1, index: -1 };
+}
+
+function isLinkReply(value: unknown): value is LinkReply {
+  return typeof value === 'object' && value !== null && 'tokens' in value && Array.isArray(value.tokens) && value.tokens.every((t) => typeof t === 'string');
 }

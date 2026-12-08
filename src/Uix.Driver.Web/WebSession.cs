@@ -131,6 +131,38 @@ public sealed class WebSession : IAsyncDisposable
         return WatchAsync(tabId, _channel.RequestAsync<DomHitTestResult>(BridgeMethods.DomHitTest, new DomHitTestParams { TabId = tabId, X = x, Y = y }, _options.HitTestTimeout, cancellationToken));
     }
 
+    /// <summary><c>dom.state</c>: the state of one element, read fresh in its frame (a pure read; also for read-only daemons and dry runs).</summary>
+    public Task<DomStateResult> StateAsync(BridgeTarget target, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ThrowIfClosed();
+        ThrowIfHung(target.TabId);
+        return WatchAsync(target.TabId, _channel.RequestAsync<DomStateResult>(BridgeMethods.DomState, new DomStateParams { Target = target }, _options.CommandTimeout, cancellationToken));
+    }
+
+    /// <summary>
+    /// <c>act.*</c> (S29a): sent only by a daemon with actions for <c>web</c> (<see cref="WebOptions.ActionsEnabled"/>, invariant 24) and
+    /// only by the web action executor after the guard. <see cref="WebPageHungException"/> and <see cref="BridgeClosedException"/> from
+    /// here mean "not sent"; a <see cref="TimeoutException"/> after <paramref name="timeout"/> means "sent, not confirmed".
+    /// </summary>
+    public Task<ActResult> ActAsync(string method, object parameters, int tabId, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        if (!_options.ActionsEnabled)
+        {
+            throw new InvalidOperationException("This daemon is read-only for web pages; it never sends act.* (invariant 24).");
+        }
+
+        if (!BridgeMethods.ActionRequests.Contains(method))
+        {
+            throw new ArgumentException($"Not a bridge action: {method}.", nameof(method));
+        }
+
+        ThrowIfClosed();
+        ThrowIfHung(tabId);
+        return WatchAsync(tabId, _channel.RequestAsync<ActResult>(method, parameters, timeout, cancellationToken));
+    }
+
     /// <summary>Whether requests to the tab currently fail at once (tests, diagnostics).</summary>
     public bool IsHung(int tabId)
     {

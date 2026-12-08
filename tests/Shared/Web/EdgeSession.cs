@@ -9,9 +9,13 @@ namespace Uix.Tests.Shared;
 /// <param name="ZoomPercent">Default browser zoom of the profile (written to its Preferences before the start).</param>
 /// <param name="Exe">Another Chromium build (S28: Playwright-Chromium with the test extension); <c>null</c> = Edge.</param>
 /// <param name="Extra">Additional command-line arguments (e.g. <c>--load-extension</c>).</param>
+/// <param name="DevTools">
+/// <c>false</c> = no <c>--remote-debugging-port</c> at all (S29a: the extension's actions are tested without any DevTools access);
+/// the page then comes from <c>--app=</c> (Playwright-Chromium ignores a plain start URL) and <see cref="EdgeSession.Port"/> is 0.
+/// </param>
 public sealed record EdgeLaunch(
     IReadOnlyList<string> Urls, bool App = true, double Scale = 1.0, int ZoomPercent = 100, int X = 40, int Y = 40, int Width = 900, int Height = 780,
-    string? Exe = null, IReadOnlyList<string>? Extra = null);
+    string? Exe = null, IReadOnlyList<string>? Extra = null, bool DevTools = true);
 
 /// <summary>
 /// A private Microsoft Edge for desktop tests (S15): its own temporary <c>--user-data-dir</c> (never the user's browser, which
@@ -77,7 +81,7 @@ internal sealed class EdgeSession : IDisposable
         var info = new ProcessStartInfo(exe) { UseShellExecute = true };
         foreach (var argument in new[]
                  {
-                     $"--user-data-dir={profile}", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check",
+                     $"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
                      // CalculateNativeWinOcclusion: a fully covered window (e.g. a maximized app of the user) would count as
                      // hidden, and Chromium exposes no page content via UIA for hidden pages (found in S16).
                      "--disable-sync", "--disable-features=msEdgeSidebarV2,EdgeCollections,msSmartScreenProtection,CalculateNativeWinOcclusion",
@@ -87,6 +91,11 @@ internal sealed class EdgeSession : IDisposable
                  })
         {
             info.ArgumentList.Add(argument);
+        }
+
+        if (launch.DevTools)
+        {
+            info.ArgumentList.Add("--remote-debugging-port=0");
         }
 
         foreach (var argument in launch.Extra ?? [])
@@ -107,6 +116,11 @@ internal sealed class EdgeSession : IDisposable
         }
 
         var launcher = Process.Start(info) ?? throw new InvalidOperationException("Edge did not start.");
+        if (!launch.DevTools)
+        {
+            return WithoutDevTools(launcher, exe, profile);
+        }
+
         var portFile = Path.Combine(profile, "DevToolsActivePort");
         var sw = Stopwatch.StartNew();
         while (sw.Elapsed < TimeSpan.FromSeconds(20))
@@ -132,6 +146,54 @@ internal sealed class EdgeSession : IDisposable
 
         TryDelete(profile);
         throw new InvalidOperationException("Edge did not report a DevTools port.");
+    }
+
+    /// <summary>
+    /// Without a debugging port the browser is the process of this image with the profile on its command line and no
+    /// <c>--type=</c> (renderers, GPU and utility processes have one), once it shows a window.
+    /// </summary>
+    private static EdgeSession WithoutDevTools(Process launcher, string exe, string profile)
+    {
+        var sw = Stopwatch.StartNew();
+        Process? browser = null;
+        while (sw.Elapsed < TimeSpan.FromSeconds(30))
+        {
+            browser ??= ProcessTable.Query(Path.GetFileName(exe))
+                .Where(p => p.CommandLine.Contains(profile, StringComparison.OrdinalIgnoreCase) && !p.CommandLine.Contains("--type=", StringComparison.Ordinal))
+                .Select(p => TryGetProcess(p.ProcessId))
+                .FirstOrDefault(p => p is not null);
+            if (browser is not null)
+            {
+                browser.Refresh();
+                if (!browser.HasExited && browser.MainWindowHandle != 0)
+                {
+                    return new EdgeSession(launcher, browser, profile, 0);
+                }
+            }
+
+            Thread.Sleep(200);
+        }
+
+        if (browser is not null)
+        {
+            KillTree(browser);
+        }
+
+        KillTree(launcher);
+        TryDelete(profile);
+        throw new InvalidOperationException("The browser did not show a window.");
+    }
+
+    private static Process? TryGetProcess(int processId)
+    {
+        try
+        {
+            return Process.GetProcessById(processId);
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
     }
 
     /// <summary>The process listening on the loopback debugging port (the browser process), or <c>null</c> while there is none.</summary>

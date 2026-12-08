@@ -921,3 +921,32 @@ Extension entfernen.
 - [ ] S28-06 **`uix ext status`:** zeigt pro Browser Registrierung, Manifest, Host-Version und die verbundene Sitzung; nach
   `uix ext uninstall` sind die Schlüssel unter `HKCU\Software\Microsoft\Edge\NativeMessagingHosts\uix.bridge` und
   `…\Google\Chrome\…` weg, fremde Hosts unverändert
+
+## S29a – Aktionen über `web::` (Phase 6)
+Automatisch abgesichert:
+- Bridge/Daemon (`WebActionDaemonTests`, `WebActionTests`, `ActionPolicyTests`, `BridgeContractTests`): ein read-only-Daemon schickt
+  nie `act.*` (auch nicht bei `dryRun`) und meldet `daemon.hello { actions: false }`; `web` ohne `allowedOrigins` → Startfehler bzw.
+  `originNotAllowed`, Warnzeile bei Policies ohne `techs`; Seiten- und Frame-URL gegen `allowedOrigins`, erneute Prüfung im Ausführer;
+  Passwort/OTP → `sensitiveTarget`, TOCTOU in der Seite → nichts getippt; `sendKeys` semantisch → `noSemanticEquivalent`; keine
+  Bestätigung binnen 1 s → `dispatched` + `TargetBusy`, kein Retry; getippter Text nie in Antwort, Audit, Log.
+- Extension (Vitest): `act.*` vor `daemon.hello { actions: true }` → `Refused`; `DocumentChanged`/`NoSiteAccess`/`NotDelivered`;
+  Einmal-Token-Handshake gegen gefälschte Melder; Quelltext-Vertrag (Werte nur in `fieldValue.ts`, keine Navigation/`submit`).
+- Echt (Test-Build + echter Native Host, In-Process-Daemon mit Aktionen, nur semantisch): `actions.html` in Playwright-Chromium und in
+  einem privaten Edge **ohne** Debug-Port – click/Doppelklick/invoke/focus/type/select, offenes und geschlossenes Shadow-DOM,
+  same-origin-Frame, OOPIF, Passwortsperre, Auto-Wait, verdeckt/deaktiviert/schreibgeschützt, Scrollen.
+
+Vorbereitung wie S28 (Extension aus `artifacts\browser-extension\prod` in Edge, `uix ext install`), Web-TestApp z. B. über
+`python -m http.server 8080 --directory tests\TestApps\Web` (dann ist `{{OTHER_ORIGIN}}` nicht ersetzt: OOPIF-Fälle nur in den
+automatischen Tests). Policy-Datei `web-policy.json`: `{"actions":{"techs":["web"],"modes":["semantic","hardware"],"allowedOrigins":["http://localhost:8080/"]}}`,
+Daemon: `uix daemon --allow-actions --allow-process msedge.exe --policy web-policy.json --pipe uix.manual --exit-with <PID der Shell>`.
+- [ ] S29a-01 **Klick und Tippen im echten Profil:** `uix click --pipe uix.manual "window[process=\"msedge.exe\", name^=\"Uix Web Actions\"] >> web::button[attr.id=\"go\"]"`
+  → `#log` zeigt `click go`, die CLI nennt die Warnung `SyntheticEvents`; `uix type … >> web::input[attr.id=\"name\"]" "Hallo"` →
+  `input name=Hallo`; das Fenster der Seite muss dafür nicht im Vordergrund sein
+- [ ] S29a-02 **Hardware-`sendKeys`:** `uix send-keys --pipe uix.manual "… >> web::input[attr.id=\"name\"]" "Ctrl+A Delete"` (Maus
+  und Tastatur ≥ 5 s nicht berühren) → Feld leer, `#log` zeigt `key name Delete`; mit `--mode semantic` → Exit 2 `noSemanticEquivalent`
+- [ ] S29a-03 **Freigabe widerrufen:** im Popup die Site-Freigabe entziehen, dann `uix click …` → Fehler `AccessDenied` (bzw. Timeout,
+  weil der Tab nicht mehr lesbar ist); nach erneuter Freigabe geht der Klick wieder
+- [ ] S29a-04 **Fremde Seite:** denselben Klick auf eine Seite außerhalb von `allowedOrigins` (z. B. `http://127.0.0.1:8080/actions.html`)
+  → `ActionDenied originNotAllowed`; ohne `"techs"` in der Policy steht beim Start eine Warnzeile zu `web` im Daemon-Log
+- [ ] S29a-05 **User-Aktivierung:** ein Klick auf einen Button, der `window.open` aufruft, öffnet semantisch kein Popup (Warnung
+  `SyntheticEvents`), mit `--mode hardware` schon

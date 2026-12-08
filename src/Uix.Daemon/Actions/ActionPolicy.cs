@@ -76,7 +76,7 @@ public sealed record ActionAuditOptions(string? Path = null, bool LogText = fals
 /// </summary>
 public sealed record ActionPolicy
 {
-    public static IReadOnlyList<string> KnownTechs { get; } = ["uia", "cdp", "msaa", "java", "ocr"];
+    public static IReadOnlyList<string> KnownTechs { get; } = ["uia", "cdp", "msaa", "java", "ocr", "web"];
 
     /// <summary>A read-only daemon (the default, also for every auto-start).</summary>
     public static ActionPolicy Disabled { get; } = new() { Enabled = false };
@@ -91,6 +91,9 @@ public sealed record ActionPolicy
 
     public IReadOnlyList<string> Techs { get; init; } = KnownTechs;
 
+    /// <summary>The policy names its drivers (<c>actions.techs</c>); otherwise <see cref="Techs"/> is the default "all drivers".</summary>
+    public bool TechsExplicit { get; init; }
+
     public bool AllowSensitiveInput { get; init; }
 
     public int DefaultTimeoutMs { get; init; } = Protocol.ProtocolLimits.DefaultActionTimeoutMs;
@@ -99,7 +102,10 @@ public sealed record ActionPolicy
 
     public bool Flash { get; init; } = true;
 
-    /// <summary>CDP only: URL prefixes of the documents actions may target (<see cref="OriginPrefix"/>); empty = all pages of an allowed browser.</summary>
+    /// <summary>
+    /// URL prefixes of the documents actions may target (<see cref="OriginPrefix"/>). <c>cdp</c>: empty = all pages of an allowed
+    /// browser. <c>web</c> (SPEC-PHASE6 §8.3): required – empty = no web action at all.
+    /// </summary>
     public IReadOnlyList<string> AllowedOrigins { get; init; } = [];
 
     /// <summary>Whether a document URL lies within one of <see cref="AllowedOrigins"/> (structural match, never a raw prefix).</summary>
@@ -121,6 +127,16 @@ public sealed record ActionPolicy
             SensitiveInput = AllowSensitiveInput ? "allow" : "deny",
         }
         : new ActionPolicyInfo { Enabled = false, Processes = [], Modes = [], Techs = [], SensitiveInput = "deny" };
+
+    /// <summary>
+    /// Warnings for the daemon log at the start (SPEC-PHASE6 §8.3): a policy without <c>actions.techs</c> allows every driver, since
+    /// Phase 6 also <c>web</c>; web actions then still need <c>actions.allowedOrigins</c>.
+    /// </summary>
+    public IReadOnlyList<string> StartWarnings => !Enabled || TechsExplicit || !AllowsTech("web")
+        ? []
+        : AllowedOrigins.Count == 0
+            ? ["actions.techs is not set, so every driver is allowed, including the browser extension (web); web actions are denied until actions.allowedOrigins names the pages"]
+            : [$"actions.techs is not set, so every driver is allowed, including the browser extension (web), for the pages in actions.allowedOrigins ({string.Join(", ", AllowedOrigins)})"];
 
     /// <summary>One line for the log: <c>enabled for A.exe, B.exe; modes …</c> or <c>disabled (read-only)</c>.</summary>
     public string Describe() => Enabled ? "enabled " + DescribeScope() : "disabled (read-only)";
@@ -238,6 +254,12 @@ public static class ActionPolicyLoader
             throw new ActionPolicyException("The policy allows no mode (actions.modes is empty and --no-hardware).");
         }
 
+        if (policy.TechsExplicit && policy.AllowsTech("web") && policy.AllowedOrigins.Count == 0)
+        {
+            throw new ActionPolicyException(
+                "actions.techs names 'web', but actions.allowedOrigins is empty: actions through the browser extension need the pages they may target (SPEC-PHASE6 §8.3).");
+        }
+
         return policy;
     }
 
@@ -296,7 +318,7 @@ public static class ActionPolicyLoader
             {
                 "allowedProcesses" => policy with { AllowedProcesses = ParseRules(Strings(value, key), key) },
                 "modes" => ParseModes(Strings(value, key), key, policy),
-                "techs" => policy with { Techs = ParseTechs(Strings(value, key), key) },
+                "techs" => policy with { Techs = ParseTechs(Strings(value, key), key), TechsExplicit = true },
                 "sensitiveInput" => policy with
                 {
                     AllowSensitiveInput = String(value, key) switch

@@ -6,7 +6,8 @@ namespace Uix.Protocol.Tests;
 
 /// <summary>
 /// S28: the bridge protocol between daemon and extension (SPEC-PHASE6 §5.4) is its own surface. Its schema and the generated
-/// TypeScript are checked in; the client pipe and the bridge pipe share no method (invariant 24); no <c>act.*</c> in S28.
+/// TypeScript are checked in; the client pipe and the bridge pipe share no method (invariant 24). S29a: <c>act.*</c> are the only
+/// commands that change a page and are listed apart from the read-only ones.
 /// </summary>
 public class BridgeContractTests
 {
@@ -28,9 +29,11 @@ public class BridgeContractTests
         var bridge = typeof(BridgeMethods).GetFields().Where(f => f.IsLiteral).Select(f => (string)f.GetRawConstantValue()!).ToList();
         Assert.Equal(bridge.Count, bridge.Distinct().Count());
         Assert.DoesNotContain(bridge, client.Contains);
-        Assert.DoesNotContain(bridge, m => m.StartsWith("act.", StringComparison.Ordinal));
-        Assert.Equal(["tabs.list", "dom.snapshot", "dom.hitTest"], BridgeMethods.DaemonRequests);
-        Assert.Equal(BridgeMethods.DaemonRequests.Order(), BridgeProtocol.Requests.Select(r => r.Name).Order());
+        Assert.Equal(["tabs.list", "dom.snapshot", "dom.hitTest", "dom.state"], BridgeMethods.DaemonRequests);
+        Assert.Equal(["act.click", "act.type", "act.select", "act.focus", "act.scroll"], BridgeMethods.ActionRequests);
+        Assert.DoesNotContain(BridgeMethods.DaemonRequests, m => m.StartsWith(BridgeMethods.ActionPrefix, StringComparison.Ordinal));
+        Assert.All(BridgeMethods.ActionRequests, m => Assert.StartsWith(BridgeMethods.ActionPrefix, m, StringComparison.Ordinal));
+        Assert.Equal(BridgeMethods.DaemonRequests.Concat(BridgeMethods.ActionRequests).Order(), BridgeProtocol.Requests.Select(r => r.Name).Order());
         Assert.Equal(new[] { BridgeMethods.HostHello, BridgeMethods.ExtHello, BridgeMethods.DaemonHello, BridgeMethods.TabsChanged, BridgeMethods.Chunk }.Order(),
             BridgeProtocol.Notifications.Select(n => n.Name).Order());
     }
@@ -57,6 +60,25 @@ public class BridgeContractTests
         Assert.True(bridge["$defs"]!.AsObject().ContainsKey("BridgeNode"));
         // Sensitive fields carry a flag, never a value field of their own.
         Assert.True(bridge["$defs"]!["BridgeNode"]!["properties"]!.AsObject().ContainsKey("sensitive"));
+        Assert.Equal(-32106, codes["NotDelivered"]!.GetValue<int>());
+        Assert.Equal(-32107, codes["DocumentChanged"]!.GetValue<int>());
+
+        // Invariant 19: no state or action result has a field for a value of the page; only act.type carries text (to the page).
+        foreach (var name in new[] { "DomStateResult", "ActResult" })
+        {
+            var properties = bridge["$defs"]![name]!["properties"]!.AsObject().Select(p => p.Key).ToArray();
+            Assert.DoesNotContain(properties, p => p.Contains("value", StringComparison.OrdinalIgnoreCase) || p.Contains("text", StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    [Fact]
+    public void Act_type_params_never_print_the_text()
+    {
+        // S29a review: a record's generated ToString() would print the text in any log or exception message (invariant 19).
+        var parameters = new ActTypeParams { Target = new BridgeTarget { TabId = 1, FrameId = 0, DocumentId = "D1", Index = 3 }, Text = "streng-geheim" };
+        var printed = parameters.ToString();
+        Assert.DoesNotContain("streng-geheim", printed, StringComparison.Ordinal);
+        Assert.Contains("<redacted 13 chars>", printed, StringComparison.Ordinal);
     }
 
     [Fact]

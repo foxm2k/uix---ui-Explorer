@@ -83,11 +83,38 @@ public static class BridgeMethods
     /// <summary>Daemon → extension request: the element at a point (<see cref="DomHitTestParams"/> → <see cref="DomHitTestResult"/>).</summary>
     public const string DomHitTest = "dom.hitTest";
 
+    /// <summary>Daemon → extension request: the state of one element (<see cref="DomStateParams"/> → <see cref="DomStateResult"/>); read-only.</summary>
+    public const string DomState = "dom.state";
+
+    /// <summary>Daemon → extension, actions only (S29a): pointer and mouse events (<see cref="ActClickParams"/>).</summary>
+    public const string ActClick = "act.click";
+
+    /// <summary>Daemon → extension, actions only: text input (<see cref="ActTypeParams"/>).</summary>
+    public const string ActType = "act.type";
+
+    /// <summary>Daemon → extension, actions only: select an option (<see cref="ActSelectParams"/>).</summary>
+    public const string ActSelect = "act.select";
+
+    /// <summary>Daemon → extension, actions only: move the focus (<see cref="ActFocusParams"/>).</summary>
+    public const string ActFocus = "act.focus";
+
+    /// <summary>Daemon → extension, actions only: scroll into view (<see cref="ActScrollParams"/>).</summary>
+    public const string ActScroll = "act.scroll";
+
+    /// <summary>Prefix of every command that changes a page (invariant 24: never sent by a read-only daemon).</summary>
+    public const string ActionPrefix = "act.";
+
     /// <summary>Extension → host only: one piece of a large result (<see cref="BridgeChunk"/>); the host reassembles it.</summary>
     public const string Chunk = "chunk";
 
-    /// <summary>Commands the daemon may send in S28 (read-only). <c>act.*</c> follows in S29a.</summary>
-    public static IReadOnlyList<string> DaemonRequests { get; } = [TabsList, DomSnapshot, DomHitTest];
+    /// <summary>Read-only commands: every daemon may send them.</summary>
+    public static IReadOnlyList<string> DaemonRequests { get; } = [TabsList, DomSnapshot, DomHitTest, DomState];
+
+    /// <summary>
+    /// Commands that change a page (S29a). Only a daemon with <c>--allow-actions</c> (and <c>web</c> in its policy) sends them, only
+    /// after its guard; the extension refuses them unless <c>daemon.hello</c> said <c>actions: true</c> (SPEC-PHASE6 §8.2).
+    /// </summary>
+    public static IReadOnlyList<string> ActionRequests { get; } = [ActClick, ActType, ActSelect, ActFocus, ActScroll];
 
     /// <summary>Notifications the daemon accepts on the bridge pipe.</summary>
     public static IReadOnlyList<string> DaemonAccepts { get; } = [HostHello, ExtHello, TabsChanged];
@@ -116,6 +143,21 @@ public static class BridgeErrorCodes
     /// <summary>A frame or content script did not answer in time.</summary>
     public const int Timeout = -32104;
 
-    /// <summary>The extension refuses the method in this session (e.g. <c>act.*</c> while the daemon is read-only).</summary>
+    /// <summary>
+    /// The extension refuses the method in this session (e.g. <c>act.*</c> while the daemon is read-only – nothing ran), or the page
+    /// answered an <c>act.*</c> with something unreadable (it may have run in part; the daemon reports it as partial).
+    /// </summary>
     public const int Refused = -32105;
+
+    /// <summary>
+    /// <c>act.*</c>: the command did not reach the page (its frame still did not answer an earlier message, or the content script
+    /// could not be injected). Nothing was done.
+    /// </summary>
+    public const int NotDelivered = -32106;
+
+    /// <summary>
+    /// <c>act.*</c>: the frame or the tab no longer shows the document or URL the guard approved (navigation, also within the
+    /// document). Nothing was done.
+    /// </summary>
+    public const int DocumentChanged = -32107;
 }

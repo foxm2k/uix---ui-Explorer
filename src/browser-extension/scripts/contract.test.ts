@@ -50,10 +50,36 @@ describe('extension sources', () => {
     expect(calls[0]).toContain("files: ['content.js']");
   });
 
-  it('never read a form value in the content script (invariant 19)', () => {
-    for (const { path, text } of all.filter((s) => s.path.includes(join('src', 'content')))) {
+  it('touch form values in the content script only in fieldValue.ts, which never hands one out (invariant 19)', () => {
+    const content = all.filter((s) => s.path.includes(join('src', 'content')));
+    for (const { path, text } of content.filter((s) => !s.path.endsWith('fieldValue.ts'))) {
       expect(/\.value\b/.test(text), `.value in ${path}`).toBe(false);
-      expect(/\.(innerText|selectionStart|checked|selectedIndex)\b/.test(text), `form state in ${path}`).toBe(false);
+      expect(/\.(innerText|selectionStart|selectionEnd|checked|selectedIndex|selectedOptions)\b/.test(text), `form state in ${path}`).toBe(false);
+    }
+
+    const values = content.find((s) => s.path.endsWith('fieldValue.ts'));
+    expect(values).toBeDefined();
+    const text = values?.text ?? '';
+    // Every read of a value goes through readText, which checks the field first (S29a review: appending once read the length and
+    // value of an allowed password field), and none of its exports returns a string (a value would leave the module).
+    const readText = /function readText\(element: Element\): string \| undefined \{\s*if \(isSensitive\(element\)\) \{\s*return undefined;\s*\}([\s\S]*?)\n\}/.exec(text);
+    expect(readText, 'readText starts with the isSensitive check').not.toBeNull();
+    const outside = text.replace(readText?.[0] ?? '', '');
+    expect(/\.value\b/.test(outside), '.value outside readText').toBe(false);
+    expect(/\.textContent(?!\s*=[^=])/.test(outside), 'textContent read outside readText').toBe(false);
+    expect(/export function \w+\([^)]*\)\s*:\s*string\b/.test(text)).toBe(false);
+    expect(/export (const|let|var)\b/.test(text)).toBe(false);
+    expect(/\.(innerText|selectionStart|selectionEnd|checked|selectedIndex|selectedOptions)\b/.test(text)).toBe(false);
+  });
+
+  it('send actions only after the daemon allowed them and the frames were checked (S29a)', () => {
+    const rpc = all.find((s) => s.path.endsWith(join('background', 'rpc.ts')))?.text ?? '';
+    expect(rpc).toContain('state.daemonHello?.actions !== true');
+    const actions = all.find((s) => s.path.endsWith(join('background', 'actions.ts')))?.text ?? '';
+    expect(actions).toContain('await approvedFrames(api, target)');
+    // Uix never navigates, reloads, submits or opens anything itself.
+    for (const { path, text } of all) {
+      expect(/\blocation\.(assign|replace|reload)\b|\.submit\(\)|\.requestSubmit\(|window\.open\(|history\.(back|forward|go|pushState|replaceState)\b/.test(text), path).toBe(false);
     }
   });
 

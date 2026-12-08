@@ -12,6 +12,7 @@ using Uix.Driver.Ocr;
 using Uix.Driver.Ocr.Actions;
 using Uix.Driver.Uia;
 using Uix.Driver.Web;
+using Uix.Driver.Web.Actions;
 using Uix.Platform.Windows;
 using Uix.Platform.Windows.Overlay;
 using Uix.Protocol;
@@ -186,8 +187,10 @@ public static class DaemonHost
         using var ocr = new OcrDriver(ocrOptions, WindowsOcrScreen.Instance, OcrEngines.Windows, new UiaOcrHosts(driver));
 
         // S28: the browser extension connects through its native host to the bridge pipe <pipe>.web; without a browser the driver is
-        // unavailable (invariant 14). Read-only: daemon.hello never offers actions in S28.
-        var webOptions = (options.WebOptions ?? WebOptions.Load()) with { ActionsEnabled = false };
+        // unavailable (invariant 14). S29a: daemon.hello offers actions (and the session sends act.*) only if the policy enables
+        // actions, allows the web driver and names allowedOrigins (SPEC-PHASE6 §8.3, invariant 24).
+        var policy = options.Actions ?? ActionPolicy.Disabled;
+        var webOptions = (options.WebOptions ?? WebOptions.Load()) with { ActionsEnabled = WebActionsEnabled(policy) };
         foreach (var warning in webOptions.Warnings)
         {
             log.Warn($"web: {warning}");
@@ -205,9 +208,12 @@ public static class DaemonHost
             new UiaElementService(driver, registry, foreign: [new CdpInspectionDriver(cdp), new MsaaInspectionDriver(msaa), new JavaInspectionDriver(java), new OcrInspectionDriver(ocr), new WebInspectionDriver(web)], log: log), log,
             new WindowsHighlightPlatform(highlightPool), new WindowsScreenCapturePlatform(),
             new ActionComposition(
-                options.Actions ?? ActionPolicy.Disabled, new WindowsActionPlatform(),
-                [new UiaActionableDriver(driver), new CdpActionableDriver(cdp), new MsaaActionableDriver(msaa), new JavaActionableDriver(java), new OcrActionableDriver(ocr)],
-                ExecutorFactory: runtime => new WindowsActionExecutors(driver, cdp, msaa, java, ui, runtime),
+                policy, new WindowsActionPlatform(),
+                [
+                    new UiaActionableDriver(driver), new CdpActionableDriver(cdp), new MsaaActionableDriver(msaa), new JavaActionableDriver(java),
+                    new OcrActionableDriver(ocr), new WebActionableDriver(web),
+                ],
+                ExecutorFactory: runtime => new WindowsActionExecutors(driver, cdp, msaa, java, web, ui, runtime),
                 Flash: flash),
             recorder);
 
@@ -253,6 +259,10 @@ public static class DaemonHost
 
         return ExitOk;
     }
+
+    /// <summary>Whether the web driver may offer and send actions (SPEC-PHASE6 §8.3): enabled policy, tech <c>web</c>, non-empty <c>allowedOrigins</c>.</summary>
+    internal static bool WebActionsEnabled(ActionPolicy policy) =>
+        policy.Enabled && policy.AllowsTech(WebDriver.TechName) && policy.AllowedOrigins.Count > 0;
 
     internal static void WriteDiscoveryFile(string path, string pipeName, IDaemonLog log)
     {

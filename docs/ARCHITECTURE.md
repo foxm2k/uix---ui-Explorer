@@ -1,6 +1,6 @@
 # Architektur – Uix
-Status: v2.3 · 2026-12-06 · Phase 2, 3, 4 (S19–S23) und 5 (S24–S27) automatisiert umgesetzt, offen ist der gesammelte manuelle
-Endtest (Phase 1–5); Phase 6 läuft (S28 umgesetzt, S29a–S30 offen) · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md` … `docs/SPEC-PHASE6.md`
+Status: v2.4 · 2026-12-08 · Phase 2, 3, 4 (S19–S23) und 5 (S24–S27) automatisiert umgesetzt, offen ist der gesammelte manuelle
+Endtest (Phase 1–5); Phase 6 läuft (S28 und S29a umgesetzt, S29b–S30 offen) · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md` … `docs/SPEC-PHASE6.md`
 (das *Was*) um das *Wie*
 
 ## 1. Überblick
@@ -482,7 +482,11 @@ Details und Probe-Ergebnisse: §16.
    ⇄ \\.\pipe\uix.v1.<sessionId>.web  (nur Bridge-Methoden, CurrentUserOnly)
    ⇄ WebBridgeServer (Uix.Driver.Web, im Daemon gestartet; Sitzungen: browserPid, Profil, Extension) ⇄ WebDriver ⇄ RoutedElementService
 ```
-- Der Daemon ruft (`tabs.*`, `dom.*`, ab S29a `act.*`), die Extension antwortet; die Bridge kennt keine Client-Methoden.
+- Der Daemon ruft (`tabs.*`, `dom.*`, ab S29a `dom.state` und `act.*`), die Extension antwortet; die Bridge kennt keine Client-Methoden.
+- Aktionen (ab S29a, §17.3): `act.*` nur, wenn der Daemon freigeschaltet ist **und** die Policy `web` mit nicht leerem
+  `allowedOrigins` erlaubt (`WebOptions.ActionsEnabled` → `daemon.hello { actions }`); die Extension lehnt `act.*` sonst selbst ab.
+  Jedes `act.*` trägt Dokument- und URL-Erwartung (Frame und Top-Level), die der Service Worker vor dem Senden gegen
+  `webNavigation` prüft.
 - Viewport-Ursprung und Tab-Zuordnung kommen aus dem Daemon (Render-Widget, UIA-Dokument), Rechtecke in CSS-Pixeln aus der Extension.
 - Claims: `web` beansprucht Chromium-Fenster eines Browser-Prozesses mit Sitzung (`supplement`); stitchen darf pro Fenster nur einer
   von `cdp` und `web` (Reihenfolge `java → cdp → web`).
@@ -572,7 +576,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S26 LLM-Snapshot & Set-of-Mark** | `page.snapshot`, `page.annotatedScreenshot`, interaktive Rollen pro Treiber, Verdichtung, Textformat, Ziffernschrift, CLI `uix snapshot`/`screenshot --annotate`, Python, MCP-Tools 13/14 mit Phase-5-Baseline | Core-/Daemon-Tests, Pixeltests, MCP-Snapshot- und Präfix-Test, Desktop multi-tech; AK-V1…V4 |
 | ✅ | **S27 Recorder & Code-Export** | `recorder.*`, `code.export`, Recorder-Hooks, Bündelung, Zielauflösung, Datenschutz, `● REC`, `Uix.Core/Codegen` (Python/C#/PowerShell), ergonomische Überladungen in `Uix.Client`, Recorder-Ansicht im Inspector; Probe P-R1 vorab | Fake-Hooks, Codegen-Snapshots + Ausführung, Inspector, `Category=Input` mit markierter Eingabe; AK-R1…R5, AK-T4 |
 | ✅ | **S28 Browser-Extension lesend (Phase 6)** | `Uix.NativeHost` (+ `uix native-host`), `uix ext install/uninstall/status` (HKCU, App-Hive-Tests), Bridge-DTOs + `SchemaExport`, MV3-Extension `src/browser-extension` (Service Worker, Content-Scripts, Shadow-DOM, Frames/OOPIF, Popup, Test-Build), `Uix.Driver.Web` + Web-Bridge + Claims/Stitching, Koordinaten, `driverStatus`; Probes P-W1…P-W5 vorab | Host-Fuzzing, App-Hive, Vitest, Playwright-Chromium mit Test-Bridge gegen die Web-TestApp, CDP/UIA als Vergleich; AK-W1…W5 |
-| ⬜ | **S29a `web::`-Aktionen** | `act.*` in der Extension, `WebActionableDriver`/`WebActionExecutor`, `allowedOrigins` Pflicht, `SyntheticEvents`, Hardware-`sendKeys` | Fake-Extension (Read-only-Beweis), Chromium-Desktop, `Category=Input`; AK-W6 |
+| ✅ | **S29a `web::`-Aktionen** | `dom.state` + `act.*` in der Extension (Gate `daemon.hello.actions`, Frame-Prüfung per `webNavigation`, Einmal-Token-Handshake), `WebActionableDriver`/`WebActionExecutor`, `web` in `ActionPolicy.techs` mit Pflicht-`allowedOrigins` (Top-Level + Frame), `SyntheticEvents`, `sendKeys` nur Hardware | Fake-Extension (Read-only-Beweis, Origins, TOCTOU, Fehlerabbildung), Vitest (Handshake-Spoofing, Gate), Playwright-Chromium und Edge **ohne** Debug-Port mit Test-Bridge gegen `actions.html`; AK-W6 (Hardware-`sendKeys` als `Category=Input` offen) |
 | ⬜ | **S29b `web::`-Integration** | Snapshot/Set-of-Mark, Recorder (`preferTech: "web"`), Inspector, CLI, Python, MCP-Baseline | Daemon-/Desktop-/Inspector-/MCP-Tests; AK-W7 |
 | ⬜ | **S30 SAP GUI Scripting** (ggf. S30a/S30b) | `Uix.Driver.Sap` (`ISapGuiApi`, rohes `IDispatch`, ROT, STA-Lane), Vokabular, Grids, Generator, Diagnosen, Aktionen hinter dem Guard (`guarded`, OK-Code-Flag); `Uix.TestApp.SapFake`; Probe P-S1 vorab | `FakeSapGuiApi`, Test-COM-App über die ROT, manueller Prüfplan; AK-S1…S5 |
 
@@ -617,6 +621,34 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   (`UIX_TEST_REGISTRY=1`). Test-Browser ist Playwright-Chromium (Skip ohne). Neue Dev-Abhängigkeit nur `@types/chrome` (MIT). SAP
   clean-room ohne SAP-Binaries, nur explizit, `guarded`.
 
+### Übergabe (Stand nach S29a · 2026-12-08)
+- **Stand:** Phase 6 läuft. S28 und S29a (Aktionen über `web::`, AK-W6) sind umgesetzt – Details, Entscheidungen und Tests in §17.3.
+  Spec-Abgleich aus S28 (SPEC-PHASE6 §5.3 `PartialResult`, §12 `web` ab S29a in `ActionPolicy.techs`) ist nachgezogen. Client-
+  Protokoll unverändert (`protocolVersion` 1, keine neue Methode); Bridge intern erweitert (`dom.state`, `act.click/type/select/focus/
+  scroll`, Fehler -32106 `NotDelivered`/-32107 `DocumentChanged`, `bridgeVersion` bleibt 1). MCP unverändert (`*.phase5.json`).
+- **Tests:** Gesamtlauf (`--max-parallel-test-modules 1`) 2079 Tests, 2068 grün, 8 bewusst übersprungen (Hardware/`UIX_TEST_INPUT`,
+  `UIX_TEST_REGISTRY`, verdecktes Inspector-Fenster). `Uix.Driver.Web.Tests`: 59 Unit-/Vertragstests (u. a. `WebActionTests`,
+  `WebActionDaemonTests` gegen die Fake-Extension) + 26 Desktop (S28 + `WebActionChromiumDesktopTests` 7 +
+  `WebActionEdgeDesktopTests` 8, ohne DevTools-Port); Extension-Vitest 44, Inspector-Web 323, `SchemaExport --check` grün, Build
+  0 Warnungen. Flakes: zwei Inspector-Desktop-Tests (einzeln grün) und `CliSnapshotDesktopTests.NFR_snapshot…` (Median 1,3–1,7 s bei
+  Last; der S28-Stand ist auf derselben Maschine gleich langsam, keine S29a-Regression). Der OCR-Testhost hing einmal im bekannten
+  UIA-Detach beim Exit (per CIM beendet, Tests grün).
+- **Wichtige Entscheidungen:** Doppelte Sperre für `act.*` (Daemon schickt nur mit `WebOptions.ActionsEnabled`, `WebSession.ActAsync`
+  wirft sonst; Extension prüft `daemon.hello.actions`). `allowedOrigins` wird dreimal geprüft: Guard (Seiten- und Frame-URL aus der
+  Aufnahme der Extension, die URLs kommen aus `webNavigation`/`tabs`), Ausführer auf einer frischen Aufnahme, Service Worker direkt vor
+  dem Senden gegen `webNavigation` (`DocumentChanged`). Werte verlassen die Seite nie; `verified` rechnet das Content-Script selbst
+  aus, bei sensiblen Feldern ohne Lesen. Die Action-E2E laufen zweimal: in Playwright-Chromium (Navigation nur durch den Test-Harness
+  per DevTools) und in einem privaten Edge **ohne** `--remote-debugging-port` (Playwright-Chromium ignoriert jede Start-URL).
+- **Nächster Schritt S29b (`web::`-Integration, SPEC-PHASE6 §10, AK-W7):** Snapshot (`page.snapshot` über `IInspectionDriver.
+  GetSubtreeAsync` bzw. eigener Pfad für `web`, Werte nie – `WebActionableDriver.ReadValueAsync` liefert nur `Unsupported`/`Secret`)
+  und Set-of-Mark; Recorder: `web`-Ziele einstufen, `preferTech: "web"`, `data-testid` bevorzugen, Feldwert beim Fokuswechsel gibt es
+  für `web` nicht (Text nur aus Tastenanschlägen nach Einstufung „nicht sensibel“, Invariante 19); Inspector (Badges, „Inspect with
+  web“, „Test action“ mit Warnung `SyntheticEvents`), CLI (`uix status` mit Aktionszeile für `web`), Python, MCP-Baseline byte-gleich.
+  Dazu der offene `Category=Input`-Test für Hardware-`sendKeys`/-Klick über `web::` (Fixture mit `WindowsActionExecutors` statt
+  `WebOnlyExecutors`) und das Popup-„verbunden“ nach Daemon-Ende (§17.2 „Bekannt“).
+- **Offen:** gesammelter manueller Endtest Phase 1–5 plus S28-01…06 und S29a-01…05 (`docs/manual-tests.md`); `UIX_TEST_REGISTRY`-
+  Opt-in-Test einmal nach Ankündigung (DoD Phase 6); S29b, S30 (Probe P-S1 vorab); S31.
+
 ### Übergabe (Stand nach S28 · 2026-12-06)
 - **Stand:** Phase 6 läuft. Probes P-W1…P-W5 ausgewertet (§17.1, keine Kernentscheidung gekippt). S28 (Browser-Extension lesend,
   Treiber `web::`, AK-W1…W5) ist umgesetzt – Details, Entscheidungen und Tests in §17.2. Client-Protokoll unverändert
@@ -627,7 +659,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   brauchen Playwright-Chromium unter `%LOCALAPPDATA%\ms-playwright` (sonst Skip).
 - **Wichtige Entscheidungen:** Die Bridge (`WebBridgeServer`) liegt in `Uix.Driver.Web`, der Daemon startet sie nur; der Kanal besitzt
   und schließt die Pipe. Die Vorfahren-Prüfung des Browsers ist im Daemon immer an, nur In-Process-E2E schalten sie ab. `web` wird nur
-  gestitcht, wo `cdp` nichts stitcht. `web` ist noch kein Policy-Tech (`techNotAllowed`), das kommt mit S29a – Abweichung von SPEC-PHASE6 §12, vom User zu bestätigen (§17.2).
+  gestitcht, wo `cdp` nichts stitcht. `web` ist noch kein Policy-Tech (`techNotAllowed`), das kommt mit S29a (SPEC-PHASE6 §12 nachgezogen, vom User bestätigt 2026-12-08).
 - **Nächster Schritt S29a (`web::`-Aktionen, SPEC-PHASE6 §8.3/§9, AK-W6):** `act.*` in `rpc.ts`/`commands.ts` und im Content-Script
   (nur nach `daemon.hello { actions: true }`, fester Katalog; `insertText` zuerst, Fallback nativer Setter, Warnung `SyntheticEvents`),
   `WebOptions.ActionsEnabled` aus `--allow-actions` (heute in `DaemonHost` fest `false`), `ActionPolicy.KnownTechs` + `web` mit
@@ -2609,7 +2641,7 @@ Tab-Zuordnung), AK-W4 präzisiert.
 - **Router:** `WebInspectionDriver` (Daemon) = `supplement` + Stitching, `CanClaimPrimary` false; `s_stitchOrder = java, cdp, web`
   und `s_stitchedUnless { web → cdp }`: hat `cdp` ein Fenster gestitcht, bleibt `web` nur in `alternateTechs` (Unit-Test
   `Web_is_only_stitched_where_cdp_stitched_nothing…`). Die Generator-Alternative versucht `cdp`, dann `web`.
-- **Abweichungen von SPEC-PHASE6 (mit dem User zu bestätigen):** (1) §12 nennt `web` in `ActionPolicy.techs` für S28; umgesetzt ist
+- **Abweichungen von SPEC-PHASE6 (vom User bestätigt und in SPEC-PHASE6 §5.3/§12 nachgezogen, 2026-12-08):** (1) §12 nennt `web` in `ActionPolicy.techs` für S28; umgesetzt ist
   es noch nicht (`ActionPolicy.KnownTechs` ohne `web`, Ziele im `web`-Inhalt → `techNotAllowed`), weil es ohne die Pflicht für
   `allowedOrigins` und ohne `act.*` (beides S29a) nur eine Lücke im Default wäre. (2) Tabs ohne Site-Freigabe bzw. nicht skriptbare
   Seiten erscheinen als Einstiegswurzel ohne Kinder; den Grund nennt der Hinweis `PartialResult` („no site access granted …“), nicht
@@ -2651,3 +2683,75 @@ Tab-Zuordnung), AK-W4 präzisiert.
   Fenster das Test-Chromium verdeckt (wie bei CDP); den Hit-Test der Extension selbst prüft ein eigener Test ohne Sichtbarkeit.
   Ohne Playwright-Chromium überspringen sich die E2E-Klassen. Echte Profile, Popup-Freigaben, Edge-Sidebar/Split Screen nur manuell
   (`docs/manual-tests.md` S28-xx).
+
+### 17.3 Umsetzung S29a (Aktionen über `web::`, strenger `ActionGuard`)
+- **Bridge:** `BridgeTarget { tabId, frameId, documentId, index, topDocumentId, frameUrl, topUrl }` adressiert ein Element und trägt die
+  Erwartung des Daemons. Neu `dom.state` (lesend: `found/enabled/editable/focusable/focused/sensitive`, nie Werte) und `act.click`
+  (Taste, Klickzahl, Modifier, Versatz in CSS-Pixeln), `act.type` (Text, `replace`, `sensitive`), `act.select` (`additive`; die Option
+  löst der Daemon auf wie bei CDP), `act.focus`, `act.scroll` → `ActResult { outcome, verified?, fallback, scrolled }`
+  (`ActOutcome` `done/gone/notVisible/occluded/notEnabled/notEditable/notFound/unsupported/sensitive`). `BridgeMethods.DaemonRequests`
+  (lesend) und `ActionRequests` sind getrennt (Contract-Test: Vereinigung = `Requests`, keine DTO-Eigenschaft mit „value“/„text“ in
+  `DomStateResult`/`ActResult`). Neue Fehler -32106 `NotDelivered` (nicht gesendet) und -32107 `DocumentChanged`.
+- **Extension:** `rpc.ts` lehnt jedes `act.*` vor der Parameterprüfung mit `Refused` ab, solange `daemon.hello.actions !== true`.
+  `background/actions.ts`: `approvedFrames` prüft vor jedem `act.*` per `webNavigation.getAllFrames`, dass Frame- und Top-Dokument
+  noch dieselbe `documentId` und URL haben (sonst `DocumentChanged`), und dass die Site-Freigabe für beide URLs besteht
+  (`NoSiteAccess`); das rein lesende `dom.state` prüft nur die `documentId` des Frames (`framesOf`). Hängender Frame oder „Receiving end
+  does not exist“ → `NotDelivered` (nichts lief); ein Kanal, der sich nach der Zustellung schließt (z. B. Klick navigiert), und keine
+  Bestätigung binnen 10 s → `Timeout` („may have been carried out“); eine unlesbare Antwort → `Refused` (Daemon: „teilweise“; beim Gate
+  bedeutet `Refused` „nichts lief“, das erreicht den Ausführer aber nie, weil ein read-only-Daemon kein `act.*` schickt). Antworten
+  werden auf bekannte Felder reduziert. Content-Script `content/actions.ts`: Zustand, `scrollIntoView` (`block: center`,
+  sofort), Treffer-Prüfung per `elementFromPoint` mit Abstieg in Shadow-Roots (`composedContains`), Klick als Pointer-/Maus-Sequenz
+  (`clickSequence`, `composed: true`, `pointerdown` abgebrochen → keine Maus-Events, Fokus auf den fokussierbaren Vorfahren, `detail`
+  1 dann 2 und `dblclick` bei Doppelklick), `type` mit TOCTOU-Prüfung (`isSensitive` jetzt, aber nicht erlaubt → `sensitive`, nichts getippt), Fokus, Auswahl
+  bzw. Caret ans Ende, `execCommand('insertText'/'delete')` (eslint-Ausnahme mit Begründung) und Fallback über den nativen Setter
+  (`Reflect.set` am Prototyp) + `input`/`change`; `select` = TS-Gegenstück zu `CdpActionFunctions.SelectOption`. Nur
+  `content/fieldValue.ts` liest Werte, und dort nur `readText`, das zuerst `isSensitive` prüft (Quelltext-Vertrag: kein `.value`/
+  `textContent`-Lesen außerhalb, keine String-Rückgaben; der Caret geht per `setSelectionRange(MAX, MAX)` ohne Lesen ans Ende,
+  Anhängen per Setter an ein sensibles Feld → `unsupported`); der Vertrag verbietet
+  zusätzlich `location.assign/replace/reload`, `.submit()`, `requestSubmit`, `window.open`, `history.*`.
+- **Frame-Handshake gehärtet:** Statt der Frame-ID aus dem Kind-Frame (fälschbar) schickt das Eltern-Content-Script pro `iframe` einen
+  128-Bit-Einmal-Token (`crypto.getRandomValues`) per `postMessage` an `contentWindow`; der Kind-Frame nimmt ihn nur an, wenn
+  `event.source === window.parent` (`tokenFromParent`), und meldet ihn per `runtime.sendMessage` an den Service Worker. Dort stempelt
+  der Browser `sender.tab.id/frameId/documentId` (`FrameTokenInbox`); `resolve` bindet einen Token nur bei genau einer Meldung, wenn der
+  Melder ein Kind des ausstellenden Frames laut `webNavigation` ist, seine `documentId` stimmt und er genau einen Token gemeldet hat;
+  danach schickt `bind` die bestätigten Paare an die Eltern. Tokens gelten einmal, höchstens 4 offene Handshakes pro Frame, höchstens
+  1024 gemeldete Tokens gleichzeitig (`MaxTokens`, Flut → Frames bleiben unverknüpft), Warten 300 ms (`LinkWaitMs`). Grenze laut §5.3:
+  Eine Seite mit eigenen same-origin-Frames kann einen Token zwischen ihnen weiterreichen und so die Geometrie ihrer eigenen Frames
+  vertauschen; fremde Frames nie, Aktionen bleiben an Frame-ID und URLs des Browsers gebunden. Vitest prüft gefälschte Melder (fremder Tab, Nicht-Kind, falsches Dokument, doppelte Meldung).
+- **Policy/Guard:** `ActionPolicy.KnownTechs` enthält `web`; `TechsExplicit` merkt, ob `techs` gesetzt war. Explizit `web` ohne
+  `allowedOrigins` → Startfehler (Exit 2); Default „alle Techs“ startet, schreibt eine Warnzeile (`StartWarnings`, im Daemon-Log nach
+  „actions ENABLED“) und der Guard verweigert `web` ohne Origins mit `originNotAllowed` samt Hinweis. Für `web` und `cdp` prüft der Guard
+  Seiten- **und** Dokument-URL (Frame/OOPIF). `DaemonHost.WebActionsEnabled(policy)` = freigeschaltet ∧ `web` erlaubt ∧ Origins ≠ ∅.
+- **Daemon/Treiber:** `WebActionableDriver` (Methoden `web.click/insertText/selectOption/focus`; Zustand aus Aufnahme + `dom.state`,
+  `IsSensitive` = Aufnahme ∨ `dom.state`; `PageUrl` = Top-Level-URL, `DocumentUrl` = Frame-URL; `receivesEvents` über `dom.hitTest`
+  zweimal; `sendKeys` ohne semantische Methode; `ReadValueAsync` nur `Unsupported`/`Secret`). `WebActionExecutor`: nur semantisch, eigene
+  Aufnahme (`maxAge` 0) mit erneuter `allowedOrigins`-Prüfung (sonst stale), sensibles Feld ohne Freigabe → stale, Versatz physisch →
+  CSS (÷ DPR · Skalierung), Frist 1 s (beim Tippen + Textlänge/20 ms) → `dispatched` + `TargetBusy`; `NotDelivered`/hängender Tab →
+  `TimeoutException` (nicht gesendet), `DocumentChanged`/`TabGone`/`gone`/`sensitive` → `ElementStale`, `NoSiteAccess` → `AccessDenied`,
+  `Refused` → Fehler „teilweise“; jedes Ergebnis trägt `SyntheticEvents`, `verified: false` zusätzlich `VerifyMismatch`; kein Retry.
+  Hardware (`sendKeys`, `mode: hardware`) läuft über den gemeinsamen `HardwareExecutor` (`WindowsActionExecutors.Control("web")` für
+  Scrollen/Fokus).
+- **Unvollständige Fenster:** Ein Tab ohne Freigabe oder ein nicht verknüpfter Frame im Zielfenster macht die Eindeutigkeit unbeweisbar
+  (`PartialResult` → `IncompleteResolutionException`, Invariante 18): Aktionen warten dann bis zur Frist und enden mit `Timeout`
+  (Test `Unreadable_parts_of_the_window_block_actions…`).
+- **Tests:** `WebActionTests` (Sitzung wirft ohne Freigabe, Zustand/URLs, Abbildung aller `ActOutcome`s und Bridge-Fehler, Hänger,
+  Origins im Ausführer, Versatz), `WebActionDaemonTests` über eine echte Daemon-Pipe gegen `FakeWebActionPage` (read-only-Daemon schickt
+  auch bei `dryRun` kein `act.*` und meldet `actions: false`; Policy ohne `web`/ohne Origins; alle Aktionen; `sendKeys`; verdeckt/
+  deaktiviert/schreibgeschützt; Passwort/OTP; TOCTOU in der Seite und bei der URL; Frame-Origin; `TargetBusy`; Volltextsuche nach dem
+  getippten Text in Antworten, Audit und Log), `ActionPolicyTests`, `BridgeContractTests`, Vitest (Gate, Handshake, `dom.state`/`act.*`,
+  `clickSequence`), Quelltext-Vertrag. Desktop: `WebActionChromiumDesktopTests`/`WebActionEdgeDesktopTests` (je 7 bzw. 8 Tests gegen
+  `actions.html`: click/Doppelklick mit Modifier, invoke, focus, type ersetzen/anhängen/contenteditable, select einfach/mehrfach/
+  deaktivierte Option, offenes und geschlossenes Shadow-DOM, same-origin-Frame, OOPIF, Passwort/OTP gesperrt, Auto-Wait auf den
+  verzögerten Button, verdeckt/deaktiviert/schreibgeschützt, `sendKeys` semantisch, Scrollen). In-Process-Daemon mit echter
+  `WindowsActionPlatform`, Allowlist = voller Pfad des Test-Browsers, `techs: ["web"]`, ohne Hardware, `allowedOrigins` = die beiden
+  Origins des `WebTestServer`. `EdgeLaunch.DevTools = false` startet ohne Debug-Port (Browser-Prozess über die Kommandozeile),
+  `TestBridge` wartet mit dem Host-Start, bis die Browser-PID bekannt ist.
+- **Review (S29a):** behoben mit Regressionstests: Anhängen an ein erlaubtes sensibles Feld las Länge/Wert (Vertrag), `NotDelivered`
+  nach Zustellung (Vitest), `ActTypeParams.ToString()` ohne Text (`BridgeContractTests`), Token-Flut (Vitest), `detail` beim
+  Doppelklick (E2E), lange Seiten-URLs (bis 256 Ki Zeichen, Vitest), `input` bei `select` ohne `composed` wie CDP.
+- **Bekannt/offen:** Die TOCTOU-Verzweigung im Content-Script (`outcome: 'sensitive'`) ist nur per Quelltext und über die Fake-Bridge
+  geprüft: Ein Feld, das genau zwischen der frischen Aufnahme des Ausführers und `act.type` sensibel wird, lässt sich in der E2E nicht
+  deterministisch erzeugen (kein jsdom für DOM-Unit-Tests). Hardware-`sendKeys`/-Klick über `web::` (AK-W6 `Category=Input`) ist angebunden und per Unit-Test geplant, aber
+  ohne E2E (kein `UIX_TEST_INPUT` in diesem Slice). Synthetische Events haben keine User-Aktivierung (Popups, Zwischenablage, Datei-
+  Dialog scheitern) – dafür `mode: hardware`. Playwright-Chromium benennt `--app=`-Fenster nach der URL (`localhost_/actions.html`) und
+  lädt sie nicht; Edge nimmt den Seitentitel.

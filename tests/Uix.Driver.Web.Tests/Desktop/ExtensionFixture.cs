@@ -6,12 +6,15 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Uix.Client;
+using Uix.Core.Actions;
 using Uix.Core.Drivers;
 using Uix.Daemon;
+using Uix.Daemon.Actions;
 using Uix.Daemon.Tests.Fakes;
 using Uix.Daemon.Windows;
 using Uix.Driver.Cdp;
 using Uix.Driver.Uia;
+using Uix.Driver.Web.Actions;
 using Uix.Protocol.Bridge;
 using Uix.Protocol.Dtos;
 using Uix.Tests.Shared;
@@ -98,14 +101,34 @@ public abstract class ExtensionFixture : IAsyncLifetime
     internal string HostLog => Path.Combine(_temp, "native-host.log");
 
     /// <summary>The browser window of the test page (title = page title).</summary>
-    public string Window => "window[process=\"chrome.exe\", name^=\"Uix Web TestApp\"]";
+    public virtual string Window => "window[process=\"chrome.exe\", name^=\"Uix Web TestApp\"]";
+
+    /// <summary>The action policy of the in-process daemon (S29a); <c>null</c> = read-only daemon.</summary>
+    internal ActionPolicy? Policy { get; private set; }
+
+    internal string AuditPath => Path.Combine(_temp, "actions.log");
+
+    /// <summary>Lines the in-process daemon logged (S29a: typed text must never appear).</summary>
+    internal ListLog Log { get; } = new();
+
+    /// <summary>The browser that loads the test extension: Playwright-Chromium (P-W1), <c>null</c> = skip.</summary>
+    private protected virtual string? BrowserExe => Paths.Chromium;
 
     private protected virtual EdgeLaunch Launch(string chromium, string extension) =>
         new(["about:blank"], App: false, Exe: chromium, Extra: [$"--load-extension={extension}", $"--disable-extensions-except={extension}"]);
 
+    /// <summary>The page the harness navigates to through DevTools (fixtures with <see cref="EdgeLaunch.DevTools"/>).</summary>
+    private protected virtual string StartPage => "index.html";
+
+    /// <summary>The daemon's action policy (S29a); the default fixtures are read-only.</summary>
+    private protected virtual ActionPolicy? CreatePolicy(string chromium) => null;
+
+    /// <summary>Selectors (relative to <see cref="Window"/>) that show the page is ready for UIA and for the extension.</summary>
+    private protected virtual (string Uia, string Web) Ready => (" >> *[aid=\"cancel\"]", " >> web::button[attr.id=\"oop-btn\"]");
+
     public async ValueTask InitializeAsync()
     {
-        if (Paths.Chromium is null || !File.Exists(Path.Combine(Paths.TestExtension, "manifest.json")))
+        if (BrowserExe is null || !File.Exists(Path.Combine(Paths.TestExtension, "manifest.json")))
         {
             return;
         }
@@ -137,7 +160,8 @@ public abstract class ExtensionFixture : IAsyncLifetime
         var hostExe = Directory.GetFiles(Path.Combine(root, "native-host"), "Uix.NativeHost.exe", SearchOption.AllDirectories).Single();
 
         // 2. Web driver with its bridge pipe (the native host checks that the pipe's server is this test host).
-        Web = new WebDriver(new WebOptions { RequireBrowserAncestor = false });
+        Policy = CreatePolicy(BrowserExe!);
+        Web = new WebDriver(WebOptionsFor(Policy));
         Web.StartBridge(BridgePipe);
         _hostEnvironment["UIX_PIPE"] = _clientPipe;
         _hostEnvironment["UIX_NATIVE_HOST_TRUSTED_SERVER"] = Environment.ProcessPath!;
@@ -150,25 +174,57 @@ public abstract class ExtensionFixture : IAsyncLifetime
         await File.WriteAllTextAsync(Path.Combine(extension, "test-bridge.json"), JsonSerializer.Serialize(new { port = Bridge.Port }));
 
         // 4. Chromium (temp profile) – Chromium ignores the start URL (P-W1): navigate through its own debugging port.
-        Browser = EdgeSession.Launch(Launch(Paths.Chromium!, extension));
+        //    Without DevTools (S29a action fixture) the page comes from --app= and there is no CDP comparison driver.
+        var launch = Launch(BrowserExe!, extension);
+        Browser = EdgeSession.Launch(launch);
         _hostEnvironment["UIX_NATIVE_HOST_BROWSER_PID"] = Browser.ProcessId.ToString(CultureInfo.InvariantCulture);
-        Cdp = new CdpDriver(new CdpOptions { AutoDiscover = false, Endpoints = [CdpEndpoint.Loopback(Browser.Port)] });
-        Drivers = new DriverRegistry([new UiaSelectorDriver(Uia), Web, Cdp], "uia");
-        await NavigateAsync(Server.Url("index.html"));
+        if (launch.DevTools)
+        {
+            Cdp = new CdpDriver(new CdpOptions { AutoDiscover = false, Endpoints = [CdpEndpoint.Loopback(Browser.Port)] });
+            Drivers = new DriverRegistry([new UiaSelectorDriver(Uia), Web, Cdp], "uia");
+            await NavigateAsync(Server.Url(StartPage));
+        }
+        else
+        {
+            Drivers = new DriverRegistry([new UiaSelectorDriver(Uia), Web], "uia");
+        }
 
-        // 5. In-process daemon: UIA host + web driver behind the production router.
-        var service = new UiaElementService(Uia, new ElementRegistry(), foreign: [new WebInspectionDriver(Web)]);
-        _server = new DaemonServer(new DaemonServerOptions(_clientPipe, "9.9.9-test", ["picker", "multitech"]), new FakePickerPlatform(), service);
+        // 5. In-process daemon: UIA host + web driver behind the production router; with a policy also the production action
+        //    pipeline for web (guard, waiter, audit) with the real process facts – semantic only, no hardware executor.
+        var service = new UiaElementService(Uia, new ElementRegistry(), foreign: [new WebInspectionDriver(Web)], log: Log);
+        var actions = Policy is null
+            ? null
+            : new ActionComposition(
+                Policy with { Audit = Policy.Audit with { Path = AuditPath }, Flash = false },
+                new WindowsActionPlatform(),
+                [new WebActionableDriver(Web)],
+                runtime => new WebOnlyExecutors(new WebActionExecutor(Web, runtime.Policy.AllowsOrigin)));
+        _server = new DaemonServer(
+            new DaemonServerOptions(_clientPipe, "9.9.9-test", actions is null ? ["picker", "multitech"] : ["picker", "multitech", "actions"]),
+            new FakePickerPlatform(), service, Log, actions: actions);
         _run = _server.RunAsync(CancellationToken.None);
 
         await using var client = await ConnectAsync(CancellationToken.None);
-        await WaitForAsync(client, " >> *[aid=\"cancel\"]", 1, "UIA");
-        await WaitForAsync(client, " >> web::button[attr.id=\"oop-btn\"]", 1, "web");
-        var cdpOop = await WaitAsync(async () => (await MatchAsync(" >> cdp::button[attr.id=\"oop-btn\"]")).Count == 1, TimeSpan.FromSeconds(30));
-        if (!cdpOop)
+        await WaitForAsync(client, Ready.Uia, 1, "UIA");
+        await WaitForAsync(client, Ready.Web, 1, "web");
+        if (launch.DevTools)
         {
-            throw new InvalidOperationException("The CDP comparison driver does not see the test page.");
+            var cdpOop = await WaitAsync(async () => (await MatchAsync(" >> cdp::button[attr.id=\"oop-btn\"]")).Count == 1, TimeSpan.FromSeconds(30));
+            if (!cdpOop)
+            {
+                throw new InvalidOperationException("The CDP comparison driver does not see the test page.");
+            }
         }
+    }
+
+    private static WebOptions WebOptionsFor(ActionPolicy? policy) =>
+        new() { RequireBrowserAncestor = false, ActionsEnabled = policy is not null && DaemonHost.WebActionsEnabled(policy) };
+
+    private sealed class WebOnlyExecutors(WebActionExecutor web) : IActionExecutors
+    {
+        public IActionExecutor? Semantic(string tech) => tech == WebDriver.TechName ? web : null;
+
+        public IActionExecutor? Hardware => null;
     }
 
     private async Task WaitForAsync(UixClient client, string selector, int count, string what)
@@ -185,8 +241,10 @@ public abstract class ExtensionFixture : IAsyncLifetime
             if (sw.Elapsed > TimeSpan.FromSeconds(45))
             {
                 var log = File.Exists(HostLog) ? await File.ReadAllTextAsync(HostLog) : "(no host log)";
+                var windows = await client.SelectorValidateAsync(new SelectorValidateParams { Text = $"window[process=\"{Path.GetFileName(BrowserExe)}\"]" });
                 throw new InvalidOperationException(
                     $"{what} not ready: '{selector}' {result.Count} ({string.Join("; ", result.Diagnostics.Select(d => d.Message))}); " +
+                    $"browser windows: {string.Join(" | ", windows.Matches.Select(m => m.Name))}; " +
                     $"bridge connections {Bridge?.Connections}, sessions {Web.Sessions.Count}; host log: {log}");
             }
 
@@ -230,8 +288,10 @@ public abstract class ExtensionFixture : IAsyncLifetime
     {
         if (Browser is null)
         {
-            Assert.Skip(Paths.Chromium is null
-                ? "Playwright-Chromium is not installed (%LOCALAPPDATA%\\ms-playwright\\chromium-*)."
+            Assert.Skip(BrowserExe is null
+                ? this is ExtensionEdgeActionFixture
+                    ? "Microsoft Edge is not installed."
+                    : "Playwright-Chromium is not installed (%LOCALAPPDATA%\\ms-playwright\\chromium-*)."
                 : "The test build of the extension is missing (artifacts/browser-extension/test; build Uix.NativeHost).");
         }
     }
@@ -338,7 +398,7 @@ public abstract class ExtensionFixture : IAsyncLifetime
     internal async Task<WebDriver> RestartWebDriverAsync()
     {
         await Web.DisposeAsync();
-        Web = new WebDriver(new WebOptions { RequireBrowserAncestor = false });
+        Web = new WebDriver(WebOptionsFor(Policy));
         Web.StartBridge(BridgePipe);
         Drivers = new DriverRegistry([new UiaSelectorDriver(Uia), Web, Cdp], "uia");
         return Web;
@@ -411,3 +471,49 @@ public sealed class ExtensionZoomedFixture : ExtensionFixture
 
 /// <summary>A browser of its own for the lifecycle tests (service worker stop, navigation, hung tab, restart, browser end).</summary>
 public sealed class ExtensionLifecycleFixture : ExtensionFixture;
+
+/// <summary>
+/// S29a: the action page with a daemon with web actions. Policy: allowlist = exactly the test browser's executable (full path),
+/// <c>techs: ["web"]</c>, semantic only (no hardware executor), <c>allowedOrigins</c> = the two test-server origins of the page and
+/// its frames; selectors anchored at the window of the test page.
+/// </summary>
+public abstract class ExtensionActionFixture : ExtensionFixture
+{
+    private protected override string StartPage => "actions.html";
+
+    private protected override ActionPolicy CreatePolicy(string browser) => new()
+    {
+        Enabled = true,
+        AllowedProcesses = [ProcessRule.Parse(browser, allowConfirmation: false)],
+        Techs = ["web"],
+        TechsExplicit = true,
+        AllowHardware = false,
+        AllowedOrigins = [Server.Origin + "/", Server.OtherOrigin + "/"],
+    };
+
+    private protected override (string Uia, string Web) Ready => (" >> *[aid=\"go\"]", " >> web::button[attr.id=\"oop-btn\"]");
+}
+
+/// <summary>
+/// The action page in Playwright-Chromium (SPEC-PHASE6 §13). The harness navigates through the browser's debugging port (Playwright-
+/// Chromium ignores every start URL, also <c>--app=</c>, checked 2026-12-08); Uix itself never uses it.
+/// </summary>
+public sealed class ExtensionChromiumActionFixture : ExtensionActionFixture
+{
+    public override string Window => "window[process=\"chrome.exe\", name^=\"Uix Web Actions\"]";
+}
+
+/// <summary>
+/// The action page in a private Edge <b>without</b> <c>--remote-debugging-port</c> (proof that actions need no DevTools at all): Edge 139
+/// loads <c>--load-extension</c> too (P-W1) and opens <c>--app=</c>. Temp profile, never the user's Edge; the extension is the test build
+/// with the loopback <see cref="TestBridge"/> (no registry).
+/// </summary>
+public sealed class ExtensionEdgeActionFixture : ExtensionActionFixture
+{
+    public override string Window => "window[process=\"msedge.exe\", name^=\"Uix Web Actions\"]";
+
+    private protected override string? BrowserExe => EdgeSession.EdgeExe;
+
+    private protected override EdgeLaunch Launch(string chromium, string extension) =>
+        base.Launch(chromium, extension) with { Urls = [Server.Url("actions.html")], App = true, DevTools = false, Height = 820 };
+}

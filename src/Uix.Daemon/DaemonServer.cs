@@ -62,6 +62,10 @@ public sealed class DaemonServer : IAsyncDisposable
         if (Actions.Policy.Enabled)
         {
             Log.Warn($"actions ENABLED {Actions.Policy.DescribeScope()}; audit {Actions.Audit.Path}");
+            foreach (var warning in Actions.Policy.StartWarnings)
+            {
+                Log.Warn(warning);
+            }
         }
     }
 
