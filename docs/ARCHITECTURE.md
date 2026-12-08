@@ -1,6 +1,6 @@
 # Architektur – Uix
 Status: v2.4 · 2026-12-08 · Phase 2, 3, 4 (S19–S23) und 5 (S24–S27) automatisiert umgesetzt, offen ist der gesammelte manuelle
-Endtest (Phase 1–5); Phase 6 läuft (S28 und S29a umgesetzt, S29b–S30 offen) · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md` … `docs/SPEC-PHASE6.md`
+Endtest (Phase 1–5); Phase 6 läuft (S28, S29a und S29b umgesetzt, S30 offen) · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md` … `docs/SPEC-PHASE6.md`
 (das *Was*) um das *Wie*
 
 ## 1. Überblick
@@ -577,7 +577,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S27 Recorder & Code-Export** | `recorder.*`, `code.export`, Recorder-Hooks, Bündelung, Zielauflösung, Datenschutz, `● REC`, `Uix.Core/Codegen` (Python/C#/PowerShell), ergonomische Überladungen in `Uix.Client`, Recorder-Ansicht im Inspector; Probe P-R1 vorab | Fake-Hooks, Codegen-Snapshots + Ausführung, Inspector, `Category=Input` mit markierter Eingabe; AK-R1…R5, AK-T4 |
 | ✅ | **S28 Browser-Extension lesend (Phase 6)** | `Uix.NativeHost` (+ `uix native-host`), `uix ext install/uninstall/status` (HKCU, App-Hive-Tests), Bridge-DTOs + `SchemaExport`, MV3-Extension `src/browser-extension` (Service Worker, Content-Scripts, Shadow-DOM, Frames/OOPIF, Popup, Test-Build), `Uix.Driver.Web` + Web-Bridge + Claims/Stitching, Koordinaten, `driverStatus`; Probes P-W1…P-W5 vorab | Host-Fuzzing, App-Hive, Vitest, Playwright-Chromium mit Test-Bridge gegen die Web-TestApp, CDP/UIA als Vergleich; AK-W1…W5 |
 | ✅ | **S29a `web::`-Aktionen** | `dom.state` + `act.*` in der Extension (Gate `daemon.hello.actions`, Frame-Prüfung per `webNavigation`, Einmal-Token-Handshake), `WebActionableDriver`/`WebActionExecutor`, `web` in `ActionPolicy.techs` mit Pflicht-`allowedOrigins` (Top-Level + Frame), `SyntheticEvents`, `sendKeys` nur Hardware | Fake-Extension (Read-only-Beweis, Origins, TOCTOU, Fehlerabbildung), Vitest (Handshake-Spoofing, Gate), Playwright-Chromium und Edge **ohne** Debug-Port mit Test-Bridge gegen `actions.html`; AK-W6 (Hardware-`sendKeys` als `Category=Input` offen) |
-| ⬜ | **S29b `web::`-Integration** | Snapshot/Set-of-Mark, Recorder (`preferTech: "web"`), Inspector, CLI, Python, MCP-Baseline | Daemon-/Desktop-/Inspector-/MCP-Tests; AK-W7 |
+| ✅ | **S29b `web::`-Integration** | Snapshot/Set-of-Mark (`WebDriver.GetSnapshotAsync`, nie Werte, Shadow-Inhalt auch für CDP), Recorder (`web::`-Selektor, Geheimfeld-Prüfung über `web`), Inspector (Badge, Hinweise, `SyntheticEvents`), Popup-Status (`host.daemonClosed`), CLI (`--pipe` für validate/generate, Techs in `uix status`), Python, MCP-Baseline | Fake-Extension (`WebSnapshotDaemonTests`, `WebRecorderDaemonTests`), Vitest, Edge **ohne** Debug-Port mit `uix.exe`/Python/`uix mcp` (`WebSnapshotDesktopTests`); AK-W7 |
 | ⬜ | **S30 SAP GUI Scripting** (ggf. S30a/S30b) | `Uix.Driver.Sap` (`ISapGuiApi`, rohes `IDispatch`, ROT, STA-Lane), Vokabular, Grids, Generator, Diagnosen, Aktionen hinter dem Guard (`guarded`, OK-Code-Flag); `Uix.TestApp.SapFake`; Probe P-S1 vorab | `FakeSapGuiApi`, Test-COM-App über die ROT, manueller Prüfplan; AK-S1…S5 |
 
 ### Plan Phase 2 (Stand 2026-11-29)
@@ -620,6 +620,35 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   unverändert. Registry nur über `uix ext install` (HKCU), Tests im App-Hive (`RegLoadAppKey`), echte HKCU-Schreibvorgänge nur opt-in
   (`UIX_TEST_REGISTRY=1`). Test-Browser ist Playwright-Chromium (Skip ohne). Neue Dev-Abhängigkeit nur `@types/chrome` (MIT). SAP
   clean-room ohne SAP-Binaries, nur explizit, `guarded`.
+
+### Übergabe (Stand nach S29b · 2026-12-08)
+- **Stand:** Phase 6 läuft. S28, S29a und S29b (`web::`-Integration in Snapshot, Set-of-Mark, Recorder, Inspector, Popup, CLI, Python,
+  MCP; AK-W7) sind umgesetzt – Details, Entscheidungen und Tests in §17.4. Client-Protokoll unverändert (`protocolVersion` 1, keine
+  neue Methode, `uix validate`/`generate` nur um `--pipe` ergänzt); Bridge intern erweitert (`host.daemonClosed`, `BridgeNode.checked/
+  selected`, `bridgeVersion` bleibt 1). MCP unverändert (`*.phase5.json`, 14 Lese-Tools; `uix_tree_roots` zeigt `web` in `Drivers:`).
+- **Tests:** Build 0 Warnungen, `SchemaExport --check` aktuell, Extension lint/Vitest 46, Inspector-Web lint/Vitest 330/Build;
+  Unit/Contract 1768 (1 Skip = Registry-Opt-in; unter Parallel-Last scheitert gelegentlich ein Zeitbudget-Test aus
+  `Uix.Platform.Windows`, einzeln grün, unberührt); Desktop/CLI nacheinander ohne `UIX_TEST_INPUT`/`UIX_TEST_REGISTRY`: 349 (340 grün, 6 Skips = Hardware-Input/AK-R1 live,
+  3 rot: zwei MSAA-Aktionstests mit 1–3-s-Fenstern direkt nach einem CDP-Testhost im bekannten UIA-Detach-Hänger – einzeln grün, S29b
+  berührt MSAA nicht – und das NFR unten). `Uix.Driver.Web.Tests` komplett grün (Unit 69, Desktop inkl. `WebSnapshotDesktopTests` 8). `CliSnapshotDesktopTests.NFR_snapshot…`
+  (Median ~1,25 s) scheitert auf dieser Maschine auch auf dem S29a-Stand (per Worktree gemessen) – keine Regression.
+- **Wichtige Entscheidungen:** Schatten-Wurzeln übernehmen im Snapshot den Offscreen-Zustand ihres Hosts (Web **und** CDP; vorher
+  verwarf die Verdichtung allen Shadow-Inhalt). Der Recorder bevorzugt `cdp::`, sonst `web::` (geparstes Ziel-Segment) und stuft
+  Chromium-Inhalt über beide Web-Treiber ein; antwortet ein bereiter Web-Treiber nicht, ist das Ziel `unclassified` (fail closed).
+  Dafür lässt `WebDriver.FromPointAsync` Zeitüberschreitungen durch (wie CDP); nur geschlossene Bridge/Fehlerantwort = „nichts da“.
+  Textarea-Text verlässt die Seite nie (Content-Script). Popup: `host.daemonClosed` vom Host, `daemonEpoch` gegen späte Antworten an
+  einen neuen Daemon, `host.*` vom Daemon verwirft der Host.
+- **Nächster Schritt S30 (SAP GUI Scripting `sap::`, SPEC-PHASE6 §11–§13, Invariante 26):** zuerst Probe **P-S1** (ohne SAP GUI auf
+  diesem Rechner: ROT-Zugriff, `IDispatch`-Aufrufe über `GetIDsOfNames`/`Invoke` gegen eine eigene Test-COM-App, STA-Lane mit Pump,
+  Ergebnis in §17.5). Dann `Uix.Driver.Sap`: `ISapGuiApi` (rohes `IDispatch`, kein Interop-Assembly von SAP), `GetObject("SAPGUI")`
+  über die ROT, Aufrufe und Freigaben nur auf der STA-Lane des SAP-Prozesses (`WorkerPool`), feste Member-Allowlist lesend bzw. für
+  Aktionen (nie `StartTransaction`, `SendCommand`, Sitzungen/Verbindungen öffnen/schließen, Recording), `password-field` nie lesen;
+  nur explizit (`sap::`, `tech: "sap"`, „Inspect with sap“), Claims ohne COM und ohne Stitching; `saplogon.exe`/`saplgpad.exe`
+  `guarded`, OK-Code-Feld nur mit Policy-Flag. Tests gegen `FakeSapGuiApi` (Unit) und die Test-COM-App (Desktop), AK-S1…S5;
+  bei Umfang Teilung in S30a (lesend) / S30b (Aktionen).
+- **Offen:** gesammelter manueller Endtest Phase 1–5 plus S28-01…06, S29a-01…05, S29b-01…05 (`docs/manual-tests.md`);
+  `UIX_TEST_REGISTRY`-Opt-in-Test einmal nach Ankündigung (DoD Phase 6); `Category=Input`-E2E für Hardware-`sendKeys`/-Klick über
+  `web::` (nur mit `UIX_TEST_INPUT=1`); S30, S31 (Übernahme der Phasen-Specs in `SPEC.md`).
 
 ### Übergabe (Stand nach S29a · 2026-12-08)
 - **Stand:** Phase 6 läuft. S28 und S29a (Aktionen über `web::`, AK-W6) sind umgesetzt – Details, Entscheidungen und Tests in §17.3.
@@ -2649,7 +2678,7 @@ Tab-Zuordnung), AK-W4 präzisiert.
 - **Bekannt:** Die Test-Schalter des Hosts (`UIX_NATIVE_HOST_TRUSTED_SERVER`, `UIX_NATIVE_HOST_BROWSER_PID`) wirken auch im
   ausgelieferten Host; wer die Umgebung des Browsers setzen kann, ist ohnehin derselbe Benutzer (Bedrohungsmodell §8.1). Das Popup zeigt
   nach dem Ende des Daemons weiter „verbunden“, bis der Port neu aufgebaut wird (der Host hält den Port offen und meldet den Verlust
-  nicht); erst mit S29b angehen.
+  nicht); behoben in S29b (`host.daemonClosed`, §17.4).
 - **Review-Fixes:** Hängende Tabs schlagen nach einer abgelaufenen Anfrage sofort fehl (`WebPageHungException`), eine Probe alle
   500 ms beendet den Zustand; Suchen über mehrere Tabs laufen parallel. Die Extension injiziert und fragt pro Frame mit Frist (500 ms,
   Snapshot 1,2 s), adressiert jede Nachricht an die `documentId` des Frames und häuft keine Aufrufe an einen hängenden Renderer an
@@ -2755,3 +2784,46 @@ Tab-Zuordnung), AK-W4 präzisiert.
   ohne E2E (kein `UIX_TEST_INPUT` in diesem Slice). Synthetische Events haben keine User-Aktivierung (Popups, Zwischenablage, Datei-
   Dialog scheitern) – dafür `mode: hardware`. Playwright-Chromium benennt `--app=`-Fenster nach der URL (`localhost_/actions.html`) und
   lädt sie nicht; Edge nimmt den Seitentitel.
+
+### 17.4 Umsetzung S29b (`web::` in Snapshot, Set-of-Mark, Recorder, Inspector, CLI, Python, MCP)
+- **Snapshot:** `WebDriver.GetSnapshotAsync` (`WebDriver.Snapshot.cs`, über `WebInspectionDriver.GetSubtreeAsync`) baut den Teilbaum aus
+  **einer** Aufnahme der Extension nach den Regeln des CDP-Snapshots: Interaktivität über das gemeinsame
+  `CdpVocabulary.IsInteractiveElement` (aus `CdpDriver.Snapshot` herausgezogen), Namen wie CDP plus Text der Nachfahren (≤ 120 Zeichen,
+  im selben Dokument), Zustände (disabled, checked, selected, expanded, read-only, `password` für sensible Felder), Labels aus
+  `label[for]` pro Dokument bzw. umschließendem `label`. **Nie ein Wert** – die Extension schickt keinen; ein Textarea wird nie über
+  seinen Text benannt. Ein Tab ohne Freigabe liefert die Einstiegswurzel mit `Incomplete` (→ `PartialResult`), ein Hintergrund-Tab
+  ohne Render-Widget ohne Aufnahme (ein Bridge-Roundtrip gespart). Der Router stitcht `web` wie `cdp` (`DropHostCopy` entfernt UIAs
+  RootWebArea-Kopie), Marken und `e:N` funktionieren unverändert. Schatten-Wurzeln haben kein eigenes Rechteck: sie übernehmen für
+  den Snapshot den Offscreen-Zustand ihres Hosts – derselbe Fehler steckte im CDP-Snapshot (Shadow-Inhalt fehlte ganz) und ist dort
+  mit behoben (`snapshot.html` hat jetzt offenen und geschlossenen Shadow-Inhalt).
+- **Bridge (intern, `bridgeVersion` bleibt 1):** `BridgeNode.checked`/`selected` (vom Content-Script über `:checked` ermittelt, der
+  Quelltext-Vertrag verbietet weiter das Lesen von `.checked` außerhalb `fieldValue.ts`); Notification `host.daemonClosed` (nur der
+  Native Host sendet sie, wenn die Daemon-Pipe endet). **Leck behoben:** Das Content-Script schickte seit S28 den eigenen Text eines
+  `textarea` und die `nodeValue`s seiner Textknoten (= Vorgabewert, z. B. ein Einmalcode) – beides entfällt.
+- **Popup:** Der Host hält den Port zur Extension offen und meldete den Verlust des Daemons nicht; jetzt `host.daemonClosed` →
+  `RpcState.daemonHello` wird verworfen (Popup „wartet auf Daemon“, `act.*` wieder gesperrt bis zum nächsten Hello); das Popup fragt
+  jede Sekunde nach. Antworten auf Anfragen, die vor `host.daemonClosed` kamen, verwirft die Extension (`daemonEpoch`: der nächste
+  Daemon beginnt wieder bei Anfrage-Id 1); `host.*` vom Daemon verwirft der Host.
+- **Recorder:** Bevorzugt wird die eindeutige Web-Alternative des Generators – `cdp::`, sonst `web::` (`RecorderService.IsWebSelector`);
+  `RecorderTargets.IsSecretInWebAsync` fragt `cdp`, dann `web` nach dem DOM-Element in der Mitte des UIA-Elements (je 500 ms,
+  „sensibel“ von einem genügt). Ohne Debug-Port wird ein One-Time-Code-Feld, das UIA nicht als Passwort kennt, damit redigiert, sein
+  Wert nie gelesen. Antwortet ein bereiter Web-Treiber nicht rechtzeitig oder scheitert er, gilt das Ziel als nicht einstufbar
+  (`unclassified`, kein Text; Review S29b – ohne Debug-Port ist der Hit-Test der Extension der einzige Weg, ein OTP-Feld zu erkennen).
+  `IsWebSelector` prüft das geparste Ziel-Segment (`cdp`/`web`), nicht den Text. Dafür lässt `WebDriver.FromPointAsync` Timeouts des
+  Hit-Tests bzw. hängender Tabs durch (wie der CDP-Treiber); `null` heißt nur noch „Bridge zu / Tab weg“. Hover und Recorder-Klicks
+  gehen nicht strikt über den Router (Fehler einmal gemeldet, UIA als Rückfall), `element.fromPoint { tech: "web" }` meldet `Timeout`.
+- **Inspector:** `web` in `KNOWN_TECHS` (Titel, Badge-Farbe hell/dunkel), `driverHint` (nicht verbunden → `uix ext install`, bereit →
+  Site-Freigabe im Popup) in der Treiberliste, Warnungstext `SyntheticEvents`; „Inspect with web“ und die Treiberwahl im Picker kamen
+  schon generisch aus `alternateTechs`/`driverStatus`.
+- **CLI:** `uix status` nennt in der Aktionszeile die Techs; `uix validate`/`generate` kennen `--pipe` (wie `snapshot`/`screenshot`/
+  Aktionen), damit sie gegen private Daemons laufen.
+- **MCP:** unverändert (`tools/list`/`instructions` byte-gleich zu `*.phase5.json`); die `Drivers:`-Zeile von `uix_tree_roots` zeigt
+  `web` aus `driverStatus`.
+- **Tests:** `WebSnapshotDaemonTests` (4) und `WebRecorderDaemonTests` (6, per Mutation geprüft: ohne `web` scheitern die
+  Selektor- und Redaktionsfälle, ohne Fail-closed der Hänger-Fall), `RecorderWebSelectorTests`, `CdpDriverProtocolTests.Snapshots_
+  contain_open_and_closed_shadow_content` (Mutation geprüft), `RelayTests` (`host.daemonClosed`, `host.*` vom Daemon verworfen),
+  `BridgeContractTests`, Vitest (Extension: Gate nach `host.daemonClosed`, keine Antwort an einen gegangenen Daemon, Verbindung;
+  Inspector: Badge, Hinweise, „Inspect with web“, `SyntheticEvents`); Desktop `WebSnapshotDesktopTests` (8, u. a. Textarea-Text weder in
+  Properties noch in der Raw-Ansicht – per Mutation am Content-Script geprüft) im privaten
+  Edge **ohne** Debug-Port mit echter `uix.exe` (`--pipe`), Python-Client (`UIX_PIPE`) und `uix mcp --pipe`. Die Marken-Prüfung
+  überspringt sich, wenn ein anderes Fenster den Test-Browser verdeckt (Marken gibt es nur für sichtbare Elemente).

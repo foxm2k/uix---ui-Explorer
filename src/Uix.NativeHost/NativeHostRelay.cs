@@ -15,7 +15,8 @@ public delegate Task<Stream?> DaemonConnector(CancellationToken cancellationToke
 /// bridge pipe, lines from the daemon become frames on stdout. Every message is parsed (System.Text.Json, <see cref="BridgeInfo.MaxDepth"/>),
 /// so only well-formed JSON objects pass. The host never starts a daemon (E3): without one it keeps the port open and looks again
 /// every <see cref="DiscoveryInterval"/>; after a daemon restart it connects again and repeats <c>host.hello</c> and the last
-/// <c>ext.hello</c>. stdin EOF ends the host (exit 0).
+/// <c>ext.hello</c>. When a daemon connection ends, the host tells the extension with its own <c>host.daemonClosed</c> (S29b).
+/// stdin EOF ends the host (exit 0).
 /// </summary>
 public sealed class NativeHostRelay
 {
@@ -308,8 +309,16 @@ public sealed class NativeHostRelay
             }
 
             _log.Write("daemon connection closed; looking for a daemon again");
+            // S29b: tell the extension, so its popup stops saying "connected" and it refuses act.* until the next daemon.hello.
+            if (!await TellBrowserDaemonClosedAsync(stdout, cancellationToken).ConfigureAwait(false))
+            {
+                return;
+            }
         }
     }
+
+    /// <summary>Methods only the host sends (<c>host.hello</c> to the daemon, <c>host.daemonClosed</c> to the extension).</summary>
+    private const string HostMethodPrefix = "host.";
 
     private async Task PumpDaemonAsync(Stream pipe, Stream stdout, CancellationToken cancellationToken)
     {
@@ -345,6 +354,13 @@ public sealed class NativeHostRelay
                 continue;
             }
 
+            // host.* notifications belong to the host alone (S29b review: a daemon must not fake host.daemonClosed or host.hello).
+            if (message["method"] is JsonValue method && method.TryGetValue<string>(out var name) && name.StartsWith(HostMethodPrefix, StringComparison.Ordinal))
+            {
+                _log.Write("dropped a host.* message from the daemon");
+                continue;
+            }
+
             var body = Encoding.UTF8.GetBytes(message.ToJsonString(Compact));
             if (body.Length > BridgeInfo.MaxHostToBrowserBytes)
             {
@@ -366,6 +382,35 @@ public sealed class NativeHostRelay
             {
                 _stdoutGate.Release();
             }
+        }
+    }
+
+    /// <summary>The host's own message to the extension (<see cref="BridgeMethods.HostDaemonClosed"/>); <c>false</c> once stdout is gone or stopping.</summary>
+    private async Task<bool> TellBrowserDaemonClosedAsync(Stream stdout, CancellationToken cancellationToken)
+    {
+        var body = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(
+            new { jsonrpc = "2.0", method = BridgeMethods.HostDaemonClosed, @params = new HostDaemonClosed() }, UixJson.Options));
+        try
+        {
+            await _stdoutGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await NativeMessaging.WriteFrameAsync(stdout, body, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                _stdoutGate.Release();
+            }
+
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        catch (IOException)
+        {
+            return false; // the browser closed the port; the browser loop ends the host
         }
     }
 

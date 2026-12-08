@@ -1,4 +1,5 @@
 using Uix.Core.Drivers;
+using Uix.Core.Snapshots;
 using Uix.Daemon.Elements;
 using Uix.Driver.Cdp;
 using Uix.Driver.Web;
@@ -34,6 +35,12 @@ public sealed class WebInspectionDriver(WebDriver driver) : IInspectionDriver
 
     public async Task<IReadOnlyList<InspectedNode>> GetChildrenAsync(object handle, TreeView view, CancellationToken cancellationToken) =>
         (await driver.GetChildrenAsync(Handle(handle), view == TreeView.Raw, cancellationToken).ConfigureAwait(false)).Select(Inspected).ToArray();
+
+    /// <summary>
+    /// The subtree from one tab snapshot of the extension (S29b, SPEC-PHASE6 §10): rules as CDP, never a value; tags are <see cref="WebNode"/>s.
+    /// </summary>
+    public Task<SnapshotSubtree> GetSubtreeAsync(object handle, bool includeOffscreen, CancellationToken cancellationToken) =>
+        driver.GetSnapshotAsync(Handle(handle), includeOffscreen, cancellationToken);
 
     public async Task<IReadOnlyList<InspectedNode>> GetPathAsync(object handle, TreeView view, CancellationToken cancellationToken) =>
         (await driver.GetPathAsync(Handle(handle), cancellationToken).ConfigureAwait(false)).Select(Inspected).ToArray();

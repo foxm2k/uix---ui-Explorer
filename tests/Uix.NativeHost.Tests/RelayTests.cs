@@ -123,6 +123,39 @@ public class RelayTests
     }
 
     [Fact]
+    public async Task A_lost_daemon_is_announced_to_the_extension_before_the_next_daemon_says_hello()
+    {
+        // S29b (popup kept saying "connected", S28 known issue): the host tells the extension with its own message.
+        await using var h = await RelayHarness.StartAsync();
+        await h.DaemonLineAsync(); // host.hello
+        await h.ToBrowserLineAsync("{\"jsonrpc\":\"2.0\",\"method\":\"daemon.hello\",\"params\":{\"bridgeVersion\":1,\"actions\":true}}");
+        Assert.Contains("daemon.hello", await h.BrowserFrameAsync(), StringComparison.Ordinal);
+
+        await h.RestartDaemonAsync();
+        var closed = JsonNode.Parse(await h.BrowserFrameAsync())!;
+        Assert.Equal(BridgeMethods.HostDaemonClosed, closed["method"]!.GetValue<string>());
+        Assert.Null(closed["id"]);
+        Assert.Contains("host.hello", await h.DaemonLineAsync(), StringComparison.Ordinal);
+
+        await h.ToBrowserLineAsync("{\"jsonrpc\":\"2.0\",\"method\":\"daemon.hello\",\"params\":{\"bridgeVersion\":1,\"actions\":false}}");
+        Assert.Contains("\"actions\":false", await h.BrowserFrameAsync(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Host_messages_from_the_daemon_are_dropped()
+    {
+        // S29b review: only the host may say host.daemonClosed/host.hello to the extension; the next real message still arrives.
+        await using var h = await RelayHarness.StartAsync();
+        await h.DaemonLineAsync(); // host.hello
+        await h.ToBrowserLineAsync("{\"jsonrpc\":\"2.0\",\"method\":\"host.daemonClosed\",\"params\":{}}");
+        await h.ToBrowserLineAsync("{\"jsonrpc\":\"2.0\",\"method\":\"host.hello\",\"params\":{}}");
+        await h.ToBrowserLineAsync("{\"jsonrpc\":\"2.0\",\"method\":\"daemon.hello\",\"params\":{\"bridgeVersion\":1,\"actions\":false}}");
+        var frame = await h.BrowserFrameAsync();
+        Assert.Contains("daemon.hello", frame, StringComparison.Ordinal);
+        Assert.DoesNotContain("host.", frame, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Stdin_eof_ends_with_0_and_broken_framing_with_3()
     {
         await using (var h = await RelayHarness.StartAsync())

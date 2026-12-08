@@ -179,6 +179,26 @@ public static partial class CdpVocabulary
         "searchbox", "combobox", "listbox", "slider", "spinbutton", "treeitem", "gridcell",
     };
 
+    /// <summary>
+    /// Interactive in a snapshot (S26; the same rule for <c>cdp</c> and <c>web</c>, S29b): an interactive tag of the vocabulary (no
+    /// hidden input), an interactive ARIA role, or a <c>tabindex</c> ≥ 0.
+    /// </summary>
+    public static bool IsInteractiveElement(string role, Func<string, string?> attribute)
+    {
+        ArgumentNullException.ThrowIfNull(attribute);
+        if (Vocabulary.IsInteractiveRole(role) && !(role == "input" && string.Equals(attribute("type"), "hidden", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        if (attribute("role") is { } aria && InteractiveAriaRoles.Contains(aria.Trim()))
+        {
+            return true;
+        }
+
+        return attribute("tabindex") is { } tabindex && int.TryParse(tabindex, out var index) && index >= 0;
+    }
+
     public static DriverVocabulary Vocabulary { get; } = new(
         s_roles, [Name, Text, AxRole, Frame], caseInsensitive: true, namespaces: [AttrNamespace], interactiveRoles: s_interactiveRoles);
 

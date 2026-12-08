@@ -116,6 +116,7 @@ export const KNOWN_TECHS: readonly { tech: string; title: string }[] = [
   { tech: 'msaa', title: 'MSAA / IAccessible2: classic Win32 and IA2 applications' },
   { tech: 'java', title: 'Java Access Bridge: Swing/AWT windows' },
   { tech: 'ocr', title: 'Local text recognition (Windows.Media.Ocr): words and lines on screen, only on request' },
+  { tech: 'web', title: 'Uix browser extension: DOM of Edge/Chrome pages without a debugging port (only sites the extension may access)' },
 ];
 
 /** Tooltip for a tech badge. */

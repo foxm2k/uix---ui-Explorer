@@ -54,6 +54,12 @@ Verbindungsaufbau zu SAP-Systemen; ein 32-Bit-Helper-Prozess.
 - **Kein Autostart (E3):** Der Host startet nie einen Daemon. Ohne Daemon wartet er sparsam (Discovery alle 2 s: `UIX_PIPE` aus der
   geerbten Umgebung, sonst `daemon.json`) und hält den Port offen; erscheint ein Daemon, verbindet er sich. Ohne Sitzung meldet
   `driverStatus` für `web` `unavailable` mit Hinweis (`uix ext status`).
+- **Daemon-Hello und Daemon-Ende (ab S29a/S29b):** Der Daemon meldet sich mit `daemon.hello { bridgeVersion, actions }` bei der
+  Extension (`act.*` nur nach `actions: true`). Endet die Daemon-Pipe, schickt der Host selbst `host.daemonClosed {}` an die
+  Extension: Sie verwirft das Daemon-Hello (Popup „wartet auf Daemon“, `act.*` wieder gesperrt) und beantwortet Anfragen des
+  gegangenen Daemons nicht mehr. `host.*`-Nachrichten kommen nur vom Host; der Host verwirft `host.*` vom Daemon.
+- **Knoten (ab S29b):** `BridgeNode` trägt neben Rechteck, Name und Attributen die Zustände `checked`/`selected` (über `:checked`,
+  ohne Formularwerte zu lesen). Der eigene Text eines `textarea` und seine Textknoten (= Vorgabewert) werden nie gesendet.
 
 ## 4. Native Messaging
 ### 4.1 Host und Framing

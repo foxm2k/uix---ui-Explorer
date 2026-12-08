@@ -60,7 +60,8 @@ public sealed class CliActionDaemonDesktopTests : IDisposable
         var status = Run("status", "--pipe", pipe);
         Assert.Equal(0, status.Exit);
         Assert.Contains($@"pipe:    \\.\pipe\{pipe}", status.Out);
-        Assert.Contains("actions: enabled for Uix.TestApp.Wpf.exe; modes semantic; sensitive input deny", status.Out);
+        Assert.Contains("actions: enabled for Uix.TestApp.Wpf.exe; modes semantic; sensitive input deny; techs ", status.Out);
+        Assert.Contains("web", status.Out[status.Out.IndexOf("; techs ", StringComparison.Ordinal)..], StringComparison.Ordinal); // S29b
         Assert.Contains("actions", status.Out[status.Out.IndexOf("capabilities:", StringComparison.Ordinal)..]);
 
         await using (var client = await ConnectAsync(pipe))

@@ -145,7 +145,10 @@ function describe(node: Node, table: NodeTable, links: LinkLookup, parent: numbe
     case Node.ELEMENT_NODE:
       return describeElement(node as Element, index, parent, excluded, links);
     case Node.TEXT_NODE:
-      return { index, parent, kind: 'text', role: '#text', nodeValue: truncate(node.nodeValue ?? '', 1000) };
+      // The text of a textarea is its (default) value – e.g. a one-time code: never sent (invariant 19, S29b).
+      return inTextArea(node)
+        ? { index, parent, kind: 'text', role: '#text' }
+        : { index, parent, kind: 'text', role: '#text', nodeValue: truncate(node.nodeValue ?? '', 1000) };
     case Node.COMMENT_NODE:
       return { index, parent, kind: 'comment', role: '#comment', nodeValue: truncate(node.nodeValue ?? '', 1000) };
     case Node.DOCUMENT_TYPE_NODE:
@@ -165,13 +168,21 @@ function describeElement(element: Element, index: number, parent: number, exclud
     entry.attributes = attributes;
   }
 
-  const text = ownText(element);
+  // A textarea's own text is its default value, not a caption (invariant 19, S29b): never sent, also not for harmless fields.
+  const text = role === 'textarea' ? '' : ownText(element);
   if (text) {
     entry.text = text;
   }
 
   if (sensitive) {
     entry.sensitive = true;
+  }
+
+  // Live state of checkboxes, radio buttons and options for snapshots (S29b) through the `:checked` pseudo-class – no form value is read.
+  if (role === 'input' && element.matches(':checked')) {
+    entry.checked = true;
+  } else if (role === 'option' && element.matches(':checked')) {
+    entry.selected = true;
   }
 
   if (!control) {
@@ -223,6 +234,10 @@ function attributesOf(element: Element, sensitive: boolean): BridgeAttribute[] {
   }
 
   return result;
+}
+
+function inTextArea(node: Node): boolean {
+  return node.parentNode?.nodeType === Node.ELEMENT_NODE && (node.parentNode as Element).localName === 'textarea';
 }
 
 /** The direct text children, whitespace collapsed, at most 200 characters (as the CDP driver). */

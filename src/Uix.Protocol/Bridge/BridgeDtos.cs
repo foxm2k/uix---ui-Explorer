@@ -46,6 +46,14 @@ public sealed record DaemonHello
     public required bool Actions { get; init; }
 }
 
+/// <summary>
+/// Host → extension (S29b): the daemon connection of the native host ended (daemon stopped or restarted). The extension forgets the
+/// last <see cref="DaemonHello"/> (popup: "no Uix daemon", <c>act.*</c> refused) until the next daemon says hello.
+/// </summary>
+public sealed record HostDaemonClosed
+{
+}
+
 /// <summary>Tabs, windows or documents changed; the daemon drops its cached tab list.</summary>
 public sealed record TabsChanged
 {
@@ -234,6 +242,12 @@ public sealed record BridgeNode
 
     /// <summary>A field for secrets (password, <c>autocomplete</c> current-/new-password, one-time-code).</summary>
     public bool Sensitive { get; init; }
+
+    /// <summary>S29b: a checkbox or radio button that is checked (its live state, not the attribute; never a value).</summary>
+    public bool Checked { get; init; }
+
+    /// <summary>S29b: an <c>option</c> that is selected (live state).</summary>
+    public bool Selected { get; init; }
 }
 
 public sealed record BridgeAttribute
@@ -491,6 +505,7 @@ public static class BridgeProtocol
         new(BridgeMethods.HostHello, typeof(HostHello)),
         new(BridgeMethods.ExtHello, typeof(ExtHello)),
         new(BridgeMethods.DaemonHello, typeof(DaemonHello)),
+        new(BridgeMethods.HostDaemonClosed, typeof(HostDaemonClosed)),
         new(BridgeMethods.TabsChanged, typeof(TabsChanged)),
         new(BridgeMethods.Chunk, typeof(BridgeChunk)),
     ];

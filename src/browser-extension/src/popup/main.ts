@@ -54,3 +54,7 @@ byId('revoke').addEventListener('click', () => {
 });
 
 void refresh();
+// S29b: the state follows a daemon that stops or starts while the popup is open (the host reports both, see host.daemonClosed).
+setInterval(() => {
+  void refresh();
+}, 1000);

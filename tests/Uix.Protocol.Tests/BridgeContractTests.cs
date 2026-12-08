@@ -34,7 +34,8 @@ public class BridgeContractTests
         Assert.DoesNotContain(BridgeMethods.DaemonRequests, m => m.StartsWith(BridgeMethods.ActionPrefix, StringComparison.Ordinal));
         Assert.All(BridgeMethods.ActionRequests, m => Assert.StartsWith(BridgeMethods.ActionPrefix, m, StringComparison.Ordinal));
         Assert.Equal(BridgeMethods.DaemonRequests.Concat(BridgeMethods.ActionRequests).Order(), BridgeProtocol.Requests.Select(r => r.Name).Order());
-        Assert.Equal(new[] { BridgeMethods.HostHello, BridgeMethods.ExtHello, BridgeMethods.DaemonHello, BridgeMethods.TabsChanged, BridgeMethods.Chunk }.Order(),
+        // S29b: host.daemonClosed – only the native host sends it (the daemon is gone), so the popup and the act.* gate notice.
+        Assert.Equal(new[] { BridgeMethods.HostHello, BridgeMethods.ExtHello, BridgeMethods.DaemonHello, BridgeMethods.HostDaemonClosed, BridgeMethods.TabsChanged, BridgeMethods.Chunk }.Order(),
             BridgeProtocol.Notifications.Select(n => n.Name).Order());
     }
 

@@ -111,48 +111,92 @@ public sealed class RecorderTargets
             }
         }
 
-        if (state.IsSensitive || await IsSecretInWebAsync(node, cancellationToken).ConfigureAwait(false))
+        var web = state.IsSensitive ? WebSecrecy.Secret : await IsSecretInWebAsync(node, cancellationToken).ConfigureAwait(false);
+        return web switch
         {
-            return new TargetClass(RedactedReasons.Sensitive, state.IsEditable, name);
-        }
+            WebSecrecy.Secret => new TargetClass(RedactedReasons.Sensitive, state.IsEditable, name),
+            // A web driver could have told but did not answer in time (S29b review): fail closed, no text.
+            WebSecrecy.Unknown => new TargetClass(RedactedReasons.Unclassified, state.IsEditable, name),
+            _ => new TargetClass(null, state.IsEditable, name),
+        };
+    }
 
-        return new TargetClass(null, state.IsEditable, name);
+    /// <summary>What the web drivers say about the DOM element behind a UIA element in Chromium content.</summary>
+    private enum WebSecrecy
+    {
+        /// <summary>No web driver sees a secret field there (or none is ready, or there is no DOM element at that point).</summary>
+        NotSecret,
+
+        /// <summary>A web driver says the field is sensitive.</summary>
+        Secret,
+
+        /// <summary>A ready web driver did not answer in time or failed: the field may be secret.</summary>
+        Unknown,
     }
 
     /// <summary>
     /// A UIA element in Chromium content may be a secret field that UIA does not mark (<c>autocomplete="one-time-code"</c>): ask the
-    /// CDP driver about the DOM element at its centre when it is ready (best effort, short budget; UIA's <c>IsPassword</c> stays the baseline).
+    /// web drivers about the DOM element at its centre – CDP, then the browser extension (S29b) – when they are ready (short budget
+    /// each; UIA's <c>IsPassword</c> stays the baseline). Any of them saying "sensitive" is enough; one that is ready but fails or runs
+    /// out of time makes the answer <see cref="WebSecrecy.Unknown"/> (fail closed, S29b review: without a debugging port the extension's
+    /// hit test is the only way to know).
     /// </summary>
-    private async Task<bool> IsSecretInWebAsync(INode node, CancellationToken cancellationToken)
+    private async Task<WebSecrecy> IsSecretInWebAsync(INode node, CancellationToken cancellationToken)
     {
-        const string Web = "cdp";
         if (!string.Equals(node.Tech, _elements.Drivers.DefaultTech, StringComparison.OrdinalIgnoreCase)
             || !string.Equals(node.GetAttribute("fw"), "Chrome", StringComparison.OrdinalIgnoreCase)
-            || node.Bounds is not { Width: > 0, Height: > 0 } bounds
-            || !_elements.Drivers.TryGet(Web, out var cdp) || !cdp.Availability.IsReady
-            || !_drivers.TryGetValue(Web, out var driver))
+            || node.Bounds is not { Width: > 0, Height: > 0 } bounds)
         {
-            return false;
+            return WebSecrecy.NotSecret;
+        }
+
+        var result = WebSecrecy.NotSecret;
+        foreach (var tech in s_webTechs)
+        {
+            switch (await IsSecretInWebAsync(bounds, tech, cancellationToken).ConfigureAwait(false))
+            {
+                case WebSecrecy.Secret:
+                    return WebSecrecy.Secret;
+                case WebSecrecy.Unknown:
+                    result = WebSecrecy.Unknown;
+                    break;
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>Drivers that see the DOM behind a UIA element in Chromium content, in the order of the generator's web alternative.</summary>
+    private static readonly string[] s_webTechs = ["cdp", "web"];
+
+    /// <summary>Budget of one web driver's answer.</summary>
+    internal static readonly TimeSpan WebSecretBudget = TimeSpan.FromMilliseconds(500);
+
+    private async Task<WebSecrecy> IsSecretInWebAsync(NodeBounds bounds, string tech, CancellationToken cancellationToken)
+    {
+        if (!_elements.Drivers.TryGet(tech, out var web) || !web.Availability.IsReady || !_drivers.TryGetValue(tech, out var driver))
+        {
+            return WebSecrecy.NotSecret;
         }
 
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        budget.CancelAfter(TimeSpan.FromMilliseconds(500));
+        budget.CancelAfter(WebSecretBudget);
         try
         {
-            var located = await _elements.FromPointAsync(bounds.X + (bounds.Width / 2), bounds.Y + (bounds.Height / 2), Web, strict: true, budget.Token)
+            var located = await _elements.FromPointAsync(bounds.X + (bounds.Width / 2), bounds.Y + (bounds.Height / 2), tech, strict: true, budget.Token)
                 .ConfigureAwait(false);
             if (located is null)
             {
-                return false;
+                return WebSecrecy.NotSecret; // no DOM element of this driver there (another browser, no page)
             }
 
-            var web = await _elements.ResolveNodeAsync(located.Node.ElementId, budget.Token).ConfigureAwait(false);
-            var state = await driver.ReadStateAsync(web, new ActionRequest { Kind = ActionKind.Type }, budget.Token).ConfigureAwait(false);
-            return state.IsSensitive;
+            var element = await _elements.ResolveNodeAsync(located.Node.ElementId, budget.Token).ConfigureAwait(false);
+            var state = await driver.ReadStateAsync(element, new ActionRequest { Kind = ActionKind.Type }, budget.Token).ConfigureAwait(false);
+            return state.IsSensitive ? WebSecrecy.Secret : WebSecrecy.NotSecret;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            return false;
+            return WebSecrecy.Unknown;
         }
     }
 

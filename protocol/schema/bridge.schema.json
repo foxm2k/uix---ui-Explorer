@@ -64,6 +64,10 @@
       "params": "DaemonHello"
     },
     {
+      "name": "host.daemonClosed",
+      "params": "HostDaemonClosed"
+    },
+    {
       "name": "tabs.changed",
       "params": "TabsChanged"
     },
@@ -434,6 +438,12 @@
         },
         "sensitive": {
           "type": "boolean"
+        },
+        "checked": {
+          "type": "boolean"
+        },
+        "selected": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -779,6 +789,10 @@
         "browserName",
         "browserVersion"
       ]
+    },
+    "HostDaemonClosed": {
+      "title": "HostDaemonClosed",
+      "type": "object"
     },
     "HostHello": {
       "title": "HostHello",

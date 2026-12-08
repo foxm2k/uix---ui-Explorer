@@ -43,7 +43,7 @@ public sealed partial class CdpDriver
                 var children = new List<(DomNode, SnapshotElement)>();
                 foreach (var child in node.ControlChildren)
                 {
-                    if (!includeOffscreen && child.IsOffscreen)
+                    if (!includeOffscreen && IsOffscreen(child))
                     {
                         continue;
                     }
@@ -70,21 +70,15 @@ public sealed partial class CdpDriver
         }).ConfigureAwait(false);
     }
 
-    /// <summary>Interactive in the snapshot: interactive tag (vocabulary), an interactive ARIA role, or a <c>tabindex</c> ≥ 0.</summary>
-    internal static bool IsInteractive(DomNode dom)
-    {
-        if (CdpVocabulary.Vocabulary.IsInteractiveRole(dom.Role) && !(dom.Role == "input" && string.Equals(dom.GetAttribute("type"), "hidden", StringComparison.OrdinalIgnoreCase)))
-        {
-            return true;
-        }
+    /// <summary>
+    /// Offscreen for the snapshot: a shadow root has no layout box (<c>DOMSnapshot</c> has no node for it), its content is laid out in
+    /// its host's, so it takes the host's state – otherwise the walk and the compaction dropped all shadow content (S29b).
+    /// </summary>
+    internal static bool IsOffscreen(DomNode dom) =>
+        dom is { Kind: DomKind.ShadowRoot, Bounds: null } ? dom.Parent?.IsOffscreen ?? true : dom.IsOffscreen;
 
-        if (dom.GetAttribute("role") is { } role && CdpVocabulary.InteractiveAriaRoles.Contains(role.Trim()))
-        {
-            return true;
-        }
-
-        return dom.GetAttribute("tabindex") is { } tabindex && int.TryParse(tabindex, out var index) && index >= 0;
-    }
+    /// <summary>Interactive in the snapshot (<see cref="CdpVocabulary.IsInteractiveElement"/>, shared with <c>web</c>).</summary>
+    internal static bool IsInteractive(DomNode dom) => CdpVocabulary.IsInteractiveElement(dom.Role, dom.GetAttribute);
 
     private static SnapshotElement ToSnapshotElement(PageSnapshot snapshot, DomNode dom, IReadOnlyDictionary<string, string> labels)
     {
@@ -101,7 +95,7 @@ public sealed partial class CdpDriver
             name = CollectText(dom);
         }
 
-        var states = node.IsOffscreen ? SnapshotStates.Offscreen : SnapshotStates.None;
+        var states = IsOffscreen(dom) ? SnapshotStates.Offscreen : SnapshotStates.None;
         var disabled = dom.GetAttribute("disabled") is not null || string.Equals(dom.GetAttribute("aria-disabled"), "true", StringComparison.OrdinalIgnoreCase);
         var readOnly = dom.GetAttribute("readonly") is not null || string.Equals(dom.GetAttribute("aria-readonly"), "true", StringComparison.OrdinalIgnoreCase);
         var secret = dom.IsSecretField;

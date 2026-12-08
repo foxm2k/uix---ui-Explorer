@@ -34,6 +34,8 @@ internal static class SelectorCommands
         command.Options.Add(max);
         command.Options.Add(highlight);
         command.Options.Add(json);
+        var pipe = CliOutput.PipeOption(); // S29b: also against a private daemon, like snapshot and the actions
+        command.Options.Add(pipe);
         command.SetAction((parse, ct) => CliOutput.RunAsync("validate", async (client, token) =>
         {
             var text = parse.GetValue(selector)!;
@@ -85,7 +87,7 @@ internal static class SelectorCommands
             return result.Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error) ? CliOutput.ExitError
                 : result.Count == 0 ? ExitNoMatch
                 : CliOutput.ExitOk;
-        }, ct));
+        }, ct, parse.GetValue(pipe)));
         return command;
     }
 
@@ -203,6 +205,8 @@ internal static class SelectorCommands
         command.Arguments.Add(id);
         command.Options.Add(model);
         command.Options.Add(json);
+        var pipe = CliOutput.PipeOption(); // S29b
+        command.Options.Add(pipe);
         command.SetAction((parse, ct) => CliOutput.RunAsync("generate", async (client, token) =>
         {
             var result = await client.SelectorGenerateAsync(parse.GetValue(id)!, token);
@@ -235,7 +239,7 @@ internal static class SelectorCommands
             }
 
             return result.Unique ? CliOutput.ExitOk : ExitNoMatch;
-        }, ct));
+        }, ct, parse.GetValue(pipe)));
         return command;
     }
 

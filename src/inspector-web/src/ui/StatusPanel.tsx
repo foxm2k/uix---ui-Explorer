@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ConnectionState } from '../connection/connectionManager.ts';
 import type { DriverStatus } from '../generated/protocol.ts';
-import { driverStatusesOf } from '../inspector/drivers.ts';
+import { driverHint, driverStatusesOf } from '../inspector/drivers.ts';
 import { techTitle } from '../selector/display.ts';
 
 const statusLabels: Record<ConnectionState['status'], string> = {
@@ -100,13 +100,16 @@ function StatusBody({ state, now }: { state: ConnectionState; now: number }) {
 /**
  * Drivers with their state (SPEC-PHASE3 §3.1): ready ones as plain chips, the others marked with their state, and for
  * those the daemon's reason as a note (e.g. how to start the browser with a debugging port, or to enable the Java Access
- * Bridge). The detail of a ready driver (e.g. the CDP endpoints) is its tooltip.
+ * Bridge). The detail of a ready driver (e.g. the CDP endpoints) is its tooltip. Drivers with something for the user to do get a hint
+ * as note as well (S29b: `web` – `uix ext install` while no browser is connected, site access in the extension popup once ready).
  */
 export function DriverStatusList({ statuses }: { statuses: readonly DriverStatus[] }) {
   if (statuses.length === 0) {
     return <span className="muted">none</span>;
   }
-  const notes = statuses.filter((d) => d.state !== 'ready' && d.detail !== undefined && d.detail !== '');
+  const notes = statuses
+    .map((d) => ({ tech: d.tech, text: [d.state !== 'ready' ? d.detail : undefined, driverHint(d)].filter((t) => t !== undefined && t !== '').join(' ') }))
+    .filter((n) => n.text !== '');
   return (
     <span className="driver-status">
       <ul className="chips" aria-label="Driver status">
@@ -127,8 +130,8 @@ export function DriverStatusList({ statuses }: { statuses: readonly DriverStatus
       </ul>
       {notes.length > 0 && (
         <ul className="driver-notes" aria-label="Driver notes">
-          {notes.map((d) => (
-            <li key={d.tech} className="small muted">{`${d.tech}: ${d.detail ?? ''}`}</li>
+          {notes.map((n) => (
+            <li key={n.tech} className="small muted">{`${n.tech}: ${n.text}`}</li>
           ))}
         </ul>
       )}

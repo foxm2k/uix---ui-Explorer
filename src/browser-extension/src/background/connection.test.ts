@@ -68,6 +68,16 @@ describe('BridgeConnection', () => {
     expect(connection.daemonConnected).toBe(true);
     expect(connection.daemonAllowsActions).toBe(false);
 
+    // S29b: the daemon stops while the host keeps the port open → "waiting for a daemon", and back after the next hello.
+    events?.onMessage({ jsonrpc: '2.0', method: 'host.daemonClosed', params: {} });
+    await Promise.resolve();
+    expect(connection.connected).toBe(true);
+    expect(connection.daemonConnected).toBe(false);
+    events?.onMessage({ jsonrpc: '2.0', method: 'daemon.hello', params: { bridgeVersion: 1, actions: true } });
+    await Promise.resolve();
+    expect(connection.daemonConnected).toBe(true);
+    expect(connection.daemonAllowsActions).toBe(true);
+
     connection.start(); // no second connection while connected
     timers.time += 60_000;
     events?.onClose('host exited');

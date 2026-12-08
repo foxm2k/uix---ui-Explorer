@@ -46,6 +46,21 @@ public sealed class CdpDriverProtocolTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Snapshots_contain_open_and_closed_shadow_content()
+    {
+        // S29b regression: shadow roots have no DOMSnapshot box (offscreen by rectangle); the walk and the compaction dropped them
+        // with all their content. They take their host's state now.
+        var root = (CdpNode)Assert.Single((await _web.Driver.AttachAsync(_web.BrowserWindow, Combinator.Child, Ct)).Candidates);
+        var subtree = await _web.Driver.GetSnapshotAsync(root.Handle, includeOffscreen: false, Ct);
+        var all = subtree.Root.SelfAndDescendants().ToList();
+        var roots = all.Where(e => e.Role == "shadow-root").ToList();
+        Assert.Equal(2, roots.Count); // open and closed; user-agent shadow DOM stays out
+        Assert.All(roots, r => Assert.False(r.States.HasFlag(Uix.Core.Snapshots.SnapshotStates.Offscreen)));
+        Assert.Contains(all, e => e is { Role: "button", Name: "Offen", IsInteractive: true });
+        Assert.Contains(all, e => e is { Role: "button", Name: "Zu", IsInteractive: true });
+    }
+
+    [Fact]
     public async Task Control_view_leaves_out_head_script_text_comments_and_user_agent_shadow_roots()
     {
         var root = (CdpNode)Assert.Single((await _web.Driver.AttachAsync(_web.BrowserWindow, Combinator.Child, Ct)).Candidates);

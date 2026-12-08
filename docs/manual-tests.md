@@ -950,3 +950,37 @@ Daemon: `uix daemon --allow-actions --allow-process msedge.exe --policy web-poli
   → `ActionDenied originNotAllowed`; ohne `"techs"` in der Policy steht beim Start eine Warnzeile zu `web` im Daemon-Log
 - [ ] S29a-05 **User-Aktivierung:** ein Klick auf einen Button, der `window.open` aufruft, öffnet semantisch kein Popup (Warnung
   `SyntheticEvents`), mit `--mode hardware` schon
+
+## S29b – `web::` in Snapshot, Set-of-Mark, Recorder, Inspector, CLI, Python, MCP (Phase 6)
+Automatisch abgesichert:
+- Daemon gegen die Fake-Extension (`WebSnapshotDaemonTests`, `WebRecorderDaemonTests`): `page.snapshot` stitcht die Sicht der
+  Extension unter das Browserfenster und entfernt UIAs eigene Kopie (RootWebArea), Browser-Chrome bleibt; nie ein Wert, Passwort,
+  One-Time-Code und Textarea-Inhalt markiert bzw. nie als Name; Zustände `checked`/`selected`, Labels; offenes Shadow-DOM, Frames;
+  gefälschte Namen und Tags erzeugen keine Legendenzeile (`x_e:2`); Marken nur für sichtbare Elemente, `e:N` dienen `dryRun` und
+  Aktion; Tab ohne Site-Freigabe → `PartialResult`. Recorder: Klick → eindeutiger `web::`-Selektor mit `attr.data-testid`, UIAs
+  Selektor als Alternative; One-Time-Code (UIA kennt ihn nicht als geheim) über die Extension redigiert, Wert nie gelesen; Passwort
+  über `IsPassword`; Klicks in `blocked`-Prozesse ignoriert.
+- Native Host/Extension (`RelayTests`, Vitest): nach dem Ende des Daemons meldet der Host `host.daemonClosed`, die Extension vergisst
+  `daemon.hello` (Popup „wartet auf Daemon“, `act.*` gesperrt) und zeigt nach dem nächsten Hello wieder „verbunden“; Textarea-Text
+  und Textknoten in Textareas verlassen die Seite nicht.
+- Echt (privates Edge **ohne** Debug-Port, Test-Build + echter Native Host, In-Process-Daemon mit `techs: ["web"]`):
+  `WebSnapshotDesktopTests` – `uix snapshot`/`--offscreen`, `uix screenshot --annotate` (Marken nur, wenn kein anderes Fenster den
+  Browser verdeckt, sonst Skip), `uix validate`/`generate`/`click`/`type`/`select` mit `--pipe`, Python-Client, `uix mcp`
+  (`Drivers: … web ready`, 14 Lese-Tools); CDP-Snapshot zeigt jetzt ebenfalls Shadow-Inhalt (`CliSnapshotMultiTechDesktopTests`).
+- Inspector (Vitest): Badge `web` mit eigener Farbe, Treiberhinweise (`uix ext install` bzw. Site-Freigabe), „Inspect with web“ neben
+  `cdp`, Warnungstext `SyntheticEvents`.
+
+Vorbereitung wie S28/S29a (Extension aus `artifacts\browser-extension\prod` in Edge, `uix ext install`, Web-TestApp über
+`python -m http.server 8080 --directory tests\TestApps\Web`, Edge **ohne** `--remote-debugging-port`).
+- [ ] S29b-01 **Popup-Status:** Popup offen lassen, `uix stop` → binnen ~1 s „wartet auf Daemon“ (nicht mehr „verbunden“); `uix status`
+  (Autostart) → das Popup springt wieder auf „verbunden“
+- [ ] S29b-02 **Snapshot im echten Profil:** `snapshot.html` öffnen, `uix snapshot "window[process=\"msedge.exe\", name^=\"Uix Web Snapshot\"]"`
+  → `web:`-Zeilen, „Schatten offen/zu“, kein `anna`, `Geheim-4711`, `OTP-90210`, `Notiz-Geheim-55`; mit offenem DevTools-Port derselbe
+  Aufruf → `cdp:`-Zeilen statt `web:` (nie doppelt)
+- [ ] S29b-03 **Set-of-Mark:** `uix screenshot "<Fenster>" --annotate --out marks.png` mit sichtbarem Browser → Marken sitzen auf den
+  Elementen, keine auf dem Passwortwert, Legende auf stdout; mit einem halb überdeckenden Fenster fehlen die verdeckten Marken
+- [ ] S29b-04 **Inspector:** Treiberliste zeigt `web` (Tooltip mit Browser/Version), ohne verbundenen Browser den Hinweis auf
+  `uix ext install`; „Inspect with web“ auf dem Browserfenster wählt das DOM-Element, Badge `web` im Baum und im Attribut-Panel;
+  „Test action“ → Dry run und Execute (Warnung `SyntheticEvents`)
+- [ ] S29b-05 **Recorder:** im Inspector aufnehmen, in `actions.html` auf „Go“ klicken und in das Namensfeld tippen → Schritte mit
+  `web::…[attr.id="go"]` bzw. Text; Tippen in das Passwort- und OTP-Feld → redigiert (`sensitive`)

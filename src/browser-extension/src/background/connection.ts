@@ -35,7 +35,7 @@ export class BridgeConnection {
   private backoff = MinBackoffMs;
   private connectedAt = 0;
   private lastError = '';
-  private readonly state: RpcState = { daemonHello: undefined };
+  private readonly state: RpcState = { daemonHello: undefined, daemonEpoch: 0 };
 
   private readonly factory: TransportFactory;
   private readonly hello: () => Promise<ExtHello>;

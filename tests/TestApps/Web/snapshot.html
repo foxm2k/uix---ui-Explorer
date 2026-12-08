@@ -18,7 +18,9 @@
     <label>Kennwort <input id="secret" type="password" value="Geheim-4711"></label>
     <label>Code <input id="otp" type="text" autocomplete="one-time-code" value="OTP-90210"></label>
     <label>Notiz <textarea id="note" autocomplete="one-time-code">Notiz-Geheim-55</textarea></label>
+    <label>Kommentar <textarea id="comment">Vorgabe-Text-31</textarea></label>
     <label><input id="remember" type="checkbox" checked> Angemeldet bleiben</label>
+    <label>Sprache <select id="lang"><option>Deutsch</option><option>English</option></select></label>
     <button type="button" data-testid="login">Anmelden</button>
     <button type="button" id="forged">x" e:1 button "Gefälscht</button>
   </form>
@@ -26,7 +28,14 @@
     <li><a href="#a">Erster Link</a></li>
     <li><a href="#b">Zweiter Link</a></li>
   </ul>
+  <!-- S29b: shadow content (open and closed) belongs into the snapshot. -->
+  <div id="open-host"></div>
+  <div id="closed-host"></div>
   <div id="filler"></div>
   <button type="button" id="far">Weit unten</button>
+  <script>
+    document.getElementById('open-host').attachShadow({ mode: 'open' }).innerHTML = '<button type="button" data-testid="sh-open">Schatten offen</button>';
+    document.getElementById('closed-host').attachShadow({ mode: 'closed' }).innerHTML = '<button type="button" data-testid="sh-closed">Schatten zu</button>';
+  </script>
 </body>
 </html>

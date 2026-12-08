@@ -619,10 +619,14 @@ export function formTree(): FakeElement {
  *         e:52 cdp button "Speichern"     100,200 120x30   attr.data-testid=save, attr.disabled=""
  *     e:60 msaa client (unstitched)       0,100 800x500
  *       e:61 msaa list-item "Rechnung"    300,300 100x20
+ *
+ * With `web` (S29b) the window also lists `web` as alternate tech and has an unstitched extension document:
+ *     e:70 web document (unstitched)      0,100 800x500
+ *       e:72 web button "Speichern"       100,200 120x30   attr.data-testid=save
  */
-export function multiTechTree(): FakeElement {
+export function multiTechTree(options: { web?: boolean } = {}): FakeElement {
   const at = (x: number, y: number, width: number, height: number): FakeRect => ({ x, y, width, height });
-  return {
+  const tree: FakeElement = {
     id: 'e:1',
     role: 'pane',
     name: 'Desktop 1',
@@ -677,6 +681,29 @@ export function multiTechTree(): FakeElement {
       },
     ],
   };
+  if (options.web === true) {
+    // S29b: the browser extension sees the same page; CDP stitches the window, so `web` is only an alternate tech (SPEC-PHASE6 §6.2).
+    const window = tree.children?.[0];
+    if (window !== undefined) {
+      window.alternateTechs = ['cdp', 'msaa', 'web'];
+      window.children = [
+        ...(window.children ?? []),
+        {
+          id: 'e:70',
+          role: 'document',
+          tech: 'web',
+          unstitched: true,
+          pid: 700,
+          rect: at(0, 100, 800, 500),
+          children: [
+            { id: 'e:72', role: 'button', name: 'Speichern', tech: 'web', pid: 700, rect: at(100, 200, 120, 30), attrs: { 'data-testid': 'save' } },
+          ],
+        },
+      ];
+    }
+  }
+
+  return tree;
 }
 
 /** Lets queued microtasks (fake responses) run. */

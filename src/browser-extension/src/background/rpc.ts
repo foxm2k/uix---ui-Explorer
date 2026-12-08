@@ -21,6 +21,8 @@ export const ActionPrefix = 'act.';
 
 export interface RpcState {
   daemonHello: DaemonHello | undefined;
+  /** Counts `host.daemonClosed`: an answer to a request of a daemon that has gone is never sent to the next one (S29b review). */
+  daemonEpoch: number;
 }
 
 export async function dispatch(message: unknown, handlers: Handlers, out: Outgoing, state: RpcState): Promise<void> {
@@ -38,6 +40,10 @@ export async function dispatch(message: unknown, handlers: Handlers, out: Outgoi
   if (id === undefined || id === null) {
     if (method === 'daemon.hello' && isDaemonHello(m.params)) {
       state.daemonHello = m.params;
+    } else if (method === 'host.daemonClosed') {
+      // S29b: the native host lost its daemon. Until the next daemon says hello the popup shows "no daemon" and act.* is refused.
+      state.daemonHello = undefined;
+      state.daemonEpoch++;
     }
 
     return; // other notifications are ignored
@@ -65,6 +71,7 @@ export async function dispatch(message: unknown, handlers: Handlers, out: Outgoi
     return;
   }
 
+  const epoch = state.daemonEpoch;
   let reply: object;
   try {
     const result = await handlers[method as BridgeRequest](params as Record<string, unknown>);
@@ -73,6 +80,10 @@ export async function dispatch(message: unknown, handlers: Handlers, out: Outgoi
     const code = error instanceof BridgeError ? error.code : BridgeErrorCodes.Refused;
     const text = error instanceof BridgeError ? error.message : 'The extension could not answer.';
     reply = { jsonrpc: '2.0', id, error: { code, message: text } };
+  }
+
+  if (state.daemonEpoch !== epoch) {
+    return; // the requesting daemon is gone; the next one reuses request ids and must not get this answer
   }
 
   sendMaybeChunked(reply, id, out);

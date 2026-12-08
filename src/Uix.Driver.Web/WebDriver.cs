@@ -15,7 +15,7 @@ public sealed record WebProperty(string Name, string? Value, CdpPropertyKind Kin
 /// window mapping as <c>cdp::</c>; data from DOM snapshots of the extension (names approximated in the page). Read-only in S28.
 /// Never starts, stops, navigates or configures a browser; never reads values of secret fields (the extension never sends them).
 /// </summary>
-public sealed class WebDriver : IDriver, IAsyncDisposable
+public sealed partial class WebDriver : IDriver, IAsyncDisposable
 {
     public const string TechName = "web";
 
@@ -390,10 +390,13 @@ public sealed class WebDriver : IDriver, IAsyncDisposable
                     }
                 }
             }
-            catch (Exception ex) when (ex is BridgeException or BridgeClosedException or TimeoutException)
+            catch (Exception ex) when (ex is BridgeClosedException or BridgeException { Code: not BridgeErrorCodes.Timeout })
             {
-                return null; // the browser went away, the tab closed or it does not answer: nothing of this driver there
+                return null; // the browser went away or the tab closed: nothing of this driver there
             }
+
+            // A tab that does not answer (TimeoutException, WebPageHungException) passes, as in the CDP driver: "unknown" is not
+            // "nothing there" – the recorder's secret check fails closed on it (S29b review), the router reports it for hover.
         }
 
         return null;

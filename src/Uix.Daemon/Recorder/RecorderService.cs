@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Uix.Core.Actions;
+using Uix.Core.Selectors;
 using Uix.Daemon.Elements;
 using Uix.Daemon.Picker;
 using Uix.Daemon.Selectors;
@@ -538,9 +539,10 @@ public sealed partial class RecorderService(
                 selector = result.Text;
                 unique = result.Unique;
                 alternatives = result.Alternatives;
-                // Web content: the unique CDP selector (e.g. attr.data-testid) is preferred over UIA's (SPEC-PHASE5 §6.3).
+                // Web content: the unique selector of the stitching web driver – CDP, else the browser extension (S29b) – is preferred
+                // over UIA's (SPEC-PHASE5 §6.3, SPEC-PHASE6 §10; its profile puts attr.data-testid first).
                 if (string.Equals(target.Node.Tech, elements.Drivers.DefaultTech, StringComparison.OrdinalIgnoreCase)
-                    && result.Alternatives.FirstOrDefault(a => a.Contains("cdp::", StringComparison.Ordinal)) is { } web)
+                    && result.Alternatives.FirstOrDefault(IsWebSelector) is { } web)
                 {
                     selector = web;
                     unique = true;
@@ -578,6 +580,15 @@ public sealed partial class RecorderService(
             Warnings = warning is null ? s.Warnings : With(s.Warnings, warning),
         });
     }
+
+    /// <summary>
+    /// A selector whose target segment belongs to a web driver (<c>cdp</c> or <c>web</c>, the generator's web alternative). Parsed, not
+    /// searched as text: a UIA name containing <c>web::</c> must not count (S29b review).
+    /// </summary>
+    internal static bool IsWebSelector(string selector) =>
+        SelectorParser.Parse(selector).Ast is { Steps.Count: > 0 } ast
+        && ast.Steps[^1].Segment.Tech is { } tech
+        && (string.Equals(tech, "cdp", StringComparison.OrdinalIgnoreCase) || string.Equals(tech, "web", StringComparison.OrdinalIgnoreCase));
 
     private async Task<string?> FromChainAsync(RecTarget target)
     {

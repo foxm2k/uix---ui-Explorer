@@ -262,3 +262,45 @@ describe('cross-tech selectors in editor and panel (S18)', () => {
     expect(editor.getState().model?.diagnostics.map((d) => d.code)).toEqual(['UnknownKey']);
   });
 });
+
+describe('browser extension web:: (S29b)', () => {
+  const WEB_READY: DriverStatus[] = [...READY, { tech: 'web', state: 'ready', detail: 'edge 139 (pid 700, extension 0.1.0)' }];
+
+  async function webSetup(status: DriverStatus[] = WEB_READY, ready = ['uia', 'cdp', 'msaa', 'web']) {
+    const daemon = new FakeDaemon(multiTechTree({ web: true }));
+    const workspace = new Workspace({
+      request: daemon.request,
+      onNotification: daemon.onNotification,
+      hostProcessIds: () => [900],
+      activateHost: () => undefined,
+      capabilities: () => ['picker', 'tree', 'fuzzy', 'spatial', 'multitech'],
+      drivers: () => ({ ready, status }),
+    });
+    await workspace.onConnected();
+    return { daemon, workspace };
+  }
+
+  it('offers "Inspect with web" next to cdp (coexistence) and the web driver in the picker choice', async () => {
+    const { workspace } = await webSetup();
+    await workspace.revealElement('e:41');
+    expect(workspace.inspectTechs(workspace.tree.selectedNode)).toEqual(['cdp', 'msaa', 'web']);
+    expect(workspace.readyTechs).toContain('web');
+  });
+
+  it('inspects the web element at the centre of a UIA element with a web:: selector', async () => {
+    const { daemon, workspace } = await webSetup();
+    await workspace.revealElement('e:41');
+    await workspace.inspectWith('web');
+    await settle(80);
+    expect(daemon.callsOf('element.fromPoint').at(-1)?.params).toEqual({ x: 160, y: 215, tech: 'web' });
+    expect(workspace.tree.selectedId).toBe('e:72');
+    expect(workspace.currentNotice?.text).toBe('Inspecting web · button · Speichern (the web element at the centre of button · Speichern).');
+    expect(workspace.editor.getState().text).toBe('window[aid="BrowserWindow"] >> web::button[name="Speichern"]');
+  });
+
+  it('does not offer web while no browser with the extension is connected', async () => {
+    const { workspace } = await webSetup([...READY, { tech: 'web', state: 'unavailable', detail: 'No browser with the Uix extension is connected' }], ['uia', 'cdp', 'msaa']);
+    await workspace.revealElement('e:41');
+    expect(workspace.inspectTechs(workspace.tree.selectedNode)).toEqual(['cdp', 'msaa']);
+  });
+});

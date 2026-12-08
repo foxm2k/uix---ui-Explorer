@@ -71,6 +71,12 @@ public static class BridgeMethods
     /// <summary>Daemon → extension: version and whether actions are enabled (<see cref="DaemonHello"/>).</summary>
     public const string DaemonHello = "daemon.hello";
 
+    /// <summary>
+    /// Host → extension (S29b): the daemon connection ended (<see cref="HostDaemonClosed"/>). Only the native host sends it, never
+    /// the daemon; the extension then treats the session as without daemon until the next <see cref="DaemonHello"/>.
+    /// </summary>
+    public const string HostDaemonClosed = "host.daemonClosed";
+
     /// <summary>Extension → daemon: tabs, windows or documents changed (<see cref="TabsChanged"/>).</summary>
     public const string TabsChanged = "tabs.changed";
 

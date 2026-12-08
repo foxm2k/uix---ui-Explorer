@@ -27,7 +27,7 @@ function setup(overrides: Partial<Handlers> = {}) {
     'act.scroll': () => Promise.resolve({ outcome: 'done' }),
     ...overrides,
   };
-  const state: RpcState = { daemonHello: undefined };
+  const state: RpcState = { daemonHello: undefined, daemonEpoch: 0 };
   return { sent, calls, handlers, state, out: { send: (m: object) => sent.push(m as Record<string, unknown>) } };
 }
 
@@ -103,6 +103,39 @@ describe('actions (S29a)', () => {
     await dispatch({ jsonrpc: '2.0', method: 'daemon.hello', params: { bridgeVersion: 1, actions: true } }, s.handlers, s.out, s.state);
     await dispatch({ jsonrpc: '2.0', id: 3, method: 'act.click', params: { target } }, s.handlers, s.out, s.state);
     expect(s.calls).toEqual(['act.click']);
+  });
+
+  it('forgets the daemon hello when the host reports the daemon closed, and refuses act.* until the next hello (S29b)', async () => {
+    const s = setup();
+    await dispatch({ jsonrpc: '2.0', method: 'daemon.hello', params: { bridgeVersion: 1, actions: true } }, s.handlers, s.out, s.state);
+    await dispatch({ jsonrpc: '2.0', method: 'host.daemonClosed', params: {} }, s.handlers, s.out, s.state);
+    expect(s.state.daemonHello).toBeUndefined();
+    await dispatch({ jsonrpc: '2.0', id: 1, method: 'act.click', params: { target } }, s.handlers, s.out, s.state);
+    expect(s.calls).toEqual([]);
+    expect((s.sent[0]?.error as { code: number }).code).toBe(BridgeErrorCodes.Refused);
+
+    await dispatch({ jsonrpc: '2.0', method: 'daemon.hello', params: { bridgeVersion: 1, actions: false } }, s.handlers, s.out, s.state);
+    expect(s.state.daemonHello).toEqual({ bridgeVersion: 1, actions: false });
+  });
+
+  it('drops the answer to a request of a daemon that closed while it ran (S29b review)', async () => {
+    let release: (() => void) | undefined;
+    const s = setup({
+      'dom.snapshot': () =>
+        new Promise((resolve) => {
+          release = () => {
+            resolve({ tabId: 1, frames: [], truncated: false });
+          };
+        }),
+    });
+    const pending = dispatch({ jsonrpc: '2.0', id: 1, method: 'dom.snapshot', params: { tabId: 1 } }, s.handlers, s.out, s.state);
+    await dispatch({ jsonrpc: '2.0', method: 'host.daemonClosed', params: {} }, s.handlers, s.out, s.state);
+    release?.();
+    await pending;
+    expect(s.sent).toEqual([]);
+
+    await dispatch({ jsonrpc: '2.0', id: 1, method: 'dom.state', params: { target: { tabId: 1, frameId: 0, documentId: 'D0', index: 5 } } }, s.handlers, s.out, s.state);
+    expect(s.sent).toEqual([{ jsonrpc: '2.0', id: 1, result: { found: false } }]);
   });
 
   it('serves dom.state to a read-only daemon (pure read)', async () => {

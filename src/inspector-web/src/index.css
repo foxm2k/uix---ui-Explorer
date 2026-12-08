@@ -1009,6 +1009,11 @@ div.anchor-outcome.error-text {
   color: #8a4b00;
 }
 
+.tech-badge.tech-web {
+  background: #e2f5ec;
+  color: #0d6b3f;
+}
+
 .tech-badge.host {
   font-weight: 400;
 }
@@ -1034,6 +1039,11 @@ div.anchor-outcome.error-text {
   .tech-badge.tech-java {
     background: #43301a;
     color: #ffc98a;
+  }
+
+  .tech-badge.tech-web {
+    background: #173d2b;
+    color: #92e3b9;
   }
 }
 

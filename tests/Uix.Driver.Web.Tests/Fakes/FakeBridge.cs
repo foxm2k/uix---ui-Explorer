@@ -27,6 +27,9 @@ internal sealed class FakeBridge : IBridgeChannel
     /// <summary>Tabs whose snapshot never answers.</summary>
     public HashSet<int> Hung { get; } = [];
 
+    /// <summary>Hit tests never answer (snapshots do).</summary>
+    public bool HitTestHung { get; set; }
+
     /// <summary>Every request with its parameters (S29a: full-text checks of what went to the extension).</summary>
     public ConcurrentQueue<(string Method, object Params)> Calls { get; } = new();
 
@@ -66,7 +69,8 @@ internal sealed class FakeBridge : IBridgeChannel
             SnapshotTabs.Enqueue(asked.TabId);
         }
 
-        if ((parameters is DomSnapshotParams hung && Hung.Contains(hung.TabId)) || (parameters is DomHitTestParams hungHit && Hung.Contains(hungHit.TabId)))
+        if ((parameters is DomSnapshotParams hung && Hung.Contains(hung.TabId))
+            || (parameters is DomHitTestParams hungHit && (HitTestHung || Hung.Contains(hungHit.TabId))))
         {
             await Task.Delay(timeout, cancellationToken);
             throw new TimeoutException();

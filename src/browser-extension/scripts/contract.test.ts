@@ -54,7 +54,9 @@ describe('extension sources', () => {
     const content = all.filter((s) => s.path.includes(join('src', 'content')));
     for (const { path, text } of content.filter((s) => !s.path.endsWith('fieldValue.ts'))) {
       expect(/\.value\b/.test(text), `.value in ${path}`).toBe(false);
-      expect(/\.(innerText|selectionStart|selectionEnd|checked|selectedIndex|selectedOptions)\b/.test(text), `form state in ${path}`).toBe(false);
+      expect(/\.(innerText|selectionStart|selectionEnd|selectedIndex|selectedOptions)\b/.test(text), `form state in ${path}`).toBe(false);
+      // Reading `.checked` is form state; writing the snapshot DTO field (`entry.checked = true`, S29b, from `:checked`) is not.
+      expect(/\.checked\b(?!\s*=[^=])/.test(text), `.checked read in ${path}`).toBe(false);
     }
 
     const values = content.find((s) => s.path.endsWith('fieldValue.ts'));

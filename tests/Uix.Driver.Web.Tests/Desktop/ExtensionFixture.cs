@@ -98,6 +98,9 @@ public abstract class ExtensionFixture : IAsyncLifetime
 
     internal string BridgePipe => BridgeInfo.PipeName(_clientPipe);
 
+    /// <summary>The in-process daemon's client pipe (S29b: <c>uix.exe --pipe</c>, Python <c>UIX_PIPE</c>, <c>uix mcp --pipe</c>).</summary>
+    internal string ClientPipe => _clientPipe;
+
     internal string HostLog => Path.Combine(_temp, "native-host.log");
 
     /// <summary>The browser window of the test page (title = page title).</summary>
@@ -122,6 +125,9 @@ public abstract class ExtensionFixture : IAsyncLifetime
 
     /// <summary>The daemon's action policy (S29a); the default fixtures are read-only.</summary>
     private protected virtual ActionPolicy? CreatePolicy(string chromium) => null;
+
+    /// <summary>Whether the daemon captures the real screen (S29b: <c>page.annotatedScreenshot</c>, <c>uix screenshot --annotate</c>).</summary>
+    private protected virtual bool CapturesScreen => false;
 
     /// <summary>Selectors (relative to <see cref="Window"/>) that show the page is ready for UIA and for the extension.</summary>
     private protected virtual (string Uia, string Web) Ready => (" >> *[aid=\"cancel\"]", " >> web::button[attr.id=\"oop-btn\"]");
@@ -200,8 +206,8 @@ public abstract class ExtensionFixture : IAsyncLifetime
                 [new WebActionableDriver(Web)],
                 runtime => new WebOnlyExecutors(new WebActionExecutor(Web, runtime.Policy.AllowsOrigin)));
         _server = new DaemonServer(
-            new DaemonServerOptions(_clientPipe, "9.9.9-test", actions is null ? ["picker", "multitech"] : ["picker", "multitech", "actions"]),
-            new FakePickerPlatform(), service, Log, actions: actions);
+            new DaemonServerOptions(_clientPipe, "9.9.9-test", actions is null ? ["picker", "multitech", "snapshot"] : ["picker", "multitech", "snapshot", "actions"]),
+            new FakePickerPlatform(), service, Log, capture: CapturesScreen ? new WindowsScreenCapturePlatform() : null, actions: actions);
         _run = _server.RunAsync(CancellationToken.None);
 
         await using var client = await ConnectAsync(CancellationToken.None);
@@ -516,4 +522,23 @@ public sealed class ExtensionEdgeActionFixture : ExtensionActionFixture
 
     private protected override EdgeLaunch Launch(string chromium, string extension) =>
         base.Launch(chromium, extension) with { Urls = [Server.Url("actions.html")], App = true, DevTools = false, Height = 820 };
+}
+
+/// <summary>
+/// S29b: the snapshot page of the Web TestApp in a private Edge without any <c>--remote-debugging-port</c> and a daemon with web actions
+/// (the S29a policy: this Edge's executable, <c>techs: ["web"]</c>, semantic only, <c>allowedOrigins</c> = the test server) that
+/// captures the real screen – for <c>uix snapshot</c>, <c>uix screenshot --annotate</c>, the CLI actions, Python and <c>uix mcp</c>.
+/// </summary>
+public sealed class ExtensionEdgeSnapshotFixture : ExtensionActionFixture
+{
+    public override string Window => "window[process=\"msedge.exe\", name^=\"Uix Web Snapshot\"]";
+
+    private protected override string? BrowserExe => EdgeSession.EdgeExe;
+
+    private protected override bool CapturesScreen => true;
+
+    private protected override EdgeLaunch Launch(string chromium, string extension) =>
+        base.Launch(chromium, extension) with { Urls = [Server.Url("snapshot.html")], App = true, DevTools = false, Height = 820 };
+
+    private protected override (string Uia, string Web) Ready => (" >> *[aid=\"forged\"]", " >> web::button[attr.data-testid=\"sh-closed\"]");
 }

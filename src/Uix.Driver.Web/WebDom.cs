@@ -74,6 +74,12 @@ public sealed class WebElement
     /// <summary>A secret field (password, one-time code): its value is never read.</summary>
     public bool IsSensitive { get; internal set; }
 
+    /// <summary>A checked checkbox or radio button (live state from the extension, S29b).</summary>
+    public bool IsChecked { get; internal set; }
+
+    /// <summary>A selected <c>option</c> (live state, S29b).</summary>
+    public bool IsSelected { get; internal set; }
+
     public NodeBounds? Bounds { get; internal set; }
 
     public bool IsOffscreen { get; internal set; } = true;
@@ -269,6 +275,8 @@ public static class WebSnapshotBuilder
             element.AxRole = string.IsNullOrEmpty(n.AxRole) ? null : n.AxRole;
             element.ShadowRootType = n.Kind == BridgeNodeKind.ShadowRoot ? n.ShadowRootType : null;
             element.IsSensitive = n.Sensitive;
+            element.IsChecked = n.Checked;
+            element.IsSelected = n.Selected;
             element.Text = n.Text is { } text ? (text.Length > MaxTextLength ? text[..MaxTextLength] : text) : "";
 
             var parentExcluded = false;

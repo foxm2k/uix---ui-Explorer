@@ -75,6 +75,10 @@ public sealed class CliSnapshotMultiTechDesktopTests : IDisposable
         Assert.DoesNotContain(snapshot.Nodes, n => n.Tech == "uia" && n.Name is "Anmelden" or "Zweiter Link");
         Assert.Single(snapshot.Nodes, n => n.Name == "Anmelden");
 
+        // S29b: open and closed shadow content is part of the snapshot (shadow roots have no box of their own).
+        Assert.Contains(snapshot.Nodes, n => n is { Tech: "cdp", Role: "button", Name: "Schatten offen", ElementId: not null });
+        Assert.Contains(snapshot.Nodes, n => n is { Tech: "cdp", Role: "button", Name: "Schatten zu", ElementId: not null });
+
         // Offscreen content only on request.
         Assert.DoesNotContain("Weit unten", snapshot.Text, StringComparison.Ordinal);
         var offscreen = Parse(CliDesktopTests.Uix("snapshot", window, "--offscreen", "--json").Out);

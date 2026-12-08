@@ -7,7 +7,7 @@ import { RpcError } from '../rpc/errors.ts';
 import type { RequestOptions } from '../rpc/jsonRpcClient.ts';
 import { FakeDaemon, sampleTree, settle } from '../testing/fakeDaemon.ts';
 import { CLIENT_GRACE_MS } from './actionSandbox.ts';
-import { describeActionError, describePolicy, describeResult, redact, START_COMMAND } from './actionText.ts';
+import { describeActionError, describePolicy, describeResult, redact, START_COMMAND, warningText } from './actionText.ts';
 
 const ENABLED: ActionPolicyInfo = {
   enabled: true,
@@ -358,5 +358,14 @@ describe('action errors (S23)', () => {
     expect(sandbox.getState().form.showText).toBe(false);
     sandbox.update({ showText: true });
     expect(sandbox.getState().form.showText).toBe(false);
+  });
+});
+
+describe('web actions (S29b)', () => {
+  it('explains SyntheticEvents of semantic web:: results', () => {
+    expect(warningText('SyntheticEvents')).toBe(
+      'SyntheticEvents: the page got script events (isTrusted false) – popups, clipboard and file dialogs need mode hardware.',
+    );
+    expect(warningText('SomethingNew')).toBe('SomethingNew');
   });
 });

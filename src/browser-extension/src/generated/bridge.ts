@@ -97,6 +97,8 @@ export interface BridgeNode {
   clips?: boolean;
   shadowRootType?: string;
   sensitive?: boolean;
+  checked?: boolean;
+  selected?: boolean;
 }
 
 export type BridgeNodeKind = 'document' | 'element' | 'shadowRoot' | 'text' | 'comment' | 'other';
@@ -189,6 +191,9 @@ export interface ExtHello {
   browserVersion: string;
 }
 
+export interface HostDaemonClosed {
+}
+
 export interface HostHello {
   hostVersion: string;
   origin: string;
@@ -227,6 +232,7 @@ export interface BridgeNotificationMap {
   'host.hello': HostHello;
   'ext.hello': ExtHello;
   'daemon.hello': DaemonHello;
+  'host.daemonClosed': HostDaemonClosed;
   'tabs.changed': TabsChanged;
   'chunk': BridgeChunk;
 }

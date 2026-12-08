@@ -171,6 +171,11 @@ public sealed class WebDriverTests : IAsyncDisposable
         Assert.Null(await _web.Driver.FromPointAsync(5000, 5000, Ct)); // outside every viewport
         _web.Host.WindowAtPoint = 0x900;
         Assert.Null(await _web.Driver.FromPointAsync(160, 380, Ct)); // another window covers the browser
+
+        // S29b review: a tab that does not answer is "unknown", not "nothing there" (the recorder's secret check fails closed on it).
+        _web.Host.WindowAtPoint = FakeBrowser.Widget;
+        _web.Bridge.HitTestHung = true;
+        await Assert.ThrowsAnyAsync<TimeoutException>(() => _web.Driver.FromPointAsync(160, 380, Ct));
     }
 
     [Fact]

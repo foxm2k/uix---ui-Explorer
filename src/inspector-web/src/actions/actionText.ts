@@ -114,6 +114,8 @@ export function warningText(warning: string): string {
       return 'TargetMayBlock: the semantic call may block until a dialog closes.';
     case 'ForegroundChanged':
       return 'ForegroundChanged: another window is in front now.';
+    case 'SyntheticEvents':
+      return 'SyntheticEvents: the page got script events (isTrusted false) – popups, clipboard and file dialogs need mode hardware.';
     default:
       return warning;
   }

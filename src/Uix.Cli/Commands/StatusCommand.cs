@@ -30,7 +30,8 @@ internal static class StatusCommand
 
                 var actions = client.Server.ActionPolicy;
                 Console.Out.WriteLine(actions is { Enabled: true }
-                    ? $"actions: enabled for {string.Join(", ", actions.Processes)}; modes {string.Join(", ", actions.Modes)}; sensitive input {actions.SensitiveInput}"
+                    // S29b: the techs, too – `web` acts only with allowedOrigins in the policy (SPEC-PHASE6 §8.3).
+                    ? $"actions: enabled for {string.Join(", ", actions.Processes)}; modes {string.Join(", ", actions.Modes)}; sensitive input {actions.SensitiveInput}; techs {string.Join(", ", actions.Techs)}"
                     : "actions: disabled (read-only)");
                 Console.Out.WriteLine($"log:     {DaemonCommand.LogFilePath} (background mode only)");
                 return 0;

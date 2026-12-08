@@ -133,3 +133,42 @@ describe('selector panel (S18)', () => {
     expect(workspace.editor.getState().model?.sync).toBe('outOfSync');
   });
 });
+
+describe('browser extension web:: (S29b)', () => {
+  it('describes the web driver and hints at uix ext install while it is not connected', () => {
+    const off = renderToStaticMarkup(<DriverStatusList statuses={[{ tech: 'uia', state: 'ready' }, { tech: 'web', state: 'unavailable', detail: 'No browser with the Uix extension is connected.' }]} />);
+    expect(off).toContain('web – unavailable</li>');
+    expect(off).toContain('web: No browser with the Uix extension is connected. Install the Uix extension');
+    expect(off).toContain('uix ext install');
+
+    const ready = renderToStaticMarkup(<DriverStatusList statuses={[{ tech: 'web', state: 'ready', detail: 'edge 139 (pid 700, extension 0.1.0)' }]} />);
+    expect(ready).toMatch(/<li class="chip"[^>]*>web<\/li>/);
+    expect(ready).toContain('title="Uix browser extension: DOM of Edge/Chrome pages without a debugging port');
+    expect(ready).toContain('edge 139 (pid 700, extension 0.1.0)');
+    expect(ready).toContain('web: Pages of sites without access stay empty: allow the site in the Uix extension popup');
+    expect(ready).not.toContain('uix ext install');
+  });
+
+  it('shows the web badge with its own colour class and as alternate tech', () => {
+    expect(renderToStaticMarkup(<TechBadge tech="web" />)).toMatch(/<span class="tech-badge tech-web" title="Uix browser extension[^"]*" role="img" aria-label="web">web<\/span>/);
+    expect(renderToStaticMarkup(<TechBadge tech="web" alternate />)).toContain('title="Also readable with web: use “Inspect with web”');
+  });
+
+  it('offers "Inspect with web" in the toolbar next to cdp', async () => {
+    const daemon = new FakeDaemon(multiTechTree({ web: true }));
+    const workspace = new Workspace({
+      request: daemon.request,
+      onNotification: daemon.onNotification,
+      hostProcessIds: () => [900],
+      activateHost: () => undefined,
+      capabilities: () => ['picker', 'fuzzy', 'spatial', 'multitech'],
+      drivers: () => ({ ready: ['uia', 'cdp', 'msaa', 'web'], status: [...STATUS.map((s) => (s.tech === 'cdp' ? { tech: 'cdp', state: 'ready' as const } : s)), { tech: 'web', state: 'ready' }] }),
+    });
+    await workspace.onConnected();
+    await workspace.revealElement('e:41');
+    const html = renderToStaticMarkup(<Toolbar workspace={workspace} filter="" onFilterChange={() => undefined} />);
+    expect(html).toContain('Inspect with cdp');
+    expect(html).toContain('Inspect with web');
+    expect(html).toMatch(/<option value="web"[^>]*>web<\/option>/);
+  });
+});
