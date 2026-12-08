@@ -646,9 +646,14 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   nur explizit (`sap::`, `tech: "sap"`, „Inspect with sap“), Claims ohne COM und ohne Stitching; `saplogon.exe`/`saplgpad.exe`
   `guarded`, OK-Code-Feld nur mit Policy-Flag. Tests gegen `FakeSapGuiApi` (Unit) und die Test-COM-App (Desktop), AK-S1…S5;
   bei Umfang Teilung in S30a (lesend) / S30b (Aktionen).
+- **Registry-Opt-in (DoD Phase 6, 2026-12-08):** `RegistryOptInTests` einmal nach Ankündigung mit `UIX_TEST_REGISTRY=1` gelaufen
+  (2/2 grün). Vorher/Nachher-Vergleich von `HKCU\Software\Chromium` (rekursiv) ohne Unterschied: kein `uix.test.*`-Eintrag, der vom
+  Test angelegte leere `NativeMessagingHosts`-Schlüssel ist wieder entfernt, `uix.bridge` existierte vorher nicht und nachher nicht.
 - **Offen:** gesammelter manueller Endtest Phase 1–5 plus S28-01…06, S29a-01…05, S29b-01…05 (`docs/manual-tests.md`);
-  `UIX_TEST_REGISTRY`-Opt-in-Test einmal nach Ankündigung (DoD Phase 6); `Category=Input`-E2E für Hardware-`sendKeys`/-Klick über
-  `web::` (nur mit `UIX_TEST_INPUT=1`); S30, S31 (Übernahme der Phasen-Specs in `SPEC.md`).
+  `Category=Input`-E2E für Hardware-`sendKeys`/-Klick über `web::` (nur mit `UIX_TEST_INPUT=1`); Ursache des sporadischen
+  Exit-Hängers von Testprozessen (ein Thread dreht nach dem Prozess-Ende in der DLL-Detach-Phase, zuletzt `Uix.Driver.Cdp.Tests`;
+  wie „Offen nach S8“ (2): Dump ziehen, Ursache klären, Testprozesse sauber bzw. hart beenden); S30, S31 (Übernahme der Phasen-Specs
+  in `SPEC.md`).
 
 ### Übergabe (Stand nach S29a · 2026-12-08)
 - **Stand:** Phase 6 läuft. S28 und S29a (Aktionen über `web::`, AK-W6) sind umgesetzt – Details, Entscheidungen und Tests in §17.3.
@@ -2685,7 +2690,8 @@ Tab-Zuordnung), AK-W4 präzisiert.
   (Hauptframe → Bridge-Fehler `Timeout`). Bridge-Fehler außer `TabGone` → `AccessDenied` bzw. übersprungener Teil mit Grund statt
   stilles „veraltet“. Accept-Schleife ohne Absturz/Log-Flut, Versionsprüfung `bridgeVersion`, Relay ohne HTML-Escaping (Grenze auf
   den gesendeten Text), `uix ext status --pipe`, `--root` nur mit `--registry-hive`, `uninstall` löscht nur den eigenen Schlüssel,
-  Opt-in-Test `RegistryOptInTests` (`UIX_TEST_REGISTRY=1`, Name `uix.test.<guid>`, nicht ausgeführt).
+  Opt-in-Test `RegistryOptInTests` (`UIX_TEST_REGISTRY=1`, Name `uix.test.<guid>`; einmal ausgeführt am 2026-12-08 nach S29b, grün,
+  HKCU danach unverändert – siehe Übergabe nach S29b).
 - **Extension** (`src/browser-extension`, Vite + TS, `npm run build:all` → `artifacts/browser-extension/prod|test`, von
   `Uix.NativeHost.csproj` mitgebaut, `-p:SkipBrowserExtension=true` überspringt): Service Worker `background/` (`rpc.ts` feste
   Befehlsliste, Parameterprüfung vor dem Handler, Stücke surrogat-sicher; `connection.ts` Backoff 0,5 … 30 s, Reset nach langer

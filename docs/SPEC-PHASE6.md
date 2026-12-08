@@ -324,6 +324,8 @@ Jede Änderung folgt Invariante 11; die Bridge-DTOs folgen denselben DTO-Regeln 
 - **`uix ext`:** Code gegen ein übergebenes Registry-Wurzelhandle; Tests nutzen einen privaten Hive per `RegLoadAppKey` (Temp-Datei,
   ohne Admin, global unsichtbar). Echte HKCU-Schreibvorgänge nur im Opt-in-Test (`UIX_TEST_REGISTRY=1`, nach Ankündigung, eindeutiger
   Name `uix.test.<guid>`, nur `HKCU\Software\Chromium`, Löschen im `finally` und Aufräumen verwaister Einträge beim Start).
+  Ausgeführt am 2026-12-08 (nach S29b): grün, `HKCU\Software\Chromium` danach unverändert (kein `uix.test.*`, kein leerer
+  `NativeMessagingHosts`-Schlüssel).
 - **Extension:** Vitest mit Fake-`chrome.*`; DOM-Logik gegen einen echten Browser in Desktop-Tests.
 - **E2E:** Test-Build der Extension in **Playwright-Chromium** (Temp-Profil, `--load-extension`; ohne Chromium `Assert.Skip`) mit
   der Loopback-Test-Bridge, die den echten Host startet; Web-TestApp über `WebTestServer`. Vergleichswerte aus CDP (Debug-Port desselben
