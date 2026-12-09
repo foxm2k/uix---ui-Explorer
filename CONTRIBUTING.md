@@ -32,6 +32,7 @@ Tests run on Microsoft.Testing.Platform, so filters use traits:
 | Category | What | How |
 |---|---|---|
 | unit/contract (no trait) | pure logic, protocol contracts, fakes, in-process daemons | `dotnet test --solution Uix.slnx --filter-not-trait "Category=Desktop"` |
+| `Category=Performance` | wall-clock budgets of the specification, no desktop needed; part of the unit run above, CI runs them in a step of their own | `dotnet test --solution Uix.slnx --filter-trait "Category=Performance" --max-parallel-test-modules 1 --ignore-exit-code 8` |
 | `Category=Desktop` | opens test applications, real UI Automation/CDP/MSAA/Java; needs an unlocked interactive session, runs serially | `dotnet test --solution Uix.slnx --filter-trait "Category=Desktop" --max-parallel-test-modules 1 --ignore-exit-code 8` |
 | `Category=Input` | injects real mouse/keyboard input into Uix test windows | opt-in: `UIX_TEST_INPUT=1`, keep hands off mouse and keyboard |
 | `Category=Registry` | writes the real `HKCU` (one native-messaging test, cleaned up in `finally`) | opt-in: `UIX_TEST_REGISTRY=1` |

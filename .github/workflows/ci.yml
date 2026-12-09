@@ -102,6 +102,16 @@ jobs:
           --filter-not-trait "Category=Desktop"
           --filter-not-trait "Category=Input"
           --filter-not-trait "Category=Registry"
+          --filter-not-trait "Category=Performance"
+
+      # The wall-clock budgets of the specification, unchanged, but without other test modules competing for the few cores of a
+      # hosted runner. Exit code 8 = module without such tests.
+      - name: .NET performance budgets (serial)
+        run: >-
+          dotnet test --solution Uix.slnx -c Release --no-build
+          --filter-trait "Category=Performance"
+          --max-parallel-test-modules 1
+          --ignore-exit-code 8
 
   package:
     name: Package and smoke-test

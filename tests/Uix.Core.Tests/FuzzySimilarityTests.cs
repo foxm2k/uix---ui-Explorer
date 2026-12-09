@@ -116,6 +116,7 @@ public class FuzzySimilarityTests
     }
 
     [Fact]
+    [Trait("Category", "Performance")]
     public void Ten_thousand_comparisons_of_64_characters_take_at_most_100_ms()
     {
         // NFR (SPEC-PHASE2 §11), sequentially ~30 ms. Measured is the code, not the machine: after a warm-up run the best of up to five

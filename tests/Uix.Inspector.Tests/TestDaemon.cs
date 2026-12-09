@@ -38,11 +38,14 @@ internal sealed class TestDaemon : IAsyncDisposable
 
     public DaemonServer Server { get; }
 
-    /// <summary>Connector for the bridge classes: connects to this daemon, never starts one.</summary>
+    /// <summary>
+    /// Connector for the bridge classes: connects to this daemon, never starts one. The daemon offers one waiting pipe instance at a
+    /// time, so right after another connect the next one can take longer than the product's 300 ms on a saturated machine.
+    /// </summary>
     public DaemonConnector Connector => async (_, ct) =>
     {
         var connection = await Uix.Client.DaemonConnection.ConnectAsync(
-            new Uix.Client.UixClientOptions { PipeName = PipeName, AutoStart = false }, ct);
+            new Uix.Client.UixClientOptions { PipeName = PipeName, AutoStart = false, ConnectTimeout = TimeSpan.FromSeconds(5) }, ct);
         return new DaemonLink(connection.Stream, connection.DaemonWasStarted);
     };
 

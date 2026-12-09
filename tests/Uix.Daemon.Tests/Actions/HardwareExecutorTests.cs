@@ -31,11 +31,11 @@ public sealed class HardwareExecutorTests
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private HardwareExecutor Executor(ActionPolicy? policy = null) => new(
+    private HardwareExecutor Executor(ActionPolicy? policy = null, TimeSpan? settle = null) => new(
         _hardware, _platform, [_driver], _ => _control, policy ?? Policy(), new TextWriterLog(_logText), () => _picker)
     {
         StableInterval = TimeSpan.Zero,
-        SettleTimeout = TimeSpan.FromMilliseconds(60),
+        SettleTimeout = settle ?? TimeSpan.FromMilliseconds(60),
     };
 
     private static ActionPolicy Policy(bool hardware = true, bool restoreCursor = true) => new()
@@ -82,6 +82,7 @@ public sealed class HardwareExecutorTests
     /// (the only hook besides the picker's) exists once per action, never before it.
     /// </summary>
     [Fact]
+    [Trait("Category", "Performance")]
     public async Task NFR_a_hardware_click_reaches_the_injector_within_100_ms_p95()
     {
         var executor = new HardwareExecutor(_hardware, _platform, [_driver], _ => _control, Policy(), new TextWriterLog(_logText), () => _picker);
@@ -497,7 +498,8 @@ public sealed class HardwareExecutorTests
         _hardware.ForegroundPid = FakeActionPlatform.AppPid;
         _control.Value = "alt";
         _control.ReadLag = 2; // the first reads after input still see the old content
-        var result = await RunAsync(Edit(), new ActionRequest { Kind = ActionKind.Type, Text = "neu" });
+        // The lag counts reads, so the timeout only has to be long enough for three of them on a saturated machine.
+        var result = await RunAsync(Edit(), new ActionRequest { Kind = ActionKind.Type, Text = "neu" }, Executor(settle: TimeSpan.FromSeconds(10)));
         Assert.True(result.Verified);
         Assert.Empty(result.Warnings ?? []);
     }

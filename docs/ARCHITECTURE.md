@@ -668,8 +668,15 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
     - `HardwareExecutorTests.A_window_that_comes_to_the_front_*` zählt Abfragen statt 30 ms.
     - `WorkerPoolTests.Stuck_worker_*` hat eine Warm-up-Lane und 300 ms.
     - `OcrPipelineTests.Jobs_queued_before_the_shutdown_*` nutzt ein Start-Signal und wartet auf den begonnenen Shutdown.
-  - `WebViewBridgeHostTests.A_new_connect_replaces_the_old_session` scheiterte einmal unter Volllast (`connectFailed`) und lief
-    danach stabil; bei Wiederholung den Connect-Timeout des Tests prüfen.
+  - `WebViewBridgeHostTests.A_new_connect_replaces_the_old_session` scheiterte zweimal unter Volllast (`connectFailed`): Der Daemon
+    bietet immer nur eine wartende Pipe-Instanz an, der zweite Connect lief in den 300-ms-Timeout. Der Connector des `TestDaemon`
+    wartet jetzt 5 s (Produktwert unverändert).
+  - Erste Läufe auf GitHub: Das neuere SDK (10.0.405 per `rollForward`) meldete zwei ungenutzte `using`s, danach rissen zwei
+    Zeitbudgets auf dem Hosted Runner, weil mehrere Testmodule gleichzeitig liefen. Die fünf reinen Laufzeit-Budgets tragen jetzt
+    `Category=Performance` und laufen in der CI seriell in einem eigenen Schritt, mit unveränderten Budgets.
+  - Dabei gefunden: ein echter Fehler im Nachrichtenweg (seit S1). StreamJsonRpc las Parameter aus einem schon zurückgegebenen Puffer,
+    unter Last also auch aus einer anderen Nachricht. Behoben in `UixWire` (`OwnedBufferFormatter`), Regressionstest
+    `WireBufferLifetimeTests`; 240 Stressläufe von `Uix.Driver.Sap.Tests` danach ohne Fehler (vorher 1 von 120).
 - **Review (Sub-Agent):** 3 mittlere und 11 kleine Befunde, alle behoben:
   - §1.3 widersprach der Roadmap;
   - eine verdrehte Bereichsangabe;

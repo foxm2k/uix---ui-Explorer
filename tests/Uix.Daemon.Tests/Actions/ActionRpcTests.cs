@@ -115,6 +115,7 @@ public sealed class ActionRpcTests
     /// stays at most 30 ms (p95 over a warm connection; the fake executor returns at once).
     /// </summary>
     [Fact]
+    [Trait("Category", "Performance")]
     public async Task NFR_the_overhead_of_an_action_without_waiting_is_at_most_30_ms()
     {
         await using var daemon = new ActionHarness(ActionHarness.Allow("fake.exe"));

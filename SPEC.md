@@ -3010,7 +3010,8 @@ Uix.TestApp.Wpf, Uix.TestApp.WinForms, Notepad, Rechner (UWP), Datei-Explorer, E
 - Tests laufen über Microsoft.Testing.Platform (`global.json`), Filter per Trait. `Category=Desktop`: braucht eine entsperrte,
   interaktive Sitzung, öffnet TestApps und läuft seriell (`--max-parallel-test-modules 1`). `Category=Input`: zusätzlich echte
   Hardware-Eingaben, nur mit `UIX_TEST_INPUT=1` nach Ankündigung. `Category=Registry`: schreibt echtes HKCU, nur mit
-  `UIX_TEST_REGISTRY=1`. Ohne die Variablen überspringen sich Input- und Registry-Tests selbst.
+  `UIX_TEST_REGISTRY=1`. Ohne die Variablen überspringen sich Input- und Registry-Tests selbst. `Category=Performance`:
+  Zeitbudgets aus §15 ohne Desktop; lokal Teil des Unit-Laufs, in der CI ein eigener serieller Schritt mit denselben Budgets.
 - **CI** (`.github/workflows/ci.yml`, `windows-latest`, bei Push auf `main` und Pull Requests): Release-Build ohne Warnungen,
   `SchemaExport --check`, Versionsgleichstand (`tools/version.ps1`), Inspector-Web und Extension (`npm ci`, `lint`, `test`, `build`),
   Python (`ruff`, `unittest` ohne Daemon), .NET-Unit- und Contract-Tests ohne `Category=Desktop|Input|Registry` sowie Packaging mit

@@ -84,6 +84,7 @@ public sealed class PngEncoderTests
     }
 
     [Fact]
+    [Trait("Category", "Performance")]
     public void Full_hd_encodes_within_the_budget()
     {
         // NFR (SPEC-PHASE2 §11): a full-HD capture incl. PNG ≤ 300 ms; the encoder must leave room for the capture itself (≤ 250 ms).

@@ -161,6 +161,7 @@ public sealed class SetOfMarkRendererTests
     }
 
     [Fact]
+    [Trait("Category", "Performance")]
     public void Two_hundred_marks_on_a_full_hd_image_take_a_few_milliseconds()
     {
         // NFR (SPEC-PHASE5 §8): the marks are a small part of the 400 ms of an annotated Full HD screenshot.
