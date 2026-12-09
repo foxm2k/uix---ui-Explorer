@@ -668,15 +668,36 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 - **Opt-in-Test Hardware-`sendKeys` über `web::`:** `WebHardwareInputDesktopTests` (`Category=Desktop` + `Input`, nur mit
   `UIX_TEST_INPUT=1`, sonst übersprungen) läuft über eine eigene Fixture `ExtensionEdgeHardwareFixture`: privates Edge ohne DevTools,
   In-Process-Daemon mit Hardware, Allowlist = voller Pfad von `msedge.exe`, `techs: ["web"]`, `allowedOrigins` = Test-Server. Geprüft
-  werden `sendKeys` (`End ArrowLeft Shift+Home Escape` → `sendInput.keys`, Tasten im Seiten-Log), Hardware-Klick ohne
+  werden `sendKeys` (`End Left Shift+Home Escape` → `sendInput.keys`, Tasten im Seiten-Log als DOM-Namen), Hardware-Klick ohne
   `SyntheticEvents`, Hardware-Tippen mit Umlauten und ein Passwortfeld (`sensitiveTarget`, nichts im Audit). Jeder Test endet mit
-  „ungestört, keine Taste gedrückt, Cursor unverändert“. Noch nicht gelaufen: Er gehört zum gesammelten Opt-in-Lauf.
+  „ungestört, keine Taste gedrückt, Cursor unverändert“.
+- **Opt-in-Lauf `UIX_TEST_INPUT=1` (mit Freigabe des Users): 8/8 grün** – `CliHardwareInputTests` 5/5, `WebHardwareInputDesktopTests`
+  2/2, `RecorderHookInputTests` 1/1. Auf dem Weg dahin:
+  - Der Web-`sendKeys`-Test scheiterte zuerst an „Unknown key 'ArrowLeft'“: Uix-Tastennamen sind `Left`/`Right`…, die Seite loggt die
+    DOM-Namen (`ArrowLeft`). Der Testfehler ist behoben, das Produkt blieb unverändert.
+  - `AK_H1_clicks…` verlor in zwei Läufen je einen injizierten Klick: einmal den Doppelklick, einmal den Mittelklick mit Alt. Uix meldete
+    beide als gesendet, ohne Warnung. Ein Zusammenfallen mit dem vorherigen Klick ist ausgeschlossen: 75 px Abstand > 4 px Doppelklick-
+    Rechteck, WPF zählt nur dieselbe Taste weiter, Doppelklick-Zeit 500 ms. Die Klicks stehen im selben `SendInput`-Batch wie die
+    Bewegung, der Cursor-Restore ist ein späterer, eigener Batch.
+  - Die Diagnose ist jetzt eingebaut. Danach lief der Test 4× hintereinander grün (3 Einzelläufe plus der Gesamtlauf), mit laufendem
+    Logitech G HUB und SteelSeries GG. Der Verlust kam nicht wieder, die Ursache ist **nicht belegt**. Verdächtig bleiben Low-Level-Hooks
+    dieser Maus-Software.
+  - Die Diagnose bei einem erneuten Verlust:
+    - Der Fehlertext liest erst beim Timeout aus (`Wait.UntilAsync` mit `Func<string>`, auch `ActionLogFile.WaitForAsync`).
+    - Er zeigt Ergebnis und Ziel der Aktion.
+    - Er zeigt die `hardware click …`-/`cursor restored …`-Zeilen des Daemons, mit `Environment.TickCount` vor und nach dem Batch.
+    - Er zeigt das Eingabe-Log der WPF-TestApp (`--input-log PFAD`, `InputDiagnostics`) auf derselben Uhr:
+      - die Maus- und Tastennachrichten aus der Queue mit `msg.time`;
+      - Aktivierung, Capture und Menü-Modus aus der Fensterprozedur;
+      - die WPF-Mausereignisse auf Fensterebene, auch behandelte.
+    - Fehlt der Klick im Eingabe-Log ganz, erreichte er den Thread nie (Gegenprobe ohne G HUB/SteelSeries). Steht er dort, aber nicht im
+      Action-Log, liegt es in WPF bzw. an der Auswertung.
 - **Tests (ohne `UIX_TEST_INPUT`/`UIX_TEST_REGISTRY`):** Build 0 Warnungen, `SchemaExport --check` aktuell, Inspector-Web lint/Vitest 333,
   Extension lint/Vitest 46. Unit/Contract komplett parallel 1872/1872 grün (vor den letzten
   Änderungen 3 weitere Parallelläufe 1869/1869 grün). Desktop/CLI komplett seriell 368 Tests, 0 Fehler, 13 Skips (7 Hardware-Input, 6
   „anderes Fenster verdeckt Edge/Test-Browser“), 15:22 min, alle Testhosts sofort beendet.
-- **Offen:** der Opt-in-Lauf `UIX_TEST_INPUT=1` aller `Category=Input`-Tests (`CliHardwareInputTests`, `RecorderHookInputTests`,
-  `WebHardwareInputDesktopTests`), der manuelle Endtest Phase 1–6, S31.
+- **Offen:** der manuelle Endtest Phase 1–6, S31. Beobachten: ob `AK_H1_clicks…` wieder einen Klick verliert; dann das Eingabe-Log aus
+  der Fehlermeldung auswerten.
 
 ### Übergabe (Stand nach S30b · Phase 6 automatisiert fertig · 2026-12-09)
 - **Stand:** Phase 6 ist automatisiert fertig: S28, S29a, S29b, S30a und S30b umgesetzt (AK-W1…W7, AK-S1…S4; AK-S5 = manueller Prüfplan

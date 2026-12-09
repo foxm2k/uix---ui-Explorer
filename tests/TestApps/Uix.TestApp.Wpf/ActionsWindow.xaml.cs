@@ -19,11 +19,16 @@ public partial class ActionsWindow : Window
     private readonly TimeSpan _delay;
     private int _clicks;
 
-    public ActionsWindow(string? logPath, TimeSpan delay)
+    public ActionsWindow(string? logPath, TimeSpan delay, string? inputLogPath = null)
     {
         _logPath = logPath;
         _delay = delay;
         InitializeComponent();
+        if (inputLogPath is not null)
+        {
+            _ = new InputDiagnostics(this, MouseTarget, inputLogPath);
+        }
+
         VirtualList.ItemsSource = Enumerable.Range(1, 1000).Select(i => $"Eintrag {i:0000}").ToArray();
         Log("ready");
     }

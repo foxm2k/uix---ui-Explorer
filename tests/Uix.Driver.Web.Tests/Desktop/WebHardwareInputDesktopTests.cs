@@ -52,7 +52,7 @@ public sealed class WebHardwareInputDesktopTests(ExtensionEdgeHardwareFixture fi
 
         // auto: sendKeys has no semantic path for web (SyntheticEvents would be untrusted) → hardware.
         var keys = await ActAsync<ActionResult>(UixMethods.ActionSendKeys,
-            new SendKeysParams { Selector = Target("input[attr.id=\"name\"]"), Keys = "End ArrowLeft Shift+Home Escape" });
+            new SendKeysParams { Selector = Target("input[attr.id=\"name\"]"), Keys = "End Left Shift+Home Escape" /* Uix key names; the page logs DOM names */ });
         Assert.True(keys.Executed);
         Assert.Equal((ActionMode.Hardware, "sendInput.keys"), (keys.Mode, keys.Method));
         foreach (var entry in new[] { "key name End", "key name ArrowLeft", "key name Home shift", "key name Escape" })

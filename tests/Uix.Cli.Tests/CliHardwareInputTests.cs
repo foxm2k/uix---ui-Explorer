@@ -47,7 +47,8 @@ public sealed class CliHardwareInputTests : IAsyncLifetime
     [Fact]
     public async Task AK_H1_clicks_with_buttons_double_clicks_and_modifiers_arrive_and_leave_nothing_pressed()
     {
-        var (_, log) = LaunchWpf();
+        var inputLog = new ActionLogFile(Path.Combine(_directory, $"wpf-input-{Guid.NewGuid():N}.log"));
+        var (_, log) = LaunchWpf($"--input-log \"{inputLog.Path}\"");
         var daemon = Own(await ActionDaemon.StartWithHardwareAsync(_directory));
         await using var client = await daemon.ConnectAsync();
         await WaitForIdleAsync();
@@ -56,15 +57,27 @@ public sealed class CliHardwareInputTests : IAsyncLifetime
 
         await Click(client, new ClickParams { Selector = Wpf + "button[aid=\"InvokeButton\"]", Mode = ActionMode.Hardware });
         await log.WaitForAsync("click InvokeButton");
-        await Click(client, new ClickParams { Selector = Wpf + "*[aid=\"MouseTarget\"]", Mode = ActionMode.Hardware, Offset = new Point(10, 10) });
-        await Wait.UntilAsync(() => log.Lines().Any(l => l.StartsWith("mouse Left x1 at", StringComparison.Ordinal)), TimeSpan.FromSeconds(3));
-        await Click(client, new ClickParams { Selector = Wpf + "*[aid=\"MouseTarget\"]", ClickCount = 2 });
-        await Wait.UntilAsync(() => log.Lines().Any(l => l.StartsWith("mouse Left x2 at", StringComparison.Ordinal)), TimeSpan.FromSeconds(3));
-        await Click(client, new ClickParams { Selector = Wpf + "*[aid=\"MouseTarget\"]", Button = MouseButton.Right, Modifiers = ["Ctrl", "Shift"] });
-        await Wait.UntilAsync(() => log.Lines().Any(l => l.StartsWith("mouse Right x1 Control+Shift", StringComparison.Ordinal)), TimeSpan.FromSeconds(3),
-            "right click with Ctrl+Shift: " + string.Join(" | ", log.Lines()));
-        await Click(client, new ClickParams { Selector = Wpf + "*[aid=\"MouseTarget\"]", Button = MouseButton.Middle, Modifiers = ["Alt"] });
-        await Wait.UntilAsync(() => log.Lines().Any(l => l.StartsWith("mouse Middle x1 Alt", StringComparison.Ordinal)), TimeSpan.FromSeconds(3));
+
+        // Live runs of 2026-12-09 lost one injected click each (once the double click, once Alt+middle): on failure every step names
+        // its result and, read at the timeout, the action log, the TestApp's input diagnosis (queued messages with their message time,
+        // window-level WPF events) and the daemon's "hardware" lines (batch and cursor-restore ticks on the same clock).
+        async Task ClickAndExpectAsync(ClickParams parameters, string logPrefix)
+        {
+            var result = await Click(client, parameters);
+            await Wait.UntilAsync(() => log.Lines().Any(l => l.StartsWith(logPrefix, StringComparison.Ordinal)), TimeSpan.FromSeconds(3), () =>
+                $"""
+                '{logPrefix}' after a click: mode {result.Mode}, method {result.Method}, target {result.Target.Role} '{result.Target.Name}' {result.Target.Rect}, warnings [{string.Join(", ", result.Warnings)}]
+                action log: {string.Join(" | ", log.Lines())}
+                daemon: {string.Join(Environment.NewLine + "  ", daemon.Log.Split(Environment.NewLine).Where(l => l.Contains("hardware", StringComparison.Ordinal)))}
+                input log:
+                  {string.Join(Environment.NewLine + "  ", inputLog.Lines())}
+                """);
+        }
+
+        await ClickAndExpectAsync(new ClickParams { Selector = Wpf + "*[aid=\"MouseTarget\"]", Mode = ActionMode.Hardware, Offset = new Point(10, 10) }, "mouse Left x1 at");
+        await ClickAndExpectAsync(new ClickParams { Selector = Wpf + "*[aid=\"MouseTarget\"]", ClickCount = 2 }, "mouse Left x2 at");
+        await ClickAndExpectAsync(new ClickParams { Selector = Wpf + "*[aid=\"MouseTarget\"]", Button = MouseButton.Right, Modifiers = ["Ctrl", "Shift"] }, "mouse Right x1 Control+Shift");
+        await ClickAndExpectAsync(new ClickParams { Selector = Wpf + "*[aid=\"MouseTarget\"]", Button = MouseButton.Middle, Modifiers = ["Alt"] }, "mouse Middle x1 Alt");
 
         AssertUndisturbed(start);
         Assert.Empty(KeyboardState.PressedKeys());
@@ -265,10 +278,10 @@ public sealed class CliHardwareInputTests : IAsyncLifetime
         return resource;
     }
 
-    private (TestAppSession App, ActionLogFile Log) LaunchWpf()
+    private (TestAppSession App, ActionLogFile Log) LaunchWpf(string extra = "")
     {
         var log = new ActionLogFile(Path.Combine(_directory, $"wpf-{Guid.NewGuid():N}.log"));
-        return (Own(TestAppSession.Launch(TestAppKind.Wpf, $"--actions --action-log \"{log.Path}\"")), log);
+        return (Own(TestAppSession.Launch(TestAppKind.Wpf, $"--actions --action-log \"{log.Path}\" {extra}")), log);
     }
 
     private (TestAppSession App, ActionLogFile Log) LaunchWinForms()

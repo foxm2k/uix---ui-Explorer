@@ -7,7 +7,8 @@ namespace Uix.TestApp.Wpf;
 /// Arguments: <c>--topmost</c>, <c>--position x,y</c> (DIP),
 /// <c>--hang-event &lt;name&gt; [--hang-ms n]</c>: every time the named event is signalled, the UI thread blocks for
 /// n ms (default 4000). Lets tests make the app "hang" without sending it any input.
-/// <c>--actions [--action-log PATH] [--delay-ms N]</c>: the action test window instead of the main window (S20).
+/// <c>--actions [--action-log PATH] [--delay-ms N] [--input-log PATH]</c>: the action test window instead of the main window (S20);
+/// <c>--input-log</c> writes the input diagnosis of <see cref="InputDiagnostics"/>.
 /// <c>--title T</c>: the window title (two live apps side by side).
 /// <c>--live</c>: a list that changes on stdin commands instead of the main window (S24, <see cref="LiveWindow"/>).
 /// <c>--software-rendering</c>: WPF renders on the CPU (pixel tests, S10). Hardware-rendered content was not on screen in
@@ -22,6 +23,7 @@ public partial class App : Application
         var actions = e.Args.Contains("--actions");
         string? actionLog = null;
         var delayMs = 1000;
+        string? inputLog = null;
         for (var i = 0; i + 1 < e.Args.Length; i++)
         {
             switch (e.Args[i])
@@ -32,10 +34,13 @@ public partial class App : Application
                 case "--delay-ms":
                     delayMs = int.Parse(e.Args[i + 1], CultureInfo.InvariantCulture);
                     break;
+                case "--input-log":
+                    inputLog = e.Args[i + 1];
+                    break;
             }
         }
 
-        Window window = actions ? new ActionsWindow(actionLog, TimeSpan.FromMilliseconds(delayMs))
+        Window window = actions ? new ActionsWindow(actionLog, TimeSpan.FromMilliseconds(delayMs), inputLog)
             : e.Args.Contains("--live") ? new LiveWindow()
             : new MainWindow();
         for (var i = 0; i < e.Args.Length; i++)

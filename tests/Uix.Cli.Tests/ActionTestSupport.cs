@@ -207,7 +207,7 @@ internal sealed class ActionLogFile(string path)
     }
 
     public Task WaitForAsync(string line, TimeSpan? timeout = null) =>
-        Wait.UntilAsync(() => Lines().Contains(line), timeout ?? TimeSpan.FromSeconds(5), $"action log line '{line}' (log: {string.Join(" | ", Lines())})");
+        Wait.UntilAsync(() => Lines().Contains(line), timeout ?? TimeSpan.FromSeconds(5), () => $"action log line '{line}' (log at the timeout: {string.Join(" | ", Lines())})");
 }
 
 /// <summary>Cursor and foreground, plus a hook-based watch for physical input that would invalidate the comparison.</summary>

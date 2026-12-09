@@ -1,3 +1,4 @@
+using System.Globalization;
 using Uix.Core.Actions;
 using Uix.Core.Drivers;
 using Uix.Platform.Windows;
@@ -363,7 +364,13 @@ public sealed class HardwareExecutor : IActionExecutor
         private async Task ClickAsync(ActionPoint point, MouseButtonKind button, int clicks, InputModifiers modifiers)
         {
             _cursor ??= Hardware.CursorPosition();
+            var sent = Environment.TickCount;
             await InjectAsync(InputBatches.Click(new ScreenPoint(point.X, point.Y), button, clicks, modifiers, Screen())).ConfigureAwait(false);
+
+            // Ticks on the GetTickCount basis, like the message time the target sees (diagnosis of lost injected input).
+            owner._log.Info(string.Create(
+                CultureInfo.InvariantCulture,
+                $"hardware click: {button} x{clicks} [{modifiers}] at {point.X},{point.Y} (target pid {_targetProcess}), batch sent at tick {sent}..{Environment.TickCount}"));
             if (!await SettleAsync(() => Hardware.CursorPosition() == point).ConfigureAwait(false))
             {
                 var landed = Hardware.CursorPosition();
@@ -516,7 +523,9 @@ public sealed class HardwareExecutor : IActionExecutor
             try
             {
                 // Injected like the click itself (not SetCursorPos), so hooks never see it as physical input.
+                var sent = Environment.TickCount;
                 await Hardware.InjectAsync([InputBatches.MoveTo(new ScreenPoint(cursor.X, cursor.Y), Screen())]).ConfigureAwait(false);
+                owner._log.Info(string.Create(CultureInfo.InvariantCulture, $"hardware action: cursor restored to {cursor.X},{cursor.Y} at tick {sent}"));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

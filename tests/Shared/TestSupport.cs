@@ -155,7 +155,11 @@ internal sealed class TestAppSession : IDisposable
 
 internal static class Wait
 {
-    public static async Task UntilAsync(Func<bool> condition, TimeSpan? timeout = null, string? because = null)
+    public static Task UntilAsync(Func<bool> condition, TimeSpan? timeout = null, string? because = null) =>
+        UntilAsync(condition, timeout, because is null ? null : () => because);
+
+    /// <param name="because">Built only at the timeout, so it can show the state at that moment (e.g. a log read after the wait).</param>
+    public static async Task UntilAsync(Func<bool> condition, TimeSpan? timeout, Func<string>? because)
     {
         var sw = Stopwatch.StartNew();
         var limit = timeout ?? TimeSpan.FromSeconds(5);
@@ -163,7 +167,7 @@ internal static class Wait
         {
             if (sw.Elapsed > limit)
             {
-                Assert.Fail($"Condition not met within {limit.TotalSeconds:0.#}s{(because is null ? "" : ": " + because)}.");
+                Assert.Fail($"Condition not met within {limit.TotalSeconds:0.#}s{(because is null ? "" : ": " + because())}.");
             }
 
             await Task.Delay(10);
