@@ -1,7 +1,7 @@
 # SPEC – Uix Phase 6 (Browser-Extension `web::` und SAP GUI Scripting `sap::`)
-Status: v0.3 · 2026-12-06 · Planung mit dem User abgestimmt (Entscheidungen E1–E12, §17), Probes P-W1…P-W5 ausgewertet
+Status: v0.4 · 2026-12-09 · Planung mit dem User abgestimmt (Entscheidungen E1–E12, §17), Probes P-W1…P-W5 ausgewertet
 (`docs/ARCHITECTURE.md` §17.1: Frame-Verknüpfung per `postMessage`, Tab-Zuordnung über Render-Widgets, AK-W4 präzisiert), S28 umgesetzt
-(ARCHITECTURE §17.2), P-S1 vor S30 · verbindlich für Phase 6, ergänzt `SPEC.md` und `docs/SPEC-PHASE2.md` …
+(ARCHITECTURE §17.2), S29a/S29b umgesetzt (§17.3/§17.4), P-S1 ausgewertet (§17.1), S30a (SAP lesend) umgesetzt (§17.5) · verbindlich für Phase 6, ergänzt `SPEC.md` und `docs/SPEC-PHASE2.md` …
 `docs/SPEC-PHASE5.md`. Bei Widerspruch gilt für Phase-6-Themen dieses Dokument; alles, was hier nicht geändert wird, gilt
 unverändert aus den anderen.
 
@@ -245,6 +245,9 @@ uix ext status    [--json]
 - Einstieg: Running Object Table (Eintrag mit Anzeigename `SAPGUI`, per Enumeration) → `GetScriptingEngine` → `GuiApplication` →
   `Connections` → `Sessions` → `GuiMainWindow`/`GuiModalWindow` → `Children`-Baum. Ob der ROT-Eintrag so gefunden wird, klärt erst eine
   SAP-Workstation (manueller Prüfplan); als dokumentierter Rückfall dient ein **installiertes** `SapROTWr.SapROTWrapper`.
+- **Testprofil** (nur Tests, S30a): Umgebungsvariable `UIX_SAP_TEST_ROT` = ROT-Name der Test-COM-App; dann gelten deren Fensterklasse
+  `UixSapTestSession` und Prozess `Uix.TestApp.Sap.exe` als SAP, die Registry-Diagnose entfällt, der Daemon loggt eine Warnung.
+  Explizit-Regel und Allowlists bleiben unverändert.
 - **Spät gebundenes `IDispatch`** über rohe Vtbl-Aufrufe (`GetIDsOfNames`/`Invoke`, `ComVariant`, DISPID-Cache pro `Type`) hinter
   `ISapGuiApi`; keine fremde SDK-Abhängigkeit.
 - **Member-Allowlist (Invariante 26):** Lesend nur Properties und Such-Methoden aus einer festen Liste (`Id`, `Type`, `TypeAsNumber`,
@@ -274,7 +277,8 @@ uix ext status    [--json]
   (`simple-container`, `scroll-container`, `custom-control`, `container-shell`, …); unbekannte `type-<TypeAsNumber>`.
 - Keys: `id` (relativ zur Sitzung, z. B. `wnd[0]/usr/txtRSYST-BNAME`), `name`, `text`, `tooltip`, `type` (roh, `GuiTextField`),
   `subtype`, `iconname`, `process`. `NodeSummary`: `aid` = `name`, `fw` = `sap`.
-- Einstiegswurzel: das Fenster-Objekt (`wnd[n]`), dessen `Handle` das andockende HWND ist (transparent in Selektoren).
+- Einstiegswurzel: das Fenster-Objekt (`wnd[n]`), dessen `Handle` das andockende HWND ist (transparent in Selektoren:
+  `window >> sap::text-field[name="…"]`, `window > sap::user-area`; `sap::main-window` selbst trifft nicht).
 - Identität: Sitzungspfad + `id` + `(Info.Program, Info.ScreenNumber)`; ein anderer Bildschirm → `ElementStale`.
 - Koordinaten: `ScreenLeft/Top/Width/Height`, kalibriert pro Fenster gegen `GetWindowRect` (wie Java/MSAA).
 - Generator: `name` (DDIC-Feldnamen) + Rolle → `id` → `text` → `tooltip` → `:nth`/Anker.
@@ -294,7 +298,7 @@ uix ext status    [--json]
 | installiert, nicht gestartet | kein `saplogon`/`saplgpad`-Prozess | `unavailable` „SAP Logon is not running“ |
 | Client-Scripting aus | `HKCU\Software\SAP\SAPGUI Front\SAP Frontend Server\Security` `UserScripting = 0` | `unavailable` mit Hinweis auf die SAP-GUI-Optionen |
 | Warnungen an | `WarnOnAttach`/`WarnOnConnection` | `ready` + Hinweis „SAP GUI asks the user on first access“ |
-| Server-Scripting aus | erst beim Anbinden: `GuiConnection.DisabledByServer` | pro Verbindung `NoForeignContent` mit Hinweis auf `sapgui/user_scripting` |
+| Server-Scripting aus | erst beim Anbinden: `GuiConnection.DisabledByServer` | pro Verbindung übersprungen: `PartialResult` mit Hinweis auf `sapgui/user_scripting` (vorhandener, nicht lesbarer Inhalt wie bei `web` §5.3; `NoForeignContent` nur ohne jeden SAP-Inhalt) |
 | Sitzung busy | `session.Busy` | `Timeout`/`PartialResult` |
 
 ### 11.8 Aktionen (S30b)

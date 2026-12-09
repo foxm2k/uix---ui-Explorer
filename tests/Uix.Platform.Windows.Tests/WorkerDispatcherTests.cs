@@ -87,6 +87,19 @@ public class WorkerDispatcherTests
     }
 
     [Fact]
+    public async Task A_timeout_thrown_by_the_work_itself_keeps_its_type_and_message_and_the_worker()
+    {
+        // Regression (S30): the dispatcher replaced it with its own "call timed out", hiding SAP's "session busy".
+        using var dispatcher = new WorkerDispatcher<FakeContext>(() => new FakeContext(), "worker", ApartmentState.MTA, Fast);
+        var thrown = await Assert.ThrowsAsync<BusyTimeoutException>(() => dispatcher.InvokeAsync<int>(_ => throw new BusyTimeoutException("busy")));
+        Assert.Equal("busy", thrown.Message);
+        Assert.Equal(0, dispatcher.AbandonedWorkers);
+        Assert.Equal(1, await dispatcher.InvokeAsync(_ => 1));
+    }
+
+    private sealed class BusyTimeoutException(string message) : TimeoutException(message);
+
+    [Fact]
     public async Task Hung_call_times_out_abandons_the_worker_and_the_next_call_succeeds()
     {
         using var release = new ManualResetEventSlim();

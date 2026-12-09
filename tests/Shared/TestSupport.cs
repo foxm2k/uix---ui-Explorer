@@ -31,6 +31,8 @@ internal static class RepoPaths
 
     public static string TestAppMsaaExe => Path.Combine(Root, "artifacts", "bin", "Uix.TestApp.Msaa", Pivot, "Uix.TestApp.Msaa.exe");
 
+    public static string TestAppSapExe => Path.Combine(Root, "artifacts", "bin", "Uix.TestApp.Sap", Pivot, "Uix.TestApp.Sap.exe");
+
     private static string FindRoot()
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)

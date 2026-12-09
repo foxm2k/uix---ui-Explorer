@@ -10,6 +10,7 @@ using Uix.Driver.Msaa;
 using Uix.Driver.Msaa.Actions;
 using Uix.Driver.Ocr;
 using Uix.Driver.Ocr.Actions;
+using Uix.Driver.Sap;
 using Uix.Driver.Uia;
 using Uix.Driver.Web;
 using Uix.Driver.Web.Actions;
@@ -32,6 +33,10 @@ namespace Uix.Daemon;
 /// Settings of the browser-extension driver (S28); <c>null</c> = <c>drivers.web</c> of <c>%LOCALAPPDATA%\Uix\config.json</c>. Its
 /// bridge pipe is <c>&lt;pipe&gt;.web</c>.
 /// </param>
+/// <param name="SapOptions">
+/// SAP GUI Scripting driver settings (S30); <c>null</c> = <c>drivers.sap</c> of <c>%LOCALAPPDATA%\Uix\config.json</c> plus the test profile
+/// of <c>UIX_SAP_TEST_ROT</c>.
+/// </param>
 /// <param name="Actions">Action policy (SPEC-PHASE4 §3.2); <c>null</c> = read-only.</param>
 /// <param name="ShutdownRunning">
 /// <c>--replace</c>: asks a daemon already running on this pipe to shut down (<c>system.shutdown</c>); the host then waits up to 5 s
@@ -45,7 +50,8 @@ public sealed record DaemonHostOptions(
     ActionPolicy? Actions = null,
     OcrOptions? OcrOptions = null,
     Func<CancellationToken, Task>? ShutdownRunning = null,
-    WebOptions? WebOptions = null);
+    WebOptions? WebOptions = null,
+    SapOptions? SapOptions = null);
 
 /// <summary>Composes the real Windows daemon (UIA driver, hooks, overlay) and runs it until cancelled or shut down.</summary>
 public static class DaemonHost
@@ -197,6 +203,15 @@ public static class DaemonHost
         }
 
         await using var web = new WebDriver(webOptions, log: message => log.Info(message));
+
+        // S30: SAP GUI Scripting, used only explicitly (sap::); claims and status without COM (invariant 26). No lane until first use.
+        var sapOptions = options.SapOptions ?? SapOptions.Load();
+        foreach (var warning in sapOptions.Warnings)
+        {
+            log.Warn($"sap: {warning}");
+        }
+
+        using var sap = new SapDriver(sapOptions);
         var registry = new ElementRegistry();
 
         // S20: executors exist only with --allow-actions (the factory is called only then, invariant 8); the flash overlay is lazy.
@@ -205,7 +220,7 @@ public static class DaemonHost
         var serverOptions = new DaemonServerOptions(pipeName, ServerVersion, CapabilitiesFor(options.Automation));
         await using var server = new DaemonServer(
             serverOptions, new WindowsPickerPlatform(ui, overlay),
-            new UiaElementService(driver, registry, foreign: [new CdpInspectionDriver(cdp), new MsaaInspectionDriver(msaa), new JavaInspectionDriver(java), new OcrInspectionDriver(ocr), new WebInspectionDriver(web)], log: log), log,
+            new UiaElementService(driver, registry, foreign: [new CdpInspectionDriver(cdp), new MsaaInspectionDriver(msaa), new JavaInspectionDriver(java), new OcrInspectionDriver(ocr), new WebInspectionDriver(web), new SapInspectionDriver(sap)], log: log), log,
             new WindowsHighlightPlatform(highlightPool), new WindowsScreenCapturePlatform(),
             new ActionComposition(
                 policy, new WindowsActionPlatform(),
@@ -227,6 +242,7 @@ public static class DaemonHost
         _ = Task.Run(() => log.Info($"cdp driver: {(cdp.Availability.IsReady ? "ready – " : "")}{cdp.StatusDetail}"), CancellationToken.None);
         _ = Task.Run(() => log.Info($"msaa driver: {msaa.StatusDetail}"), CancellationToken.None);
         _ = Task.Run(() => log.Info($"java driver: {java.StatusDetail}"), CancellationToken.None);
+        _ = Task.Run(() => log.Info($"sap driver: {sap.StatusDetail}"), CancellationToken.None);
         _ = Task.Run(
             async () =>
             {

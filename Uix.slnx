@@ -8,6 +8,7 @@
     <Project Path="src/Uix.Driver.Web/Uix.Driver.Web.csproj" />
     <Project Path="src/Uix.Driver.Java/Uix.Driver.Java.csproj" />
     <Project Path="src/Uix.Driver.Msaa/Uix.Driver.Msaa.csproj" />
+    <Project Path="src/Uix.Driver.Sap/Uix.Driver.Sap.csproj" />
     <Project Path="src/Uix.Driver.Ocr/Uix.Driver.Ocr.csproj" />
     <Project Path="src/Uix.Driver.Uia/Uix.Driver.Uia.csproj" />
     <Project Path="src/Uix.Inspector/Uix.Inspector.csproj" />
@@ -24,6 +25,7 @@
     <Project Path="tests/Uix.Driver.Web.Tests/Uix.Driver.Web.Tests.csproj" />
     <Project Path="tests/Uix.Driver.Java.Tests/Uix.Driver.Java.Tests.csproj" />
     <Project Path="tests/Uix.Driver.Msaa.Tests/Uix.Driver.Msaa.Tests.csproj" />
+    <Project Path="tests/Uix.Driver.Sap.Tests/Uix.Driver.Sap.Tests.csproj" />
     <Project Path="tests/Uix.Driver.Ocr.Tests/Uix.Driver.Ocr.Tests.csproj" />
     <Project Path="tests/Uix.Driver.Uia.Tests/Uix.Driver.Uia.Tests.csproj" />
     <Project Path="tests/Uix.Inspector.Tests/Uix.Inspector.Tests.csproj" />
@@ -35,6 +37,7 @@
   </Folder>
   <Folder Name="/tests/TestApps/">
     <Project Path="tests/TestApps/Uix.TestApp.Msaa/Uix.TestApp.Msaa.csproj" />
+    <Project Path="tests/TestApps/Uix.TestApp.Sap/Uix.TestApp.Sap.csproj" />
     <Project Path="tests/TestApps/Uix.TestApp.WinForms/Uix.TestApp.WinForms.csproj" />
     <Project Path="tests/TestApps/Uix.TestApp.Wpf/Uix.TestApp.Wpf.csproj" />
   </Folder>

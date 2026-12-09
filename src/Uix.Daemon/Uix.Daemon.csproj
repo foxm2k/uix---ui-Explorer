@@ -13,6 +13,7 @@
     <ProjectReference Include="..\Uix.Driver.Java\Uix.Driver.Java.csproj" />
     <ProjectReference Include="..\Uix.Driver.Ocr\Uix.Driver.Ocr.csproj" />
     <ProjectReference Include="..\Uix.Driver.Web\Uix.Driver.Web.csproj" />
+    <ProjectReference Include="..\Uix.Driver.Sap\Uix.Driver.Sap.csproj" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Uix.Daemon.Tests" />
@@ -21,5 +22,6 @@
     <InternalsVisibleTo Include="Uix.Driver.Java.Tests" />
     <InternalsVisibleTo Include="Uix.Driver.Ocr.Tests" />
     <InternalsVisibleTo Include="Uix.Driver.Web.Tests" />
+    <InternalsVisibleTo Include="Uix.Driver.Sap.Tests" />
   </ItemGroup>
 </Project>

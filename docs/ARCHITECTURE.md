@@ -578,7 +578,8 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S28 Browser-Extension lesend (Phase 6)** | `Uix.NativeHost` (+ `uix native-host`), `uix ext install/uninstall/status` (HKCU, App-Hive-Tests), Bridge-DTOs + `SchemaExport`, MV3-Extension `src/browser-extension` (Service Worker, Content-Scripts, Shadow-DOM, Frames/OOPIF, Popup, Test-Build), `Uix.Driver.Web` + Web-Bridge + Claims/Stitching, Koordinaten, `driverStatus`; Probes P-W1…P-W5 vorab | Host-Fuzzing, App-Hive, Vitest, Playwright-Chromium mit Test-Bridge gegen die Web-TestApp, CDP/UIA als Vergleich; AK-W1…W5 |
 | ✅ | **S29a `web::`-Aktionen** | `dom.state` + `act.*` in der Extension (Gate `daemon.hello.actions`, Frame-Prüfung per `webNavigation`, Einmal-Token-Handshake), `WebActionableDriver`/`WebActionExecutor`, `web` in `ActionPolicy.techs` mit Pflicht-`allowedOrigins` (Top-Level + Frame), `SyntheticEvents`, `sendKeys` nur Hardware | Fake-Extension (Read-only-Beweis, Origins, TOCTOU, Fehlerabbildung), Vitest (Handshake-Spoofing, Gate), Playwright-Chromium und Edge **ohne** Debug-Port mit Test-Bridge gegen `actions.html`; AK-W6 (Hardware-`sendKeys` als `Category=Input` offen) |
 | ✅ | **S29b `web::`-Integration** | Snapshot/Set-of-Mark (`WebDriver.GetSnapshotAsync`, nie Werte, Shadow-Inhalt auch für CDP), Recorder (`web::`-Selektor, Geheimfeld-Prüfung über `web`), Inspector (Badge, Hinweise, `SyntheticEvents`), Popup-Status (`host.daemonClosed`), CLI (`--pipe` für validate/generate, Techs in `uix status`), Python, MCP-Baseline | Fake-Extension (`WebSnapshotDaemonTests`, `WebRecorderDaemonTests`), Vitest, Edge **ohne** Debug-Port mit `uix.exe`/Python/`uix mcp` (`WebSnapshotDesktopTests`); AK-W7 |
-| ⬜ | **S30 SAP GUI Scripting** (ggf. S30a/S30b) | `Uix.Driver.Sap` (`ISapGuiApi`, rohes `IDispatch`, ROT, STA-Lane), Vokabular, Grids, Generator, Diagnosen, Aktionen hinter dem Guard (`guarded`, OK-Code-Flag); `Uix.TestApp.SapFake`; Probe P-S1 vorab | `FakeSapGuiApi`, Test-COM-App über die ROT, manueller Prüfplan; AK-S1…S5 |
+| ✅ | **S30a SAP lesend** | `Uix.Driver.Sap` (`ISapGuiApi` mit rohem `IDispatch` und DISPID-Cache, ROT, `WorkerPool<SapContext>` mit STA-Lane pro SAP-Prozess, `WM_NULL` + `Busy` vor jedem Aufruf), Lese-Allowlist + Verbotsliste, Vokabular, Identität mit Bildschirm, Tabellen/Grids ohne Scrollen, Passwort nie gelesen, Generator, Snapshot, Diagnosen ohne COM; `SapInspectionDriver` (Claim `supplement` ohne Stitching), Inspector-Badge/-Hinweis; Test-COM-App `Uix.TestApp.Sap`; Probe P-S1 vorab | `FakeSapGuiApi` (Zähler: 0 COM-Aufrufe ohne `sap::`), Router-Tests, Test-COM-App über die ROT (prozessübergreifend, Hänger, Busy, Kalibrierung), `uix.exe` mit `UIX_SAP_TEST_ROT`; AK-S1…S3 |
+| ⬜ | **S30b SAP-Aktionen & Abschluss** | Aktionen hinter dem Guard (`sap` in `ActionPolicy.techs`, `guarded` `saplogon.exe`/`saplgpad.exe`, `actions.sap.allowOkCode`, `ActionDenied okCodeNotAllowed`), `SapActionGrant`, 1 s → `dispatched` + `TargetBusy`, Passwort-Redaction; Python/MCP-Prüfung, manueller Prüfplan, Phase-6-Abschluss | `FakeSapGuiApi`, Test-COM-App mit Action-Log; AK-S4, AK-S5 |
 
 ### Plan Phase 2 (Stand 2026-11-29)
 - **Was:** `docs/SPEC-PHASE2.md` (verbindlich). Reihenfolge S10 → S11 → S12a → S12b → S13; das Python-Paket kommt zuletzt, damit die
@@ -620,6 +621,28 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   unverändert. Registry nur über `uix ext install` (HKCU), Tests im App-Hive (`RegLoadAppKey`), echte HKCU-Schreibvorgänge nur opt-in
   (`UIX_TEST_REGISTRY=1`). Test-Browser ist Playwright-Chromium (Skip ohne). Neue Dev-Abhängigkeit nur `@types/chrome` (MIT). SAP
   clean-room ohne SAP-Binaries, nur explizit, `guarded`.
+
+### Übergabe (Stand nach S30a · 2026-12-09)
+- **Stand:** Phase 6 läuft. P-S1 ist ausgewertet (§17.1, Strategie hält) und S30a (SAP GUI Scripting `sap::` lesend; AK-S1…S3) ist
+  umgesetzt – Details, Entscheidungen und Tests in §17.5. Client-Protokoll unverändert (`protocolVersion` 1, Tech `sap` nur als neuer
+  Wert in `drivers`/`driverStatus`/`tech`); MCP unverändert (`*.phase5.json`).
+- **Tests:** Build 0 Warnungen, `SchemaExport --check` aktuell, Inspector-Web lint/Vitest 332/Build; Unit/Contract seriell 1797 grün
+  (1 Skip = Registry-Opt-in; parallel scheitert gelegentlich der Zeitbudget-Test `SetOfMarkRendererTests…few_milliseconds`, seriell
+  grün); Desktop/CLI seriell ohne `UIX_TEST_INPUT`/`UIX_TEST_REGISTRY`: 360 (353 grün, 6 Skips = Hardware-Input/AK-R1 live, 1 rot =
+  das bekannte `CliSnapshotDesktopTests.NFR_snapshot…`, siehe S29b).
+- **Wichtige Entscheidungen:** Lese-Allowlist und Verbotsliste in `SapMembers`, Zugriff nur über `SapCall` (Aktionen nur mit
+  `SapActionGrant`, in S30a ungenutzt). `WM_NULL` vor jeder Lane, `Busy` vor jedem Sitzungszugriff. Fenster-Objekte sind
+  transparente Einstiegswurzeln. `DisabledByServer` → `PartialResult` (wie `web` §5.3; SPEC §11.7 angeglichen – vorher stand dort
+  `NoForeignContent`). Testprofil `UIX_SAP_TEST_ROT` statt Registry. Fix im `WorkerDispatcher`: selbst geworfene
+  `TimeoutException`s behalten Typ und Meldung.
+- **Nächster Schritt S30b (SPEC-PHASE6 §11.8, Invariante 26):** `sap` in `ActionPolicy.KnownTechs`, `saplogon.exe`/`saplgpad.exe`
+  `guarded`, Policy `actions.sap.allowOkCode` + `ActionDenied okCodeNotAllowed` (Invariante 11: DTO → `SchemaExport` → `SPEC.md`-
+  Tabelle → Contract-Snapshots), `SapActionableDriver`/`SapActionExecutor` über `WorkerPool.InvokeActionAsync` mit `SapActionGrant`
+  (`press`, `Text`, `Selected`, `Key`, `Select`, `SetFocus`, `SetCurrentCell`/`SelectedRows`, `SendVKey` nur benannte Tasten), 1 s →
+  `dispatched` + `TargetBusy` (die Test-COM-App hat `btnUIX-SLOW`/`--slow-ms`, das Modell sollte dabei `Busy` setzen), Passwort nur mit
+  `sensitiveInput: allow` und redigiert; Recorder-Einstufung für `sap`; Python/MCP-Checks; Prüfplan S30b; Abschluss-Review Phase 6.
+- **Offen:** wie nach S29b (manueller Endtest Phase 1–6 inkl. S30a-01…13, `Category=Input`-E2E für `web::`, Ursache des Exit-Hängers
+  von Testprozessen), S30b, S31.
 
 ### Übergabe (Stand nach S29b · 2026-12-08)
 - **Stand:** Phase 6 läuft. S28, S29a und S29b (`web::`-Integration in Snapshot, Set-of-Mark, Recorder, Inspector, Popup, CLI, Python,
@@ -2641,6 +2664,30 @@ Tab-Zuordnung), AK-W4 präzisiert.
   lösen aber Default-Aktionen aus (Label-Klick schaltet die Checkbox mit einem `change` `isTrusted: true`, Link-Klick navigiert zum
   Anker, Klick im geschlossenen Shadow-DOM kommt an); `focus()` feuert ohne Fensterfokus kein `focus`-Event. `select`: `selected` +
   `input`/`change` (synthetisch). → Plan E6 bestätigt (`insertText` zuerst, Fallback nativer Setter, Warnung `SyntheticEvents`).
+- **P-S1 SAP-COM-Modell** (2026-12-08, ohne SAP GUI; Wegwerf-Exe im Scratchpad: Server-Modus mit `[GeneratedComClass]`-Objekt, das
+  `IDispatch` selbst implementiert (`GetIDsOfNames`/`Invoke` per Namenstabelle), auf einem STA mit Message-Loop und eigenem Fenster, im
+  ROT unter einem Test-Namen registriert, **ohne Registry**; Client mit drei STA-Lanes und rohen Vtbl-Aufrufen, ROT per
+  `GetRunningObjectTable` → `EnumRunning` → `IMoniker::GetDisplayName` → `GetObject` → `QueryInterface(IDispatch)`): Die Strategie
+  hält, nichts kippt.
+  - **ROT ohne Registry:** prozessübergreifend sichtbar (gleicher Benutzer, gleiche IL); Anzeigename einer File-Moniker = Name, einer
+    Item-Moniker = `!Name` → der Treiber vergleicht ohne führendes `!`, ohne Groß-/Kleinschreibung. Der Standard-Proxy für
+    `IDispatch` (oleaut32) marshalt auch die CCW eines `[GeneratedComClass]`-Objekts. **Ein schwach registrierter Eintrag
+    (`Register` ohne `ROTFLAGS_REGISTRATIONKEEPSALIVE`) verschwindet, sobald der letzte Client seinen Proxy freigibt** (danach ist die
+    ROT leer) → die Test-COM-App registriert mit `KEEPSALIVE`; SAP GUI selbst ist Sache des manuellen Prüfplans.
+  - **Rohes `IDispatch`:** `GetIDsOfNames` + `Invoke` (`DISPATCH_PROPERTYGET`, Ergebnis `VT_BSTR`/`VT_I4`/`VT_BOOL`/`VT_DISPATCH`),
+    `DISPATCH_PROPERTYPUT` mit benanntem Argument `DISPID_PROPERTYPUT` (-3), Methoden mit `VT_I4`-Argumenten (umgekehrte Reihenfolge in
+    `rgvarg`). Unbekannter Name → `DISP_E_UNKNOWNNAME` (0x80020006). Kosten prozessübergreifend: ~0,14 ms pro Paar
+    `GetIDsOfNames`+`Invoke`, ~0,07 ms pro `Invoke` mit gecachter DISPID → DISPID-Cache lohnt sich (halbiert die Roundtrips).
+  - **Hänger:** Blockiert das Server-STA (Methode, die 3 s schläft), antwortet sein Fenster nicht auf `WM_NULL`
+    (`SendMessageTimeout` `SMTO_ABORTIFHUNG`, 250 ms → „not responding“ nach ~260 ms). **Auch das ROT-`GetObject`/`QueryInterface`
+    blockiert** (das Entpacken des Proxys ruft in den Server-Apartment) → die Suche nach dem Eintrag läuft auf der Lane unter dem
+    Watchdog, vorher `WM_NULL` auf ein Fenster des Prozesses. Ein Aufruf hinter dem Hänger kehrt erst zurück, wenn der Server wieder
+    frei ist (kein COM-Timeout ohne `IMessageFilter`); der Watchdog gibt den Worker auf (1 s), andere STA-Lanes antworten sofort.
+  - **Freigabe und Ende:** `Release` auf dem besitzenden STA kehrt sofort zurück, auch für den Proxy eines beendeten Servers. Nach dem
+    Server-Ende liefert jeder Aufruf `RPC_S_SERVER_UNAVAILABLE` (0x800706BA) → `ElementStale`; der ROT-Eintrag ist weg.
+  - **Folgen für S30:** `WorkerPool<SapContext>` mit STA-Lanes wie MSAA; ROT-Suche pro Lane (Proxys gehören dem STA, das sie
+    entpackt hat), gefiltert auf die Fenster-PID der Lane; DISPID-Cache pro `(Type, Member)`; Fehlerabbildung wie
+    `MsaaErrors` plus `DISP_E_*`.
 
 ### 17.2 Umsetzung S28 (Browser-Extension lesend, Treiber `web::`)
 - **Projekte:** `Uix.Protocol/Bridge` (`BridgeDtos`, `BridgeInfo`: `bridgeVersion` 1, Methoden, Fehlercodes -32100…-32105, Pipe-Name
@@ -2833,3 +2880,63 @@ Tab-Zuordnung), AK-W4 präzisiert.
   Properties noch in der Raw-Ansicht – per Mutation am Content-Script geprüft) im privaten
   Edge **ohne** Debug-Port mit echter `uix.exe` (`--pipe`), Python-Client (`UIX_PIPE`) und `uix mcp --pipe`. Die Marken-Prüfung
   überspringt sich, wenn ein anderes Fenster den Test-Browser verdeckt (Marken gibt es nur für sichtbare Elemente).
+
+### 17.5 Umsetzung S30a (SAP GUI Scripting `sap::` lesend)
+- **Projekt `Uix.Driver.Sap`** (nur `Uix.Core`, `Uix.Platform.Windows`, CsWin32; keine SAP-Binaries, keine Typelib, kein Interop-Assembly):
+  `Com/ISapGuiApi` (ROT-Suche, `Get`/`Invoke`/`Put`/`Release` auf undurchsichtigen `SapRef`s, `SapValue`), `Com/NativeSapGuiApi`
+  (rohe Vtbl-Aufrufe `IDispatch::GetIDsOfNames`/`Invoke`, DISPID-Cache pro `(Type, Member)`, `ComVariant`, ROT per
+  `EnumRunning` + Anzeigename ohne führendes `!`, ohne Groß-/Kleinschreibung), `Com/SapMembers` (Lese-Allowlist `Read`, Aktions-Katalog
+  `Action` für S30b, Verbotsliste `Forbidden` nach SPEC-PHASE6 §11.1 plus `UnlockSessionUI` und `Record*`). `SapCall` ist der einzige
+  Weg zu `ISapGuiApi`: lesend nur Member aus `Read`, `Act`/`Put` nur mit einem gültigen `SapActionGrant` (interner Konstruktor, in S30a
+  ungenutzt) und Membern aus `Action`; jede COM-Referenz eines Aufrufs wird am Ende auf der Lane freigegeben (außer `Keep`).
+- **Threading:** `WorkerPool<SapContext>` mit einer STA-Lane pro SAP-Prozess (max. 8, ≤ 2 hängende Worker, Idle-Cleanup 60 s), der
+  `SapContext` initialisiert COM auf dem Worker, cacht die Scripting-Engine der Lane und gibt sie im `Dispose` auf demselben Thread frei
+  (`SapDiagnostics.WrongThread` zählt Verstöße, Tests verlangen 0). Vor jedem Lane-Aufruf `WM_NULL` an die Fenster (250 ms; „does not
+  respond“ → `Timeout`/übersprungen **ohne** COM-Aufruf), in der Lane `session.Busy` (busy → `SapBusyException`, eine
+  `TimeoutException`, bzw. in Suchen übersprungen mit „SAP session N of connection X busy (server round trip)“). Watchdog 5 s (Suchen 15 s,
+  Hit-Test 1 s). **Fix im `WorkerDispatcher`:** Eine `TimeoutException`, die die Arbeit selbst wirft, kam bisher als generischer
+  „UI Automation call timed out“ an – jetzt nur noch, wenn wirklich die Wartezeit ablief (Regressionstest in `WorkerDispatcherTests`).
+- **Einstieg:** ROT-Eintrag (`SAPGUI`; Testprofil: eigener Name) → `GetScriptingEngine` → Verbindungen → Sitzungen → Fenster. Die
+  Sitzung wird der Lane über das `Handle` ihrer Fenster zugeordnet (PID des HWND); eine einzige Engine mit unbekanntem Besitzer wird
+  akzeptiert. Verbindungen mit `DisabledByServer` werden übersprungen (`PartialResult` mit Hinweis auf `sapgui/user_scripting`: vorhandener,
+  aber nicht lesbarer Inhalt zählt wie bei `web` als Einstiegswurzel, `NoForeignContent` nur ohne jeden SAP-Inhalt). **Grenze:** Die erste ROT-Suche einer Lane entpackt jeden SAP-Eintrag der ROT und kann
+  dabei an einem anderen, hängenden SAP-Prozess bis zum Watchdog warten; danach ist die Engine pro Lane gecacht (Desktop-Test wärmt beide
+  Lanes vor dem Hänger an). Mit genau einem SAP-Prozess (Normalfall) tritt das nicht auf.
+- **Vokabular/Identität (`SapVocabulary`, `SapNode`, `SapHandle`):** Rollen nach §11.4 (Shells über `SubType`, unbekannt `type-N`,
+  virtuell `row`/`cell`), Keys `id`, `name`, `text`, `tooltip`, `type`, `subtype`, `iconname`, `process` plus `row`/`column`;
+  Generator-Profil `name` → `id` → `text` → `tooltip` (→ `row`/`column`). `SapHandle` ist reine Daten (nichts freizugeben):
+  `p{pid}{Sitzungspfad}/{id}@{Program}/{Screen}[#r…]`, das HWND gehört nicht zur Identität. Jeder Zugriff prüft `Program`/`ScreenNumber`
+  der Sitzung: anderer Bildschirm → `ElementStale`. Fenster-Objekte (`wnd[n]`) sind Einstiegswurzeln und in Selektoren transparent
+  (`pane[…] > sap::user-area`, `window >> sap::text-field[name="…"]`; `sap::main-window` selbst trifft nicht).
+- **Koordinaten:** `ScreenLeft/Top/Width/Height` pro Fenster gegen `GetWindowRect` kalibriert (Skalierung physisch/SAP, innerhalb 2 %
+  auf 1 gerundet); gilt in Hit-Test, Rechtecken und Snapshot.
+- **Tabellen/Grids:** `grid-view` über `FirstVisibleRow`/`VisibleRowCount`/`ColumnOrder`/`GetCellValue`, `table-control` über
+  `VerticalScrollbar.Position`, `Columns`, `GetCell`; nur sichtbare bzw. geladene Zeilen (≤ 1000), nie Scrollen. Zielt ein Selektor auf
+  `row`/`cell`/`*`, nennt ein Hinweis die nicht geladenen Zeilen.
+- **Sensible Felder:** `GuiPasswordField` – `Text` wird nie gelesen (weder `Describe` noch Properties – dort „(hidden: password
+  field)“ – noch Snapshot); die Test-COM-App und `FakeSapGuiApi` melden jeden Lesezugriff als Verstoß.
+- **Diagnosen (`SapEnvironment`, ohne COM, 2 s gecacht):** ProgIDs/App Paths, Prozessliste `saplogon.exe`/`saplgpad.exe`, nur lesend
+  `HKCU`/`HKLM` `Software\SAP\SAPGUI Front\SAP Frontend Server\Security` (`UserScripting`, `WarnOnAttach`, `WarnOnConnection`); Texte
+  wie §11.7. `drivers.sap.enabled` in `config.json` (andere Keys → Warnung).
+- **Testprofil `UIX_SAP_TEST_ROT`** (nur für Tests): ROT-Name = Wert, Fensterklasse `UixSapTestSession`, Prozess `Uix.TestApp.Sap.exe`,
+  keine Registry-Prüfung; der Daemon loggt das als Warnung. Es ändert nur, **welches** Programm als SAP gilt, nichts an der
+  Explizit-Regel oder der Allowlist.
+- **Daemon:** `SapInspectionDriver` (Claim `supplement` **ohne** Stitching über Klasse + Image, `CanClaimPrimary = false`,
+  `aid` = `name`, `class` = Scripting-Typ, `fw` = `sap`; Snapshot aus einem Lane-Aufruf, Werte nur für Feldrollen/Zellen, nie für
+  Passwörter), `DaemonHostOptions.SapOptions`, Startzeile `sap driver: …`. Die Lane entsteht erst beim ersten expliziten Gebrauch
+  (`SapDriver.PoolCreated`).
+- **Inspector:** `sap` in `KNOWN_TECHS` (Badge hell/dunkel), `driverHint` (nicht bereit → Scripting in SAP GUI und Server; bereit →
+  „nur auf Anfrage, SAP GUI kann nachfragen“); „Inspect with sap“ und die Treiberwahl kommen generisch aus `alternateTechs`/`driverStatus`.
+  CLI/Python/MCP brauchten keine Änderung (Treiberliste generisch; MCP byte-gleich zu `*.phase5.json`).
+- **Test-COM-App `tests/TestApps/Uix.TestApp.Sap`:** randloses Fenster (UIA: `pane`) der Klasse `UixSapTestSession`, das das gemeinsame
+  Modell `tests/Shared/Sap/SapFakeModel.cs` über ein eigenes `IDispatch` (`[GeneratedComClass]`) anbietet und unter einem Test-Namen mit
+  `ROTFLAGS_REGISTRATIONKEEPSALIVE` in die ROT stellt (keine Registry). stdin: `hang <ms>` (kernel32-`Sleep`: das CLR-`Thread.Sleep`
+  pumpt COM auf einem STA und hängt nicht), `busy on|off`, `screen 100|200`, `modal open|close`, `server-disable on|off`, `rect <id>`,
+  `calls`, `violations`, `exit`; `--coords-scale` für die Kalibrierung, `--slow-ms`/`--action-log` für S30b. Helfer `SapTestApp`.
+- **Tests:** `SapDriverTests` (29, `FakeSapGuiApi`: Vokabular, Identität/Stale, Grids, Passwort, Busy, Hänger ohne COM, Watchdog,
+  modale Fenster, Hit-Test, Generator eindeutig für alle benannten Komponenten, Freigaben), `SapContractTests` (13: 0 COM-Aufrufe ohne
+  `sap::`, Statustabelle, Allowlists ∩ Verbotsliste = ∅, Quelltext-Scan auf verbotene Member-Literale), `SapRoutingTests` (3, echter
+  Router: Hover/Baum/UIA-Selektor/UIA-Snapshot ohne COM, `alternateTechs`, Pfad, Snapshot ohne Passwort), `SapAppDesktopTests` (8,
+  prozessübergreifend: ROT + STA-Lane, Kalibrierung 1,5, Hit-Test p95 ≤ 100 ms, Hänger isoliert, Busy, modales Fenster, Bildschirmwechsel,
+  beendete App, keine Registry-Änderung), `CliSapDesktopTests` (3, echte `uix.exe daemon --pipe` mit Testprofil: `status`, `validate`,
+  `generate`, `snapshot`, strikter Hit-Test, Passwort in keiner Ausgabe), `WorkerDispatcherTests` (Fix oben), Vitest (Badge/Hinweise).

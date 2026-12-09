@@ -1,0 +1,20 @@
+// SAP GUI Scripting client (S30): the Running Object Table and late-bound IDispatch as raw COM (no runtime marshaling); every
+// pointer is released explicitly on the STA lane that owns it (CLAUDE.md invariants 15, 26)
+GetRunningObjectTable
+CreateBindCtx
+IRunningObjectTable
+IEnumMoniker
+IMoniker
+IBindCtx
+IDispatch
+IUnknown
+VariantClear
+SysAllocString
+SysFreeString
+CoTaskMemFree
+CoInitializeEx
+CoUninitialize
+COINIT
+DISPATCH_FLAGS
+EXCEPINFO
+

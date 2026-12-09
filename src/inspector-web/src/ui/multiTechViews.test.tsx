@@ -172,3 +172,26 @@ describe('browser extension web:: (S29b)', () => {
     expect(html).toMatch(/<option value="web"[^>]*>web<\/option>/);
   });
 });
+
+describe('SAP GUI Scripting sap:: (S30)', () => {
+  it('describes the sap driver, hints at scripting while unavailable and at the SAP GUI prompt while ready', () => {
+    const off = renderToStaticMarkup(<DriverStatusList statuses={[{ tech: 'sap', state: 'unavailable', detail: 'SAP Logon is not running' }]} />);
+    expect(off).toContain('sap – unavailable</li>');
+    expect(off).toContain('sap: SAP Logon is not running Enable scripting in the SAP GUI options');
+    expect(off).toContain('sapgui/user_scripting');
+
+    const ready = renderToStaticMarkup(<DriverStatusList statuses={[{ tech: 'sap', state: 'ready', detail: 'SAP GUI scripting: 1 SAP process(es)' }]} />);
+    expect(ready).toMatch(/<li class="chip"[^>]*>sap<\/li>/);
+    expect(ready).toContain('title="SAP GUI Scripting: SAP GUI for Windows screens, only on request');
+    expect(ready).toContain('sap: Used only on request');
+    expect(ready).not.toContain('Enable scripting');
+
+    const disabled = renderToStaticMarkup(<DriverStatusList statuses={[{ tech: 'sap', state: 'disabled', detail: 'disabled in config.json' }]} />);
+    expect(disabled).not.toContain('Used only on request');
+  });
+
+  it('shows the sap badge with its own colour class and as alternate tech', () => {
+    expect(renderToStaticMarkup(<TechBadge tech="sap" />)).toMatch(/<span class="tech-badge tech-sap" title="SAP GUI Scripting[^"]*" role="img" aria-label="sap">sap<\/span>/);
+    expect(renderToStaticMarkup(<TechBadge tech="sap" alternate />)).toContain('title="Also readable with sap: use “Inspect with sap”');
+  });
+});

@@ -109,8 +109,9 @@ public sealed class WorkerDispatcher<TContext> : IDisposable
         {
             return await item.Completion.WaitAsync(timeout ?? _options.DefaultTimeout, cancellationToken).ConfigureAwait(false);
         }
-        catch (TimeoutException)
+        catch (TimeoutException) when (!item.Completion.IsFaulted)
         {
+            // Only the wait timed out; a TimeoutException the work threw itself (e.g. "session busy") propagates unchanged.
             if (item.TryClaim())
             {
                 // Never started (queued behind something slow): drop it. If the call it waited for is itself over the

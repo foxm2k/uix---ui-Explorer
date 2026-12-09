@@ -984,3 +984,42 @@ Vorbereitung wie S28/S29a (Extension aus `artifacts\browser-extension\prod` in E
   „Test action“ → Dry run und Execute (Warnung `SyntheticEvents`)
 - [ ] S29b-05 **Recorder:** im Inspector aufnehmen, in `actions.html` auf „Go“ klicken und in das Namensfeld tippen → Schritte mit
   `web::…[attr.id="go"]` bzw. Text; Tippen in das Passwort- und OTP-Feld → redigiert (`sensitive`)
+
+## S30a – SAP GUI Scripting `sap::` lesend (Phase 6)
+Automatisiert abgedeckt (kein SAP GUI auf dem Entwicklungsrechner):
+- `FakeSapGuiApi` (`SapDriverTests`, `SapContractTests`, `SapRoutingTests`): Vokabular, Identität mit Bildschirm (`ElementStale`),
+  Grids/Table-Controls ohne Scrollen, Passwortfeld nie gelesen, Busy/Hänger/Watchdog, `DisabledByServer`, Diagnosen, Allowlist und
+  Verbotsliste (auch per Quelltext-Scan), **0 COM-Aufrufe** ohne `sap::`/`tech: "sap"` (Hover, Baum, UIA-Selektor, UIA-Snapshot).
+- Test-COM-App über die ROT (`SapAppDesktopTests`, `CliSapDesktopTests`): prozessübergreifend, STA-Lane, Kalibrierung, Hänger nur für
+  den hängenden Prozess, Busy, modales Fenster, Bildschirmwechsel, `uix status/validate/generate/snapshot --pipe`, strikter Hit-Test.
+
+**Prüfplan SAP-Workstation** (SAP GUI for Windows ≥ 7.60, Testsystem/-mandant, Benutzer **ohne** produktive Berechtigungen; nur lesend,
+keine Transaktion per Uix starten). Vorher: `uix stop`, damit der Daemon die aktuelle Konfiguration liest.
+- [ ] S30a-01 **Status ohne SAP Logon:** SAP Logon beenden → `uix status` zeigt `sap: unavailable – SAP Logon is not running`; ohne
+  SAP-GUI-Installation „SAP GUI for Windows is not installed“
+- [ ] S30a-02 **Client-Scripting aus:** SAP-GUI-Optionen → Barrierefreiheit & Scripting → Scripting „Skripting aktivieren“ aus, SAP Logon
+  starten → `sap: unavailable – SAP GUI scripting is disabled on this client (…)`; wieder einschalten → `ready`
+- [ ] S30a-03 **ROT-Eintrag:** angemeldet (z. B. SU3 oder Startbild) `uix validate "window[class=\"SAP_FRONTEND_SESSION\"] >> sap::text-field"`
+  → Treffer. Trifft nichts, Daemon-Log prüfen (ROT-Name `SAPGUI`?) und notieren, wie sich SAP GUI in der ROT meldet (SPEC §18)
+- [ ] S30a-04 **WarnOnAttach/WarnOnConnection:** mit eingeschalteten Hinweisen zeigt `uix status` „SAP GUI asks the user on first
+  access“. Inspector öffnen, über das SAP-Fenster hovern und den Baum aufklappen → **kein** SAP-Dialog („Ein Skript versucht …“);
+  erst „Inspect with sap“ bzw. ein `sap::`-Selektor löst ihn aus. Den Dialog ablehnen → Fehler/Teilergebnis, Daemon läuft weiter
+- [ ] S30a-05 **Hover und Picker ohne Tech:** `uix pick` über SAP-Elementen → nur UIA-Elemente, keine SAP-Abfrage (kein Dialog);
+  `uix pick --tech sap` → SAP-Element mit Rolle (`text-field`, `button`, …), `aid` = DDIC-Name, Selektor `… >> sap::…[name="…"]`
+- [ ] S30a-06 **DPI:** bei 100 % und 150 % Skalierung (Monitor wechseln) `uix highlight "<sap-Selektor>"` → Rahmen sitzt auf dem Feld
+  (Kalibrierung gegen `GetWindowRect`; notieren, ob `ScreenLeft/Top` physisch oder logisch meldet)
+- [ ] S30a-07 **Busy:** eine lange laufende Auswertung starten (Sanduhr), sofort `uix validate "… >> sap::*"` → `PartialResult` „session
+  busy (server round trip)“ bzw. `Timeout` binnen ≤ 5 s; andere Apps (`uix tree`) antworten sofort
+- [ ] S30a-08 **Bildschirmwechsel:** Element per `uix pick --tech sap` merken (`e:N`), in SAP auf ein anderes Bild wechseln →
+  `uix props e:N` meldet `ElementStale`
+- [ ] S30a-09 **GuiGridView/Table-Control:** ALV-Liste (z. B. SE16 im ALV-Grid) → `… >> sap::grid-view > sap::row` liefert nur die
+  sichtbaren Zeilen, Zellen mit `column` = technischer Spaltenname und Text = Zellwert; die Liste scrollt **nicht**; weiter unten liegende
+  Zeilen fehlen mit Hinweis „not loaded“
+- [ ] S30a-10 **Passwortfeld:** Anmeldebild mit eingetipptem Passwort → `uix snapshot "<SAP-Fenster> > sap::user-area"`, Properties
+  im Inspector und `uix validate --json` zeigen den Text nicht („(hidden: password field)“), auch nicht im Daemon-Log
+- [ ] S30a-11 **Modales Fenster:** Popup (z. B. Sicherheitsabfrage) offen → `… >> sap::modal-window` bzw. Selektor am Popup-Fenster
+  trifft dessen Buttons; nach dem Schließen `ElementStale`
+- [ ] S30a-12 **Server-Scripting aus:** auf einem System mit `sapgui/user_scripting = FALSE` → `PartialResult` mit Hinweis auf
+  `sapgui/user_scripting`, keine Exception
+- [ ] S30a-13 **Inspector:** Treiberliste zeigt `sap` (Hinweistexte), Badge `sap` mit eigener Farbe im Baum und Attribut-Panel,
+  „Inspect with sap“ nur auf SAP-Fenstern
