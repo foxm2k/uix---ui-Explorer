@@ -579,7 +579,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S29a `web::`-Aktionen** | `dom.state` + `act.*` in der Extension (Gate `daemon.hello.actions`, Frame-Prüfung per `webNavigation`, Einmal-Token-Handshake), `WebActionableDriver`/`WebActionExecutor`, `web` in `ActionPolicy.techs` mit Pflicht-`allowedOrigins` (Top-Level + Frame), `SyntheticEvents`, `sendKeys` nur Hardware | Fake-Extension (Read-only-Beweis, Origins, TOCTOU, Fehlerabbildung), Vitest (Handshake-Spoofing, Gate), Playwright-Chromium und Edge **ohne** Debug-Port mit Test-Bridge gegen `actions.html`; AK-W6 (Hardware-`sendKeys` als `Category=Input` offen) |
 | ✅ | **S29b `web::`-Integration** | Snapshot/Set-of-Mark (`WebDriver.GetSnapshotAsync`, nie Werte, Shadow-Inhalt auch für CDP), Recorder (`web::`-Selektor, Geheimfeld-Prüfung über `web`), Inspector (Badge, Hinweise, `SyntheticEvents`), Popup-Status (`host.daemonClosed`), CLI (`--pipe` für validate/generate, Techs in `uix status`), Python, MCP-Baseline | Fake-Extension (`WebSnapshotDaemonTests`, `WebRecorderDaemonTests`), Vitest, Edge **ohne** Debug-Port mit `uix.exe`/Python/`uix mcp` (`WebSnapshotDesktopTests`); AK-W7 |
 | ✅ | **S30a SAP lesend** | `Uix.Driver.Sap` (`ISapGuiApi` mit rohem `IDispatch` und DISPID-Cache, ROT, `WorkerPool<SapContext>` mit STA-Lane pro SAP-Prozess, `WM_NULL` + `Busy` vor jedem Aufruf), Lese-Allowlist + Verbotsliste, Vokabular, Identität mit Bildschirm, Tabellen/Grids ohne Scrollen, Passwort nie gelesen, Generator, Snapshot, Diagnosen ohne COM; `SapInspectionDriver` (Claim `supplement` ohne Stitching), Inspector-Badge/-Hinweis; Test-COM-App `Uix.TestApp.Sap`; Probe P-S1 vorab | `FakeSapGuiApi` (Zähler: 0 COM-Aufrufe ohne `sap::`), Router-Tests, Test-COM-App über die ROT (prozessübergreifend, Hänger, Busy, Kalibrierung), `uix.exe` mit `UIX_SAP_TEST_ROT`; AK-S1…S3 |
-| ⬜ | **S30b SAP-Aktionen & Abschluss** | Aktionen hinter dem Guard (`sap` in `ActionPolicy.techs`, `guarded` `saplogon.exe`/`saplgpad.exe`, `actions.sap.allowOkCode`, `ActionDenied okCodeNotAllowed`), `SapActionGrant`, 1 s → `dispatched` + `TargetBusy`, Passwort-Redaction; Python/MCP-Prüfung, manueller Prüfplan, Phase-6-Abschluss | `FakeSapGuiApi`, Test-COM-App mit Action-Log; AK-S4, AK-S5 |
+| ✅ | **S30b SAP-Aktionen & Abschluss** | Aktionen hinter dem Guard (`sap` in `ActionPolicy.techs`, `guarded` `saplogon.exe`/`saplgpad.exe`, `actions.sap.allowOkCode`, `ActionDenied okCodeNotAllowed`), `SapActionGrant`, 1 s → `dispatched` + `TargetBusy`, Passwort-Redaction; Python/MCP-Prüfung, manueller Prüfplan, Phase-6-Abschluss | `FakeSapGuiApi`, Test-COM-App mit Action-Log; AK-S4, AK-S5 |
 
 ### Plan Phase 2 (Stand 2026-11-29)
 - **Was:** `docs/SPEC-PHASE2.md` (verbindlich). Reihenfolge S10 → S11 → S12a → S12b → S13; das Python-Paket kommt zuletzt, damit die
@@ -621,6 +621,26 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   unverändert. Registry nur über `uix ext install` (HKCU), Tests im App-Hive (`RegLoadAppKey`), echte HKCU-Schreibvorgänge nur opt-in
   (`UIX_TEST_REGISTRY=1`). Test-Browser ist Playwright-Chromium (Skip ohne). Neue Dev-Abhängigkeit nur `@types/chrome` (MIT). SAP
   clean-room ohne SAP-Binaries, nur explizit, `guarded`.
+
+### Übergabe (Stand nach S30b · Phase 6 automatisiert fertig · 2026-12-09)
+- **Stand:** Phase 6 ist automatisiert fertig: S28, S29a, S29b, S30a und S30b umgesetzt (AK-W1…W7, AK-S1…S4; AK-S5 = manueller Prüfplan
+  auf einer SAP-Workstation). S30b: SAP-Aktionen hinter dem Guard – Details, Entscheidungen, Review-Befunde und Tests in §17.6.
+  Client-Protokoll unverändert (`protocolVersion` 1, kein DTO geändert; neuer `reason` `okCodeNotAllowed` und `method`s `sap.*` sind
+  Strings); `SchemaExport --check` aktuell; MCP `tools/list`/`instructions` byte-gleich zu `*.phase5.json`; `SPEC.md` unverändert.
+- **Tests (seriell, ohne `UIX_TEST_INPUT`/`UIX_TEST_REGISTRY`):** Build 0 Warnungen; Unit/Contract grün (1 Skip = Registry-Opt-in);
+  Desktop/CLI vollständig: alles grün außer dem bekannten `CliSnapshotDesktopTests.NFR_snapshot…` (seit S29b) und Skips für
+  Hardware-Input/verdeckte Fenster; im Gesamtlauf scheiterte einmal die Fixture der `WebActionChromiumDesktopTests` (Rennen beim ersten
+  `page`-Target, behoben, Klasse danach 7/7, `Uix.Driver.Web.Tests` Desktop 34/34). SAP 83/83 (inkl. Test-COM-App), `CliSapDesktopTests`
+  + `CliSapActionDesktopTests` 7/7; Inspector-Web lint/Vitest 333/Build, Extension lint/Vitest 46/Build.
+- **Wichtige Entscheidungen:** `sendKeys` geht von jedem SAP-Element an dessen `wnd[n]` (Fenster-Objekte sind in Selektoren
+  transparent); Table-Control-Zellen über `GetCell` (ohne Scrollen), Table-Control-Zeilen ohne semantische Auswahl; ohne
+  `allowOkCode` für `sap` nur eine Taste pro `sendKeys` und kein Text mit Tab/Zeilenumbruch; `sapgui.exe` zusätzlich `guarded`; der
+  Recorder bleibt UIA-only (SAP Logon `guarded` → Text redigiert).
+- **Offen:** manueller Endtest Phase 1–6 (inkl. S30a-01…13, S30b-01…15, „Schnelldurchlauf Phase 6“, SAP-Workstation: ROT-Name,
+  `ScreenLeft/Top` physisch oder logisch, `sapgui.exe`), Opt-in-Lauf `UIX_TEST_INPUT=1` (Hardware-`sendKeys` über `web::`), das rote
+  NFR `CliSnapshotDesktopTests.NFR_snapshot…`, Ursache des Exit-Hängers von Testprozessen.
+- **Ausblick S31:** `docs/SPEC-PHASE2..6.md` in `SPEC.md` übernehmen (Protokoll-Tabelle, Fehler-`reason`s inkl. `okCodeNotAllowed`,
+  `guarded`-Liste), README, Befunde des Endtests einarbeiten.
 
 ### Übergabe (Stand nach S30a · 2026-12-09)
 - **Stand:** Phase 6 läuft. P-S1 ist ausgewertet (§17.1, Strategie hält) und S30a (SAP GUI Scripting `sap::` lesend; AK-S1…S3) ist
@@ -2940,3 +2960,53 @@ Tab-Zuordnung), AK-W4 präzisiert.
   prozessübergreifend: ROT + STA-Lane, Kalibrierung 1,5, Hit-Test p95 ≤ 100 ms, Hänger isoliert, Busy, modales Fenster, Bildschirmwechsel,
   beendete App, keine Registry-Änderung), `CliSapDesktopTests` (3, echte `uix.exe daemon --pipe` mit Testprofil: `status`, `validate`,
   `generate`, `snapshot`, strikter Hit-Test, Passwort in keiner Ausgabe), `WorkerDispatcherTests` (Fix oben), Vitest (Badge/Hinweise).
+
+### 17.6 Umsetzung S30b (SAP-Aktionen hinter dem Guard, Phase-6-Abschluss)
+- **Policy/Guard (`Uix.Daemon/Actions`):** `sap` in `ActionPolicy.KnownTechs` (Default „alle Treiber“ enthält es), `saplogon.exe`/
+  `saplgpad.exe`/`sapgui.exe` in `ProtectedProcesses.Guarded` (SPEC-PHASE4 §3.5 nachgezogen, Contract-Test vergleicht beide), Policy-Objekt
+  `actions.sap { allowOkCode }` (`ActionPolicy.AllowSapOkCode`, unbekannte Keys → Startfehler, `DescribeScope` nennt das Flag). Guard
+  Schritt 7: `ActionTargetState.IsCommandField` (neu in `Uix.Core`, treiberneutral) + `type`/`sendKeys` ohne Flag →
+  `ActionDenied okCodeNotAllowed` (auch im `dryRun`, Meldung ohne Text); für `sap` ohne Flag außerdem nur eine Taste pro `sendKeys`
+  und kein Text mit Tab/Zeilenumbruch (Review: eine Tastenfolge könnte per Ctrl+/ ins OK-Code-Feld springen). Grundtexte in Inspector (`actionText.ts`) und MCP
+  (`ActionText.cs`); `TargetBusy` nennt den SAP-Server-Roundtrip. Kein DTO geändert (`reason` ist ein String): `SchemaExport` und
+  Contract-Snapshots unverändert, MCP `tools/list`/`instructions` byte-gleich zu `*.phase5.json`.
+- **Treiber (`Uix.Driver.Sap`):** `SapDriver.Actions.cs` – `ReadActionFactsAsync` (nur Getter: Rolle, Typ, `Changeable`, Rechteck,
+  Grid oder Table-Control, Combobox-`Entries`), `ReadValueAsync` (nie Passwort) und `ActAsync`: `WM_NULL` → `WorkerPool.InvokeActionAsync`
+  auf der STA-Lane des SAP-Prozesses → `RunOnLane(…, grant)`; bis `DispatchGate.Begin` wird nur gelesen (Sitzung `Busy`, Bildschirm,
+  Element), dann genau ein Aufruf aus `SapMembers.Action`, danach die Prüfung (`Text`/`Selected`/`Key` neu lesen, nie bei Passwort).
+  `SapMembers.Read` um `Entries`/`Pos` (Combobox) und `SelectedRows` (additive Grid-Auswahl) ergänzt. Fehler nach
+  `DispatchGate.Begin` → `ActionFailed driverError` mit `partial: true`; scheitert nur das Prüf-Lesen (Bildschirmwechsel), bleibt das
+  Ergebnis unverifiziert; `SapCall.EnsureCanAct` prüft Abbruch und Grant **vor** `Begin`. Grid-Zeilen/-Zellen (ohne eigenes Rechteck im
+  Scripting-API) nehmen für „sichtbar“ das Rechteck des Grids, `OwnBounds = false` schließt Hardware aus. `SapHandle.WindowObject` liefert `wnd[n]` eines Elements.
+- **`Actions/SapActionableDriver`:** `StateFor(SapActionFacts, ActionRequest)` (rein, unit-getestet) wählt die Methode nach Rolle
+  (Tabelle SPEC-PHASE6 §11.8: `sap.press/select/setSelected/setFocus/setText/setKey/setCurrentCell/selectRows/sendVKey`),
+  `SemanticMayBlock = false` (ein Roundtrip verzögert nur die Rückkehr), `CanScrollIntoView = false`, Hardware nur für click/type/sendKeys
+  (wenn die Policy sie erlaubt). `SapVirtualKeys`: Enter = 0, F1–F12 = 1–12, Shift = +12, Ctrl = +24, Ctrl+Shift = +36; sonst kein
+  semantischer Weg. **Entscheidung:** Da `wnd[n]` in Selektoren transparent ist, geht `sendKeys` auf jedem SAP-Element an dessen Fenster
+  (`SendVKey` auf `wnd[n]`, SAPs Fokus bleibt). Table-Control-Zellen sind echte Komponenten (`GetCell` einer geladenen Zeile):
+  click/focus → `SetFocus`, type → `Text`, Checkbox-Zelle → `Selected`; Table-Control-**Zeilen** haben keine semantische Auswahl (kein
+  `Rows`-Zugriff in der Allowlist).
+- **`Actions/SapActionExecutor`:** `IActionExecutor` + `IActionTargetControl`; pro Aktion eine eigene `SapActionGrant`, im `finally`
+  widerrufen; `returnDeadline` 1 s → `dispatched` + `TargetBusy`, Prüfung → `verified`/`VerifyMismatch`; Fehler wie bei MSAA übersetzt
+  (`driverError`), Timeouts/Stale/Abbruch unverändert. `FocusAsync` (vor Hardware-Eingaben) schickt immer `SetFocus`; die Lane macht
+  daraus bei Grid-Zellen `SetCurrentCell` und bei Table-Control-Zellen `SetFocus` der Zellkomponente. Ein Feld, das nach dem Guard zum Passwortfeld wurde, → `ElementStale` ohne Aufruf.
+  Im Daemon: `SapActionableDriver` in der `ActionComposition`, `SapActionExecutor` in `WindowsActionExecutors.Control("sap")`.
+- **Recorder:** zeichnet SAP weiter nur über UIA-Treffer auf (nie COM, Invariante 26); weil SAP Logon jetzt `guarded` ist, ergibt Text
+  in SAP-Fenstern einen redigierten Platzhalter (Invariante 19).
+- **Fake/Test-COM-App:** `SapFakeModel` liefert `Entries` (`GuiComboBoxEntry` mit `Key`/`Value`/`Pos`), `SetFocus` läuft über `Act`
+  (Action-Log), und `btnUIX-SLOW` setzt während des Roundtrips `session.Busy`.
+- **Tests:** `SapActionTests` (rein und gegen `FakeSapGuiApi`: Methode pro Rolle, virtuelle Tasten, Lesen ohne Aktions-Member, je ein
+  Aufruf, Verifikation, Passwort nie zurückgelesen, Combobox/Grid/Table-Control/Fenster-Tasten, 1-s-Frist mit `Busy`, widerrufene
+  Grant), `SapActionDaemonTests` (echte Pipe, Router und Guard: Read-only-Beweis, `guarded`, `techs`, OK-Code-Flag, `sensitiveInput`,
+  Roundtrip, keine Texte in Antwort/Audit/Log), `ActionPolicyTests` (Flag, Tech, `guarded`), `McpActionTests` (Grundtext),
+  Vitest (Grundtext), `CliSapActionDesktopTests` (echte `uix.exe daemon --allow-actions --allow-process Uix.TestApp.Sap.exe
+  --no-hardware --policy` mit `--exit-with` und Testprofil gegen die Test-COM-App mit Action-Log: click/type/select/focus/send-keys,
+  OK-Code verweigert bzw. mit Flag, `dispatched` + `TargetBusy`, Python-Client, Read-only-`dryRun`), `CliSapDesktopTests` um
+  Set-of-Mark (`uix screenshot --annotate`) ergänzt.
+- **Review (Sub-Agent gegen CLAUDE.md/DoD) – behoben mit Regressionstests:** additive Grid-Auswahl las `SelectedRows` ohne Lese-Freigabe;
+  Fehler nach dem Dispatch wurden zu `ElementStale` (Retry-Gefahr, Invariante 17); `FocusAsync` auf Table-Control-Zellen; Grid-Zellen
+  galten mangels Rechteck als unsichtbar; Spaltennamen im Aktionspfad case-sensitiv; Abbruch direkt nach `Begin`; `sapgui.exe` nicht
+  `guarded`; OK-Code über Tastenfolgen erreichbar; Combobox-`itemText` Text vor Schlüssel; schreibgeschützte Felder nicht fokussierbar;
+  `SapActionGrant` jetzt `volatile`; `ComboEntries` nicht mehr in jeder Warterunde gelesen. Das Fake meldet Zugriffe auf abgehängte
+  Teilbäume jetzt über die ganze Elternkette als `NotConnected`. Ein Test-Harness-Rennen (`ExtensionFixture.NavigateAsync` ohne
+  `page`-Target direkt nach dem Start) wartet jetzt bis 10 s.

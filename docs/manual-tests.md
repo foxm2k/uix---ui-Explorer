@@ -102,6 +102,28 @@ zweites Mal mit `--actions --action-log %TEMP%\wpf-actions.log` starten, dann `I
    dann `$env:UIX_PIPE="uix.rec"; $env:UIX_SECRET_1="…"; pwsh -File rec.ps1` → das Action-Log zeigt dieselben Aktionen (S27-07).
 7. **Aufräumen:** Daemon-Konsole mit `Strg+C` beenden, `uix stop`.
 
+## Schnelldurchlauf Phase 6 (≈ 20 min, SAP-Teil nur auf einer SAP-Workstation)
+Vorbereitung: `dotnet build Uix.slnx`, `uix stop`; `uix ext install --browser edge` (schreibt HKCU), in Edge `edge://extensions` →
+Entwicklermodus → „Entpackt laden“ → `artifacts\browser-extension\prod`; die Web-TestApp (`tests\TestApps\Web`) über `localhost`
+ausliefern und `actions.html` öffnen.
+
+1. **Extension verbunden:** Popup zeigt „Daemon verbunden“ (nach `uix status`), Site für `localhost` freigeben; `uix status` zeigt
+   `web: ready – edge …` (S28-01, S28-02).
+2. **Lesen und Highlight:** `uix validate "window[process=\"msedge.exe\"] >> web::button"` → Treffer; `uix highlight` auf einen Button
+   → Rahmen sitzt genau, auch mit Zoom (S28-04).
+3. **Inspector:** Treiberliste mit `web` und `sap` samt Hinweisen, Badge `web` im Baum, „Inspect with web“ auf dem Edge-Fenster
+   (S29b-04, S30a-13).
+4. **Aktionen über `web::`:** privaten Daemon mit Policy (`techs: ["web"]`, `allowedOrigins` = `http://localhost:…/`) starten,
+   `uix click --pipe uix.manual …web::button[attr.id="go"]` → Seite reagiert; eine Seite außerhalb der Origins → `originNotAllowed`
+   (S29a-01, S29a-04).
+5. **Snapshot und Set-of-Mark:** `uix snapshot` und `uix screenshot --annotate` auf dem Edge-Fenster → Gliederung mit `web`-Elementen,
+   Marken passen (S29b-02, S29b-03).
+6. **SAP lesend:** `uix status` → `sap: ready`; Hover im Inspector über SAP ohne Scripting-Dialog, erst „Inspect with sap“ fragt;
+   `uix validate "window[class=\"SAP_FRONTEND_SESSION\"] >> sap::text-field"` → Treffer, Passwortfeld ohne Text (S30a-03…05, S30a-10).
+7. **SAP-Aktionen:** Aktions-Daemon wie im S30b-Prüfplan, Reiter anklicken und in ein Feld tippen (S30b-03, S30b-04); ins OK-Code-Feld
+   tippen → `okCodeNotAllowed` (S30b-07).
+8. **Aufräumen:** Daemon-Konsolen mit `Strg+C` beenden, `uix stop`, Extension entfernen, `uix ext uninstall`.
+
 ## Automatisiert abgedeckt (in S8 aus der Liste entfernt)
 | Eintrag | abgesichert durch |
 |---|---|
@@ -1023,3 +1045,55 @@ keine Transaktion per Uix starten). Vorher: `uix stop`, damit der Daemon die akt
   `sapgui/user_scripting`, keine Exception
 - [ ] S30a-13 **Inspector:** Treiberliste zeigt `sap` (Hinweistexte), Badge `sap` mit eigener Farbe im Baum und Attribut-Panel,
   „Inspect with sap“ nur auf SAP-Fenstern
+
+## S30b – SAP-Aktionen hinter dem Guard (Phase 6)
+Automatisiert abgedeckt (kein SAP GUI auf dem Entwicklungsrechner):
+- `FakeSapGuiApi` (`SapActionTests`): Methode pro Rolle, virtuelle Tasten, Zustandslesen ohne Aktions-Member, genau ein Aufruf pro
+  Aktion unter einer `SapActionGrant`, Verifikation, Passwort nie zurückgelesen, Combobox/Grid/Table-Control/Fenster-Tasten,
+  1-s-Frist mit `Busy`, widerrufene Grant.
+- Echte Pipe mit Router und Guard (`SapActionDaemonTests`, `ActionPolicyTests`, `McpActionTests`, Vitest): Read-only-Beweis, `guarded`
+  SAP Logon, `techs`, `actions.sap.allowOkCode`, `sensitiveInput`, `dispatched` + `TargetBusy`, Grundtexte; nie Text in Antwort,
+  Audit oder Log.
+- Test-COM-App (`CliSapActionDesktopTests`): `uix click/type/select/focus/send-keys` mit Action-Log, OK-Code verweigert bzw. mit Flag,
+  Server-Roundtrip, Python-Client, Read-only-`dryRun`; Set-of-Mark über `sap::` (`CliSapDesktopTests`).
+
+**Prüfplan SAP-Workstation** (wie S30a: Testsystem/-mandant, Benutzer **ohne** produktive Berechtigungen; nur Transaktionen ohne
+Buchung, z. B. SU3 „Eigene Daten“ ohne Sichern). Policy-Datei `%TEMP%\sap.json`:
+`{"actions":{"allowedProcesses":["saplogon.exe!"],"techs":["sap"],"modes":["semantic"]}}`. Aktions-Daemon in einer eigenen Konsole:
+`uix daemon --allow-actions --allow-process saplogon.exe! --policy %TEMP%\sap.json --no-hardware --pipe uix.sap --replace`; alle Befehle
+unten mit `--pipe uix.sap`. `<W>` steht für `window[class=\"SAP_FRONTEND_SESSION\"]`.
+- [ ] S30b-01 **`guarded`:** Daemon mit `--allow-process saplogon.exe` (ohne `!`; ebenso `sapgui.exe` bei per Verknüpfung gestarteten
+  Sitzungen) → `uix click "<W> >> sap::button[name=\"…\"]"` endet
+  mit Exit 4, `ActionDenied protectedProcess` und dem Hinweis `saplogon.exe!`; nichts passiert in SAP
+- [ ] S30b-02 **Read-only:** gegen den Sitzungs-Daemon (ohne `--allow-actions`) → `uix click … --dry-run --json` zeigt `method`
+  `sap.press` und die Prüfungen, ohne Dry-Run Exit 4 `ActionsDisabled`; SAP reagiert nicht
+- [ ] S30b-03 **Klick:** in SU3 auf einen Reiter (`sap::tab[name="…"]`) und einen Button → Ergebnis `sap.select` bzw. `sap.press`, SAP
+  zeigt den Reiter bzw. reagiert; der Mauszeiger bewegt sich nicht, SAP muss nicht im Vordergrund sein
+- [ ] S30b-04 **Tippen:** `uix type "<W> >> sap::text-field[name=\"…\"]" "Test 123" --json` → `verified: true`; `--append` hängt an;
+  `%LOCALAPPDATA%\Uix\logs\actions.log` und das Daemon-Log enthalten „Test 123“ nicht
+- [ ] S30b-05 **Combobox und Checkbox:** `uix select "<W> >> sap::combo-box[name=\"…\"]" --item "<Text>"` → Eintrag gewählt,
+  `verified: true`; `uix click` auf eine Checkbox schaltet um, `uix select` setzt sie
+- [ ] S30b-06 **Tasten:** `uix send-keys "<W> >> sap::text-field[name=\"…\"]" "F3"` → SAP geht zurück (`sap.sendVKey`); danach meldet
+  ein altes `e:N` `ElementStale`. `uix send-keys … "Ctrl+A"` → Exit 4 `modeNotAllowed` (nur Hardware, Daemon mit `--no-hardware`)
+- [ ] S30b-07 **OK-Code-Feld:** `uix type "<W> >> sap::okcode-field" "/nSU3"` → Exit 4 `ActionDenied okCodeNotAllowed`, das Feld bleibt
+  leer; `uix focus` auf das Feld geht; `uix send-keys` mit mehr als einer Taste (z. B. `"Tab Enter"`) auf ein beliebiges SAP-Feld → ebenfalls
+  `okCodeNotAllowed`. Mit `"sap":{"allowOkCode":true}` in der Policy (Daemon neu starten) wird der Text gesetzt,
+  `uix send-keys … "Enter"` startet die Transaktion
+- [ ] S30b-08 **Passwortfeld:** Anmeldebild einer zweiten Verbindung → `uix type "<W> >> sap::password-field" "…"` → `ActionDenied
+  sensitiveTarget`; mit `--allow-sensitive-input` (neuer Daemon) wird das Feld gefüllt (Sternchen), das Ergebnis hat kein `verified`,
+  Audit- und Daemon-Log enthalten das Passwort nicht
+- [ ] S30b-09 **Server-Roundtrip:** eine Aktion, die eine längere Auswertung startet (z. B. „Ausführen“ eines Reports, F8) → nach ~1 s
+  `executed: true` mit Warnung `TargetBusy`; ein sofortiges `uix validate "<W> >> sap::*"` meldet `PartialResult`/`Timeout` (busy),
+  danach antwortet SAP wieder normal; die Aktion wird **nicht** wiederholt
+- [ ] S30b-10 **WarnOnAttach bei der ersten Aktion:** mit eingeschalteten Hinweisen und frisch gestartetem SAP Logon zuerst eine
+  Aktion → SAP fragt nach; ablehnen → Fehler ohne Absturz, der Daemon läuft weiter; zustimmen → nächste Aktion geht
+- [ ] S30b-11 **Grid und Table-Control:** in einer ALV-Liste `uix select "<W> >> sap::grid-view > sap::row[row=\"2\"]"` → Zeile markiert;
+  `uix click` auf eine Grid-Zelle → aktuelle Zelle; in einem Table-Control `uix type` in eine änderbare Zelle einer sichtbaren Zeile →
+  Wert gesetzt, nichts gescrollt; Zellen nicht geladener Zeilen gibt es nicht (`NotActionable notFound`)
+- [ ] S30b-12 **Inspector „Test action“:** mit `Inspector --pipe uix.sap` ein SAP-Element per „Inspect with sap“ wählen → „Dry run“ zeigt
+  `sap.*` und die Prüfungen, „Execute“ führt aus; beim OK-Code-Feld steht der Grundtext zu `actions.sap.allowOkCode`
+- [ ] S30b-13 **Recorder:** im Inspector aufnehmen, in SAP klicken und tippen → Schritte mit UIA-Selektoren (kein `sap::`, keine
+  SAP-Abfrage/kein Scripting-Dialog), getippter Text als redigierter Platzhalter (`guarded`)
+- [ ] S30b-14 **MCP:** `uix mcp --allow-actions --allow-process saplogon.exe --pipe uix.sap` in Claude Code → `uix_click` auf einen
+  SAP-Button geht; `uix_type` ins OK-Code-Feld liefert `ActionDenied (okCodeNotAllowed …)` mit dem Hinweis
+- [ ] S30b-15 **Aufräumen:** Daemon-Konsole mit `Strg+C` beenden; `uix status --pipe uix.sap` → kein Daemon

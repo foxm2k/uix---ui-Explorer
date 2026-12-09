@@ -312,8 +312,23 @@ public abstract class ExtensionFixture : IAsyncLifetime
     /// <summary>Navigates the first page target (or the given one).</summary>
     internal async Task NavigateAsync(string url, string? targetId = null)
     {
-        var targets = await TargetsAsync();
-        var page = targets.First(t => (string?)t!["type"] == "page" && (targetId is null || (string?)t["id"] == targetId))!;
+        // Right after the start Chromium may not list its first page target yet (seen once in a full desktop run): wait up to 10 s.
+        JsonNode? page = null;
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (page is null)
+        {
+            page = (await TargetsAsync()).FirstOrDefault(t => (string?)t!["type"] == "page" && (targetId is null || (string?)t["id"] == targetId));
+            if (page is null)
+            {
+                if (DateTime.UtcNow > deadline)
+                {
+                    throw new InvalidOperationException($"Chromium lists no page target{(targetId is null ? "" : " " + targetId)}.");
+                }
+
+                await Task.Delay(100);
+            }
+        }
+
         await SendAsync((string)page["webSocketDebuggerUrl"]!, "Page.navigate", new JsonObject { ["url"] = url });
     }
 

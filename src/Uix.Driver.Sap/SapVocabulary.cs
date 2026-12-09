@@ -165,6 +165,9 @@ public static class SapVocabulary
     /// <summary>A field whose text is a secret (SPEC-PHASE6 §11.6): its <c>Text</c> is never read.</summary>
     public static bool IsSensitiveType(string? type) => string.Equals(type, "GuiPasswordField", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Text fields whose <c>Text</c> is the user's input (S30b: <c>type</c>, recorder values).</summary>
+    public static bool IsFieldType(string? type) => type is "GuiTextField" or "GuiCTextField" or "GuiPasswordField" or "GuiOkCodeField";
+
     public static bool IsGrid(string? type, string? subType) =>
         string.Equals(type, "GuiShell", StringComparison.OrdinalIgnoreCase) && string.Equals(subType, "GridView", StringComparison.OrdinalIgnoreCase);
 

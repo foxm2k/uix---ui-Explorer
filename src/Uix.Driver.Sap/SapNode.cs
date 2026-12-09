@@ -53,6 +53,16 @@ public sealed record SapHandle(
 
     public SapHandle CellOf(int row, string column) => this with { Kind = SapHandleKind.Cell, Row = row, Column = column };
 
+    /// <summary>The window object (<c>wnd[n]</c>) the element lies in.</summary>
+    public SapHandle WindowObject
+    {
+        get
+        {
+            var slash = Id.IndexOf('/', StringComparison.Ordinal);
+            return this with { Kind = SapHandleKind.Component, Id = slash < 0 ? Id : Id[..slash], Row = -1, Column = null };
+        }
+    }
+
     /// <summary>The table of a row or cell (itself otherwise).</summary>
     public SapHandle Table => this with { Kind = SapHandleKind.Component, Row = -1, Column = null };
 

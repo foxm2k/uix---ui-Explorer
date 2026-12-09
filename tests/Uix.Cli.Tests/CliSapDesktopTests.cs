@@ -102,7 +102,7 @@ public sealed class CliSapDesktopTests : IAsyncLifetime
     }
 
     [Fact]
-    public void Validate_generate_and_snapshot_read_sap_content_without_the_password()
+    public async Task Validate_generate_and_snapshot_read_sap_content_without_the_password()
     {
         var validate = Run("validate", $"{App.Window} >> sap::text-field[name=\"UIX-USER\"]", "--json", "--pipe", _pipe);
         Assert.True(validate.Exit == 0, validate.Out + validate.Err + Log);
@@ -126,6 +126,23 @@ public sealed class CliSapDesktopTests : IAsyncLifetime
         Assert.Contains("alice", snapshot.Out, StringComparison.Ordinal);
         Assert.Contains("Save", snapshot.Out, StringComparison.Ordinal);
         Assert.DoesNotContain(SapFakeWorld.Secret, snapshot.Out + snapshot.Err + Log, StringComparison.Ordinal);
+
+        // Set-of-Mark (S30b): marks for the interactive SAP elements, legend on stdout, never the password.
+        var png = Path.Combine(Path.GetTempPath(), $"uix-sap-som-{Guid.NewGuid():N}.png");
+        try
+        {
+            var annotated = Run("screenshot", $"{App.Window} > sap::user-area", "--annotate", "--out", png, "--pipe", _pipe);
+            Assert.True(annotated.Exit == 0, annotated.Out + annotated.Err);
+            Assert.True(new FileInfo(png).Length > 0);
+            Assert.True(annotated.Out.Contains("sap:button \"Save\"", StringComparison.Ordinal), annotated.Out);
+            Assert.DoesNotContain(SapFakeWorld.Secret, annotated.Out + annotated.Err + Log, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(png);
+        }
+
+        Assert.Empty(await App.ViolationsAsync());
     }
 
     [Fact]

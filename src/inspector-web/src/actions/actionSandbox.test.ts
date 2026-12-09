@@ -303,6 +303,7 @@ describe('action errors (S23)', () => {
   it.each([
     [new RpcError(-32010, 'Denied.', { data: { reason: 'sensitiveTarget' } }), 'ActionDenied', 'sensitiveTarget', '--allow-sensitive-input'],
     [new RpcError(-32010, 'Denied.', { data: { reason: 'notAllowlisted', process: 'notepad.exe' } }), 'ActionDenied', 'notAllowlisted · notepad.exe', 'allowlist'],
+    [new RpcError(-32010, 'Denied.', { data: { reason: 'okCodeNotAllowed', process: 'saplogon.exe' } }), 'ActionDenied', 'okCodeNotAllowed · saplogon.exe', 'actions.sap.allowOkCode'],
     [new RpcError(-32011, 'Covered.', { data: { reason: 'occluded', waitedMs: 5000, unmet: ['receivesEvents'] } }), 'NotActionable', 'occluded · waited 5000 ms · unmet: receivesEvents', 'the Inspector itself'],
     [new RpcError(-32012, 'Stopped.', { data: { reason: 'userInput', partial: true } }), 'ActionFailed', 'userInput · partly done', 'nothing more was sent'],
     [new RpcError(-32012, 'Failed.', { data: { reason: 'cancelled', partial: true } }), 'ActionFailed', 'cancelled · partly done', 'cancelled'],

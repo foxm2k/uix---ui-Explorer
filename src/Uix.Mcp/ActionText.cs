@@ -123,12 +123,13 @@ internal static class ActionText
         _ => reason switch
         {
             "notAllowlisted" => $" This MCP server acts only on {string.Join(", ", allowlist)}, and the daemon's own allowlist applies as well. Do not try to get around it; ask the user if the process should be allowed.",
-            "protectedProcess" => " Uix never acts on itself, sign-in or UAC UI, and on terminals, shells or Explorer only if the daemon's allowlist confirms them with '!'.",
+            "protectedProcess" => " Uix never acts on itself, sign-in or UAC UI, and on terminals, shells, Explorer or SAP Logon only if the daemon's allowlist confirms them with '!'.",
             "clientIntegrity" => " This client runs with lower rights than the daemon.",
             "sensitiveTarget" => " The target is a password-like field; the daemon refuses typing into it unless it was started with --allow-sensitive-input.",
             "modeNotAllowed" => " The daemon's policy does not allow this mode (e.g. no hardware input); try mode semantic or another element.",
             "techNotAllowed" => " The daemon's policy does not allow actions for this technology.",
             "originNotAllowed" => " The daemon's policy does not allow actions on this web page (allowedOrigins).",
+            "okCodeNotAllowed" => " The target is SAP's OK-code field (a command line for transactions); the daemon's policy allows typing there only with actions.sap.allowOkCode. Do not try to get around it; use the screen's own fields and buttons.",
             "blockedChord" => " This key combination is never sent (Win key, Alt+Tab, Ctrl+Esc, Ctrl+Alt+…).",
             "notFound" => " Nothing matched within timeoutMs: check the selector with uix_selector_validate.",
             "ambiguous" => " More than one element matched: make the selector unique (uix_selector_generate gives a unique one) or use an elementId.",
@@ -158,7 +159,7 @@ internal static class ActionText
 
     private static string Warning(string warning) => warning switch
     {
-        "TargetBusy" => "TargetBusy (the target may not answer until the action ends, e.g. while a modal dialog is open)",
+        "TargetBusy" => "TargetBusy (the target may not answer until the action ends, e.g. while a modal dialog is open or SAP waits for its server)",
         "VerifyMismatch" => "VerifyMismatch (a re-read did not show the expected effect)",
         "TargetMayBlock" => "TargetMayBlock (the semantic call may block until a dialog closes)",
         "ForegroundChanged" => "ForegroundChanged (another window is in front now)",

@@ -452,6 +452,19 @@ public sealed class SapFakeWorld
                 };
             }
 
+            if (target is ComboEntry entry)
+            {
+                return member switch
+                {
+                    "Key" => entry.Key,
+                    "Value" => entry.Value,
+                    "Pos" => entry.Pos,
+                    "Type" => "GuiComboBoxEntry",
+                    "TypeAsNumber" => 37,
+                    _ => throw MemberNotFound(member),
+                };
+            }
+
             if (target is Column column)
             {
                 return member switch
@@ -465,7 +478,7 @@ public sealed class SapFakeWorld
             }
 
             var component = (SapFakeComponent)target;
-            if (component.Parent is null && component != Application && component != RotObject)
+            if (!IsAttached(component))
             {
                 throw new SapFakeException(SapFakeException.NotConnected, "The component is no longer part of the screen.");
             }
@@ -494,7 +507,7 @@ public sealed class SapFakeWorld
             Count(member);
             CheckForbidden(member);
             component = (SapFakeComponent)target;
-            if (component.Parent is null)
+            if (!IsAttached(component))
             {
                 throw new SapFakeException(SapFakeException.NotConnected, "The component is no longer part of the screen.");
             }
@@ -604,6 +617,8 @@ public sealed class SapFakeWorld
                 return c.DefaultTooltip;
             case "Changeable":
                 return c.Changeable;
+            case "SelectedRows" when IsGrid(c):
+                return c.SelectedRows;
             case "SubType" when c.Type == "GuiShell":
                 return c.SubType;
             case "IconName":
@@ -612,6 +627,8 @@ public sealed class SapFakeWorld
                 return c.Selected;
             case "Key" when c.Type == "GuiComboBox":
                 return c.Key;
+            case "Entries" when c.Type == "GuiComboBox":
+                return new SapFakeCollection([.. c.Entries.Select((e, i) => (object)new ComboEntry(e.Key, e.Value, i + 1))], "GuiCollection");
             case "Value" when c.Type == "GuiComboBox":
                 return c.Text;
             case "ScreenLeft":
@@ -691,8 +708,7 @@ public sealed class SapFakeWorld
                 }
 
             case "SetFocus":
-                _actions.Add($"focus {RelativeId(c)}");
-                return null;
+                return Act(c, $"focus {RelativeId(c)}");
             case "Press" when c.Type == "GuiButton":
                 return Act(c, $"press {RelativeId(c)}");
             case "Select" when c.Type is "GuiTab" or "GuiRadioButton" or "GuiMenu":
@@ -728,7 +744,16 @@ public sealed class SapFakeWorld
             {
                 if (slow)
                 {
-                    Thread.Sleep(SlowActionMs);
+                    // A server round trip: the session reports Busy meanwhile (SPEC-PHASE6 §11.3), the GUI thread keeps answering.
+                    component.Session!.Busy = true;
+                    try
+                    {
+                        Thread.Sleep(SlowActionMs);
+                    }
+                    finally
+                    {
+                        component.Session!.Busy = false;
+                    }
                 }
 
                 callback?.Invoke(component, action);
@@ -741,6 +766,20 @@ public sealed class SapFakeWorld
 
         ActionCarriedOut?.Invoke(action);
         return null;
+    }
+
+    /// <summary>Still part of the object tree (a screen change detaches whole subtrees, like SAP GUI's disconnected objects).</summary>
+    private bool IsAttached(SapFakeComponent component)
+    {
+        for (var c = component; c is not null; c = c.Parent)
+        {
+            if (c == Application || c == RotObject)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool IsGrid(SapFakeComponent c) => c.Type == "GuiShell" && c.SubType == "GridView";
@@ -829,4 +868,7 @@ public sealed class SapFakeWorld
 
     /// <summary>A column of a table control (<c>GuiTableColumn</c>).</summary>
     public sealed record Column(string Name);
+
+    /// <summary>One entry of a combo box (<c>GuiComboBoxEntry</c>).</summary>
+    public sealed record ComboEntry(string Key, string Value, int Pos);
 }

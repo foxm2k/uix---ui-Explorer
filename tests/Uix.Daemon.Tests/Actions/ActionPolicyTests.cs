@@ -116,6 +116,32 @@ public sealed partial class ActionPolicyTests : IDisposable
         Assert.Empty(ActionPolicy.Disabled.StartWarnings);
     }
 
+    [Fact]
+    public void Sap_is_a_known_tech_and_the_ok_code_field_needs_its_own_flag()
+    {
+        // S30b (SPEC-PHASE6 §11.8).
+        var only = ActionPolicyLoader.Load(new ActionStartOptions { AllowActions = true },
+            Write("sap.json", """{"actions":{"allowedProcesses":["saplogon.exe!"],"techs":["sap"]}}"""));
+        Assert.Equal(["sap"], only.Techs);
+        Assert.False(only.AllowSapOkCode);
+        Assert.DoesNotContain("OK-code", only.DescribeScope(), StringComparison.Ordinal);
+        var all = ActionPolicyLoader.Load(new ActionStartOptions { AllowActions = true }, Write("all-sap.json", """{"actions":{"allowedProcesses":["a.exe"]}}"""));
+        Assert.Contains("sap", all.Techs);
+        Assert.False(all.AllowSapOkCode);
+
+        var okCode = ActionPolicyLoader.Load(new ActionStartOptions { AllowActions = true },
+            Write("okcode.json", """{"actions":{"allowedProcesses":["saplogon.exe!"],"techs":["sap"],"sap":{"allowOkCode":true}}}"""));
+        Assert.True(okCode.AllowSapOkCode);
+        Assert.Contains("SAP OK-code field allowed", okCode.DescribeScope(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("saplogon.exe")]
+    [InlineData("SAPLGPAD.EXE")]
+    [InlineData("sapgui.exe")]
+    public void Sap_logon_is_guarded(string name) =>
+        Assert.Equal(ProcessProtection.Guarded, ProtectedProcesses.Classify(new ProcessFacts(5, name, null, 0x2000), new FakeActionPlatform(), 1234));
+
     [Theory]
     [InlineData("mstsc.exe")]
     [InlineData("MSRDC.EXE")]
@@ -131,7 +157,10 @@ public sealed partial class ActionPolicyTests : IDisposable
     [InlineData("""{"actions":{"allowedProcesses":"a.exe"}}""", "array of strings")]
     [InlineData("""{"actions":{"allowedProcesses":["*.exe"]}}""", "wildcard")]
     [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"modes":["mouse"]}}""", "'mouse' is invalid")]
-    [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"techs":["sap"]}}""", "unknown driver 'sap'")]
+    [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"techs":["abap"]}}""", "unknown driver 'abap'")]
+    [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"sap":{"allowOkCode":"yes"}}}""", "true or false")]
+    [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"sap":{"okCode":true}}}""", "unknown key 'okCode'")]
+    [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"sap":true}}""", "expected an object")]
     [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"techs":[]}}""", "at least one driver")]
     [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"sensitiveInput":"yes"}}""", "'yes' is invalid")]
     [InlineData("""{"actions":{"allowedProcesses":["a.exe"],"defaultTimeoutMs":70000}}""", "0 to 60000")]

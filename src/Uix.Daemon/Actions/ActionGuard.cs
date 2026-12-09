@@ -63,6 +63,9 @@ public static class ProtectedProcesses
 
         // S25 (SPEC-PHASE5 §4.6): input into remote desktop and VM clients acts on another machine.
         "mstsc.exe", "msrdc.exe", "vmconnect.exe",
+
+        // S30b (SPEC-PHASE6 §11.8): SAP GUI's OK-code field and its keys start transactions on a business system.
+        "saplogon.exe", "saplgpad.exe", "sapgui.exe",
     ];
 
     /// <summary>How many parents of a WebView2 process are followed to find an Inspector.</summary>
@@ -219,7 +222,7 @@ public sealed class ActionGuard(ActionPolicy policy, IActionPlatform? platform, 
         if (ProtectedProcesses.Classify(relevant, platform, daemonProcessId) == ProcessProtection.Guarded &&
             !Policy.AllowedProcesses.Any(r => r.Confirmed && r.Matches(relevant.ImageName, relevant.ImagePath)))
         {
-            return Denied("protectedProcess", $"{name} is a guarded process (terminal, shell or system tool); the allowlist must confirm it as '{relevant.ImageName}!'.", relevant.ImageName);
+            return Denied("protectedProcess", $"{name} is a guarded process (terminal, shell, system tool, remote desktop or SAP Logon); the allowlist must confirm it as '{relevant.ImageName}!'.", relevant.ImageName);
         }
 
         // 6: UIPI – the target must not run above min(client, daemon).
@@ -269,8 +272,31 @@ public sealed class ActionGuard(ActionPolicy policy, IActionPlatform? platform, 
             }
         }
 
+        // 7: SAP's OK-code field is a command line for transactions (SPEC-PHASE6 §11.8): typing or keys into it only with the flag.
+        if (state.IsCommandField && request.Kind is ActionKind.Type or ActionKind.SendKeys && !Policy.AllowSapOkCode)
+        {
+            return Denied("okCodeNotAllowed",
+                "The target is SAP's OK-code field (a command line for transactions); the policy denies typing into it (actions.sap.allowOkCode).", relevant.ImageName);
+        }
+
+        // Without the flag no input may reach that field from elsewhere either: in SAP only one key per sendKeys (a key sequence could move
+        // the focus to the OK-code field, Ctrl+/, and run a transaction) and no text with tabs or line breaks.
+        if (string.Equals(tech, "sap", StringComparison.OrdinalIgnoreCase) && !Policy.AllowSapOkCode && SapInputCouldReachOkCode(request))
+        {
+            return Denied("okCodeNotAllowed",
+                "In SAP GUI a key sequence or text with tabs/line breaks could reach the OK-code field; without actions.sap.allowOkCode only one key per sendKeys and plain text are allowed.",
+                relevant.ImageName);
+        }
+
         return null;
     }
+
+    private static bool SapInputCouldReachOkCode(ActionRequest request) => request.Kind switch
+    {
+        ActionKind.SendKeys => request.Keys is not { Chords: [{ Count: 1 }] },
+        ActionKind.Type => (request.Text ?? "").Any(c => c is '\t' or '\r' or '\n'),
+        _ => false,
+    };
 
     private static string Shorten(string url) => url.Length > 120 ? url[..120] + "…" : url;
 

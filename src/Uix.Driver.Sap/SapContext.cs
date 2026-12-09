@@ -180,6 +180,13 @@ internal sealed class SapCall : IDisposable
         return Own(Api.Invoke(target, member, arguments));
     }
 
+    /// <summary>Right before a dispatch: not cancelled and the grant is still valid (nothing is sent otherwise).</summary>
+    public void EnsureCanAct()
+    {
+        CancellationToken.ThrowIfCancellationRequested();
+        RequireGrant(SapMembers.SetFocus);
+    }
+
     /// <summary>A method of the action catalogue (S30b): only with a grant.</summary>
     public SapValue Act(SapRef target, string member, params SapValue[] arguments)
     {
@@ -307,9 +314,11 @@ public sealed class SapActionGrant
     {
     }
 
-    internal bool IsValid { get; private set; } = true;
+    private volatile bool _valid = true;
 
-    internal void Revoke() => IsValid = false;
+    internal bool IsValid => _valid;
+
+    internal void Revoke() => _valid = false;
 }
 
 /// <summary>"SAP session busy (server round trip)": the session's <c>Busy</c> was true, nothing was called (SPEC-PHASE6 §11.3).</summary>

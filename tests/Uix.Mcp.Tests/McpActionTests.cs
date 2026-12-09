@@ -194,6 +194,22 @@ public sealed class McpActionTests
         AssertNoSecret(mcp, daemon, result);
     }
 
+    [Fact]
+    public async Task A_command_field_is_refused_with_the_policy_hint()
+    {
+        // S30b: SAP's OK-code field (driver-neutral: IsCommandField) needs actions.sap.allowOkCode.
+        await using var daemon = new ActionHarness(ActionHarness.Allow("fake.exe"));
+        daemon.Driver.Configure(daemon.Node("e:104"), s => { s.CommandField = true; s.Editable = true; });
+        await using var mcp = await InProcessMcp.StartAsync(daemon.Pipe, Ct, actions: ["fake.exe"]);
+
+        var result = await mcp.Client.CallToolAsync("uix_type", new JsonObject { ["elementId"] = "e:104", ["text"] = Secret }, ct: Ct);
+        Assert.True(result.IsError);
+        Assert.StartsWith("ActionDenied (okCodeNotAllowed", result.Text);
+        Assert.Contains("actions.sap.allowOkCode", result.Text, StringComparison.Ordinal);
+        Assert.Empty(daemon.Driver.Executed);
+        AssertNoSecret(mcp, daemon, result);
+    }
+
     // ----- the real uix.exe mcp over stdio (AK-MC1) -----------------------------------------------------------------------
 
     [Fact]

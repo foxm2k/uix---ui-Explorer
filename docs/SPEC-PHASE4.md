@@ -137,8 +137,9 @@ Selektor kann im Lauf des Wartens ein anderes Element treffen).
 - **`guarded`** (nur mit `!` in der Allowlist): Terminals und Shells (`WindowsTerminal.exe`, `OpenConsole.exe`, `conhost.exe`,
   `cmd.exe`, `powershell.exe`, `pwsh.exe`, `wsl.exe`, `bash.exe`, `mintty.exe`), `explorer.exe`, `Taskmgr.exe`, `regedit.exe`,
   `mmc.exe`, `ShellExperienceHost.exe`, `StartMenuExperienceHost.exe`, `SearchHost.exe`; seit S25 (SPEC-PHASE5 §4.6) außerdem
-  Remote-Desktop- und VM-Clients (`mstsc.exe`, `msrdc.exe`, `vmconnect.exe`). Grund: Eingaben dort sind Code-Ausführung, wirken auf
-  die Shell bzw. auf einem anderen Rechner.
+  Remote-Desktop- und VM-Clients (`mstsc.exe`, `msrdc.exe`, `vmconnect.exe`); seit S30b (SPEC-PHASE6 §11.8) SAP Logon, SAP Logon
+  Pad und SAP GUI (`saplogon.exe`, `saplgpad.exe`, `sapgui.exe`). Grund: Eingaben dort sind Code-Ausführung, wirken auf die Shell, auf einem anderen Rechner
+  bzw. starten Transaktionen in einem Geschäftssystem.
 - Die Listen stehen im Code (`ProtectedProcesses`) und in dieser Spezifikation; ein Contract-Test vergleicht beide.
 
 ### 3.6 Sensible Eingaben, Audit-Log und Redaction
@@ -225,7 +226,7 @@ auflösen (count == 1) → Prüfungen (§4.2) → [scrollIntoView] → stabil �
 | Code | Name | `data.reason` |
 |---|---|---|
 | -32009 | `ActionsDisabled` | – (Meldung nennt den Startbefehl `uix daemon --allow-actions --allow-process <exe> --replace`) |
-| -32010 | `ActionDenied` | `notAllowlisted`, `protectedProcess`, `clientIntegrity`, `sensitiveTarget`, `modeNotAllowed`, `techNotAllowed`, `originNotAllowed`, `blockedChord` |
+| -32010 | `ActionDenied` | `notAllowlisted`, `protectedProcess`, `clientIntegrity`, `sensitiveTarget`, `modeNotAllowed`, `techNotAllowed`, `originNotAllowed`, `okCodeNotAllowed` (ab S30b), `blockedChord` |
 | -32011 | `NotActionable` | `notFound`, `ambiguous`, `notVisible`, `notEnabled`, `notEditable`, `notStable`, `occluded`, `noSemanticEquivalent`, `unsupported`, `invalidSelector` |
 | -32012 | `ActionFailed` | `foregroundDenied`, `userInput`, `desktopLocked`, `pickerActive`, `driverError`, `cancelled`, `verifyFailed` (nur wo ausdrücklich verlangt) |
 

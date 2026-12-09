@@ -52,6 +52,8 @@ public static class SapMembers
     public const string Position = "Position";
     public const string Columns = "Columns";
     public const string Title = "Title";
+    public const string Entries = "Entries";
+    public const string Pos = "Pos";
 
     // ---- Read: methods (searches and the scripting engine; none of them changes SAP GUI) ----
     public const string GetScriptingEngine = "GetScriptingEngine";
@@ -73,7 +75,7 @@ public static class SapMembers
     {
         Id, Type, TypeAsNumber, Name, Text, Tooltip, DefaultTooltip, Changeable, ScreenLeft, ScreenTop, Width, Height, Children, Count,
         Handle, Info, Program, ScreenNumber, Transaction, SystemName, Busy, DisabledByServer, SubType, IconName, Selected, Key, Value,
-        RowCount, ColumnCount, ColumnOrder, VisibleRowCount, FirstVisibleRow, VerticalScrollbar, Position, Columns, Title,
+        RowCount, ColumnCount, ColumnOrder, VisibleRowCount, FirstVisibleRow, VerticalScrollbar, Position, Columns, Title, Entries, Pos, SelectedRows,
         GetScriptingEngine, ElementAt, FindById, GetCellValue, GetCell,
     };
 

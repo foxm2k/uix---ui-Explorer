@@ -173,6 +173,12 @@ public sealed record ActionTargetState
     public string? UnsupportedDetail { get; init; }
 
     /// <summary>
+    /// The element is a command line that runs what is typed into it (SAP OK-code field, SPEC-PHASE6 §11.8): <c>type</c> and
+    /// <c>sendKeys</c> into it need an extra policy flag (<c>actions.sap.allowOkCode</c>), otherwise <c>ActionDenied okCodeNotAllowed</c>.
+    /// </summary>
+    public bool IsCommandField { get; init; }
+
+    /// <summary>
     /// URL of the document the element belongs to (CDP: its frame's document), for the policy's <c>allowedOrigins</c>
     /// (SPEC-PHASE4 §3.3); <c>null</c> = the driver has no URLs (UIA, MSAA, Java).
     /// </summary>

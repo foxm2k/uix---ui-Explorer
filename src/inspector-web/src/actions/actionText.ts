@@ -49,7 +49,7 @@ export function reasonHint(reason: string | undefined): string | undefined {
     case 'notAllowlisted':
       return 'The target process is not on the daemon’s allowlist (--allow-process).';
     case 'protectedProcess':
-      return 'Uix never acts on itself, sign-in or UAC UI, and on terminals, shells or Explorer only if the allowlist confirms them with “!”.';
+      return 'Uix never acts on itself, sign-in or UAC UI, and on terminals, shells, Explorer or SAP Logon only if the allowlist confirms them with “!”.';
     case 'clientIntegrity':
       return 'The Inspector runs with lower rights than the daemon.';
     case 'sensitiveTarget':
@@ -60,6 +60,8 @@ export function reasonHint(reason: string | undefined): string | undefined {
       return 'The daemon’s policy does not allow actions for this technology.';
     case 'originNotAllowed':
       return 'The daemon’s policy does not allow actions on this web page (allowedOrigins).';
+    case 'okCodeNotAllowed':
+      return 'The target is SAP’s OK-code field (a command line for transactions); the policy allows typing there only with actions.sap.allowOkCode.';
     case 'blockedChord':
       return 'This key combination is never sent (Win key, Alt+Tab, Ctrl+Esc, Ctrl+Alt+…).';
     case 'accessDenied':
@@ -107,7 +109,7 @@ export function reasonHint(reason: string | undefined): string | undefined {
 export function warningText(warning: string): string {
   switch (warning) {
     case 'TargetBusy':
-      return 'TargetBusy: the target may not answer until the action ends (e.g. while a modal dialog is open).';
+      return 'TargetBusy: the target may not answer until the action ends (e.g. while a modal dialog is open or SAP waits for its server).';
     case 'VerifyMismatch':
       return 'VerifyMismatch: a re-read did not show the expected effect.';
     case 'TargetMayBlock':

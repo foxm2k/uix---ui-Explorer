@@ -19,6 +19,7 @@ internal sealed class ActionDaemon : IDisposable
     public const string WpfProcess = "Uix.TestApp.Wpf.exe";
     public const string WinFormsProcess = "Uix.TestApp.WinForms.exe";
     public const string MsaaProcess = "Uix.TestApp.Msaa.exe";
+    public const string SapProcess = "Uix.TestApp.Sap.exe";
 
     private readonly Process _process;
     private readonly StringBuilder _log = new();
@@ -74,8 +75,22 @@ internal sealed class ActionDaemon : IDisposable
     public static Task<ActionDaemon> StartForTestBrowserAsync(string directory, string policyFile, params string[] options) =>
         StartCoreAsync(directory, ["msedge.exe"], ["--no-hardware", "--policy", policyFile, .. options]);
 
+    /// <summary>
+    /// A daemon for SAP actions on the test COM app (S30b): only <c>Uix.TestApp.Sap.exe</c> on the allowlist, the policy file confines
+    /// it to <c>techs: ["sap"]</c>, no hardware input; the SAP test profile <c>UIX_SAP_TEST_ROT</c> points the driver at the app's ROT
+    /// entry (no registry, no SAP GUI). Without <paramref name="policyFile"/> the daemon is read-only.
+    /// </summary>
+    public static Task<ActionDaemon> StartForSapAsync(string directory, string rotName, string? policyFile)
+    {
+        var environment = new Dictionary<string, string> { ["UIX_SAP_TEST_ROT"] = rotName };
+        return policyFile is null
+            ? StartCoreAsync(directory, null, [], environment)
+            : StartCoreAsync(directory, [SapProcess], ["--no-hardware", "--policy", policyFile], environment);
+    }
+
     /// <param name="processes">The allowlist; <c>null</c> = a read-only daemon (no <c>--allow-actions</c>, no audit log).</param>
-    private static async Task<ActionDaemon> StartCoreAsync(string directory, string[]? processes, string[] options)
+    private static async Task<ActionDaemon> StartCoreAsync(
+        string directory, string[]? processes, string[] options, IReadOnlyDictionary<string, string>? environment = null)
     {
         var pipe = $"uix.test.{Guid.NewGuid():N}";
         var audit = Path.Combine(directory, $"actions-{Guid.NewGuid():N}.log");
@@ -91,6 +106,11 @@ internal sealed class ActionDaemon : IDisposable
                      .Concat(actions).Concat(options))
         {
             start.ArgumentList.Add(arg);
+        }
+
+        foreach (var (key, value) in environment ?? new Dictionary<string, string>())
+        {
+            start.Environment[key] = value;
         }
 
         var daemon = new ActionDaemon(pipe, audit, Process.Start(start)!);

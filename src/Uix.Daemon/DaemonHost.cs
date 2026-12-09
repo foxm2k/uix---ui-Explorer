@@ -11,6 +11,7 @@ using Uix.Driver.Msaa.Actions;
 using Uix.Driver.Ocr;
 using Uix.Driver.Ocr.Actions;
 using Uix.Driver.Sap;
+using Uix.Driver.Sap.Actions;
 using Uix.Driver.Uia;
 using Uix.Driver.Web;
 using Uix.Driver.Web.Actions;
@@ -226,9 +227,9 @@ public static class DaemonHost
                 policy, new WindowsActionPlatform(),
                 [
                     new UiaActionableDriver(driver), new CdpActionableDriver(cdp), new MsaaActionableDriver(msaa), new JavaActionableDriver(java),
-                    new OcrActionableDriver(ocr), new WebActionableDriver(web),
+                    new OcrActionableDriver(ocr), new WebActionableDriver(web), new SapActionableDriver(sap),
                 ],
-                ExecutorFactory: runtime => new WindowsActionExecutors(driver, cdp, msaa, java, web, ui, runtime),
+                ExecutorFactory: runtime => new WindowsActionExecutors(driver, cdp, msaa, java, web, sap, ui, runtime),
                 Flash: flash),
             recorder);
 

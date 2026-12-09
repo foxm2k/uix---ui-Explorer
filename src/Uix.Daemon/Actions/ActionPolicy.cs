@@ -76,7 +76,7 @@ public sealed record ActionAuditOptions(string? Path = null, bool LogText = fals
 /// </summary>
 public sealed record ActionPolicy
 {
-    public static IReadOnlyList<string> KnownTechs { get; } = ["uia", "cdp", "msaa", "java", "ocr", "web"];
+    public static IReadOnlyList<string> KnownTechs { get; } = ["uia", "cdp", "msaa", "java", "ocr", "web", "sap"];
 
     /// <summary>A read-only daemon (the default, also for every auto-start).</summary>
     public static ActionPolicy Disabled { get; } = new() { Enabled = false };
@@ -113,6 +113,12 @@ public sealed record ActionPolicy
 
     public ActionAuditOptions Audit { get; init; } = new();
 
+    /// <summary>
+    /// <c>actions.sap.allowOkCode</c> (SPEC-PHASE6 §11.8): <c>type</c>/<c>sendKeys</c> into a SAP OK-code field (a command line for
+    /// transactions) – off by default (<c>ActionDenied okCodeNotAllowed</c>).
+    /// </summary>
+    public bool AllowSapOkCode { get; init; }
+
     public bool AllowsTech(string tech) => Techs.Contains(tech, StringComparer.OrdinalIgnoreCase);
 
     public IReadOnlyList<string> Modes => [.. AllowSemantic ? ["semantic"] : Array.Empty<string>(), .. AllowHardware ? ["hardware"] : Array.Empty<string>()];
@@ -143,7 +149,8 @@ public sealed record ActionPolicy
 
     /// <summary><c>for A.exe, B.exe; modes semantic, hardware; techs …; sensitive input denied</c>.</summary>
     public string DescribeScope() =>
-        $"for {string.Join(", ", AllowedProcesses)}; modes {string.Join(", ", Modes)}; techs {string.Join(", ", Techs)}; sensitive input {(AllowSensitiveInput ? "allowed" : "denied")}";
+        $"for {string.Join(", ", AllowedProcesses)}; modes {string.Join(", ", Modes)}; techs {string.Join(", ", Techs)}; sensitive input {(AllowSensitiveInput ? "allowed" : "denied")}" +
+        (AllowSapOkCode ? "; SAP OK-code field allowed" : "");
 }
 
 /// <summary>Start options of <c>uix daemon</c> that concern actions (SPEC-PHASE4 §8). Flags replace the file's value.</summary>
@@ -177,7 +184,9 @@ public sealed class ActionPolicyException(string message) : Exception(message);
 public static class ActionPolicyLoader
 {
     private static readonly string[] s_actionKeys =
-        ["allowedProcesses", "modes", "techs", "sensitiveInput", "defaultTimeoutMs", "restoreCursor", "flash", "allowedOrigins", "audit"];
+        ["allowedProcesses", "modes", "techs", "sensitiveInput", "defaultTimeoutMs", "restoreCursor", "flash", "allowedOrigins", "audit", "sap"];
+
+    private static readonly string[] s_sapKeys = ["allowOkCode"];
 
     private static readonly string[] s_auditKeys = ["path", "logText", "maxSizeMb", "keep"];
 
@@ -333,11 +342,19 @@ public static class ActionPolicyLoader
                 "flash" => policy with { Flash = Bool(value, key) },
                 "allowedOrigins" => policy with { AllowedOrigins = ParseOrigins(Strings(value, key), key) },
                 "audit" => policy with { Audit = ParseAudit(value, policy.Audit) },
+                "sap" => ParseSap(value, policy),
                 _ => policy,
             };
         }
 
         return policy;
+    }
+
+    private static ActionPolicy ParseSap(JsonElement sap, ActionPolicy policy)
+    {
+        RequireObject(sap, "actions.sap");
+        RejectUnknown(sap, "actions.sap", s_sapKeys);
+        return sap.TryGetProperty("allowOkCode", out var allow) ? policy with { AllowSapOkCode = Bool(allow, "actions.sap.allowOkCode") } : policy;
     }
 
     private static ActionAuditOptions ParseAudit(JsonElement audit, ActionAuditOptions options)

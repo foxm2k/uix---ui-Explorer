@@ -1,7 +1,7 @@
 # SPEC – Uix Phase 6 (Browser-Extension `web::` und SAP GUI Scripting `sap::`)
-Status: v0.4 · 2026-12-09 · Planung mit dem User abgestimmt (Entscheidungen E1–E12, §17), Probes P-W1…P-W5 ausgewertet
+Status: v0.5 · 2026-12-09 · Planung mit dem User abgestimmt (Entscheidungen E1–E12, §17), Probes P-W1…P-W5 ausgewertet
 (`docs/ARCHITECTURE.md` §17.1: Frame-Verknüpfung per `postMessage`, Tab-Zuordnung über Render-Widgets, AK-W4 präzisiert), S28 umgesetzt
-(ARCHITECTURE §17.2), S29a/S29b umgesetzt (§17.3/§17.4), P-S1 ausgewertet (§17.1), S30a (SAP lesend) umgesetzt (§17.5) · verbindlich für Phase 6, ergänzt `SPEC.md` und `docs/SPEC-PHASE2.md` …
+(ARCHITECTURE §17.2), S29a/S29b umgesetzt (§17.3/§17.4), P-S1 ausgewertet (§17.1), S30a (SAP lesend) und S30b (SAP-Aktionen) umgesetzt (§17.5/§17.6) · verbindlich für Phase 6, ergänzt `SPEC.md` und `docs/SPEC-PHASE2.md` …
 `docs/SPEC-PHASE5.md`. Bei Widerspruch gilt für Phase-6-Themen dieses Dokument; alles, was hier nicht geändert wird, gilt
 unverändert aus den anderen.
 
@@ -302,13 +302,42 @@ uix ext status    [--json]
 | Sitzung busy | `session.Busy` | `Timeout`/`PartialResult` |
 
 ### 11.8 Aktionen (S30b)
-- `saplogon.exe` und `saplgpad.exe` sind **`guarded`** (nur mit `!` in der Allowlist; das OK-Code-Feld ist eine Kommandozeile für
-  Transaktionen). `type`/`sendKeys` in ein `okcode-field` zusätzlich nur mit dem Policy-Flag `actions.sap.allowOkCode: true` (sonst
-  `ActionDenied okCodeNotAllowed`).
-- Katalog: `press` (click/invoke), `Text` setzen (type), `Selected` (Checkbox/Radio), `Key`/`Value` (Combobox), `Select` (Tab, Zeile),
-  `SetFocus` (focus), Grid `SetCurrentCell`/`SelectedRows`, `SendVKey` nur für benannte Tasten aus SPEC-PHASE4 §5.4 auf ein Fenster.
-  Ein Aufruf, der nicht binnen 1 s zurückkehrt (Server-Roundtrip), ergibt `dispatched` + `TargetBusy`.
-- Passwortfelder: `type` nur mit `sensitiveInput: allow`, Text immer redigiert.
+- `sap` steht in `ActionPolicy.techs` (Default „alle Treiber“ enthält es). `saplogon.exe`, `saplgpad.exe` und `sapgui.exe` (per
+  Verknüpfung/Kommandozeile gestartete Sitzungen) sind **`guarded`** (nur mit `!` in der Allowlist, SPEC-PHASE4 §3.5). `type`/`sendKeys` in ein `okcode-field` (eine Kommandozeile für Transaktionen) zusätzlich
+  nur mit dem Policy-Flag `actions.sap.allowOkCode: true`, sonst `ActionDenied okCodeNotAllowed` (Guard-Schritt 7, auch im `dryRun`).
+  Treiberneutral meldet der Zustand das als `ActionTargetState.IsCommandField`; `focus` auf das Feld bleibt erlaubt. Damit auch von
+  anderen Elementen nichts ins Feld gelangt, erlaubt der Guard für `sap` ohne das Flag nur **eine** Taste pro `sendKeys` (eine Folge
+  könnte per Ctrl+/ ins OK-Code-Feld springen) und keinen Text mit Tab/Zeilenumbruch (sonst ebenfalls `okCodeNotAllowed`). Hinweis:
+  Enter (`SendVKey(0)`) führt aus, was bereits im OK-Code-Feld steht – das kann ohne Flag nur der User selbst eingetragen haben.
+- Nur semantisch über die Aktions-Allowlist (`SapMembers.Action`), jeweils unter einer `SapActionGrant` für genau diese Aktion, auf der
+  STA-Lane des SAP-Prozesses (`WorkerPool.InvokeActionAsync`); vor dem einen verändernden Aufruf wird nur gelesen (`WM_NULL`, `Busy`,
+  Bildschirm, Element). Methoden:
+
+  | Aktion | Ziel | Aufruf (`method` im Ergebnis) |
+  |---|---|---|
+  | click/invoke | Button | `Press()` (`sap.press`) |
+  | click/invoke/select | Tab, Radiobutton, Menüeintrag | `Select()` (`sap.select`) |
+  | click/invoke (umschalten), select (setzen) | Checkbox (auch in einer Table-Control-Zelle) | `Selected` (`sap.setSelected`) |
+  | click/focus | Textfeld, Combobox, Table-Control-Zelle | `SetFocus()` (`sap.setFocus`) |
+  | type | änderbares Feld bzw. Table-Control-Zelle | `Text` (`sap.setText`; Anhängen liest den alten Text, nie bei Passwort) |
+  | select `itemText`/`itemNth` | Combobox | `Key` über `Entries` (`sap.setKey`; `itemText` zuerst als Text, sonst als Schlüssel) |
+  | click/focus/select | Grid-Zelle | `SetCurrentCell(row, column)` (`sap.setCurrentCell`) |
+  | select (`additive`) | Grid-Zeile | `SelectedRows` (`sap.selectRows`) |
+  | sendKeys | jedes SAP-Element | `SendVKey(n)` auf dessen Fenster `wnd[n]` (`sap.sendVKey`), nur eine benannte Taste: Enter = 0, F1–F12 = 1–12, Shift+F = 13–24, Ctrl+F = 25–36, Ctrl+Shift+F = 37–48; SAPs Fokus bleibt (für F4 o. Ä. erst `focus`) |
+
+  Table-Control-Zellen sind echte Komponenten (`GetCell` einer geladenen Zeile); Zeilen eines Table-Controls haben keine semantische
+  Auswahl. Grid-Zeilen/-Zellen haben im Scripting-API kein eigenes Rechteck: Geladene gelten über das Rechteck des Grids als sichtbar,
+  Hardware-Eingaben auf sie gibt es nicht (der Punkt träfe eine andere Zelle). Schreibgeschützte Felder nehmen den Fokus (click/focus),
+  `type` verlangt ein änderbares Feld. Nichts wird gescrollt (`scrollIntoView` immer nein); nicht geladene Zeilen sind `offscreen` und haben keine Zellen. Andere Tasten, Doppel-/Rechts-
+  klicks und Offsets gibt es nur per Hardware, wenn die Policy sie erlaubt (sonst `modeNotAllowed` bzw. `noSemanticEquivalent`).
+- Verifikation durch erneutes Lesen (`Text`, `Selected`, `Key`); scheitert das Lesen (die Aktion hat den Bildschirm gewechselt), bleibt
+  das Ergebnis ohne `verified`. Ein Fehler des verändernden Aufrufs selbst ergibt `ActionFailed driverError` mit `partial: true` (nie
+  `ElementStale`/„nicht ausgeführt“); Abbruch und Grant werden vor dem Dispatch geprüft. Ein Aufruf, der nicht binnen 1 s zurückkehrt (Server-Roundtrip,
+  `session.Busy`), ergibt `dispatched` + `TargetBusy` ohne Retry (Invariante 17); bis zum Ende des Roundtrips ruft Uix auf der
+  busy Sitzung nichts auf (Lesen scheitert mit `Timeout`, Aktionen warten bzw. enden ohne Aufruf).
+- Passwortfelder: `type` nur mit `sensitiveInput: allow`, Text immer redigiert, nie zurückgelesen (kein `verified`); ist ein Feld nach
+  den Prüfungen sensibel geworden, wird nichts getippt (`ElementStale`). `ReadValueAsync` liefert für sie `Secret`.
+- Der Recorder zeichnet SAP nicht über `sap::` auf (nur explizit, Invariante 26): Er nutzt wie bisher UIA-Treffer ohne COM.
 
 ## 12. Protokoll-Delta
 | Änderung | Slice |
@@ -317,7 +346,7 @@ uix ext status    [--json]
 | Bridge-DTOs `Uix.Protocol/Bridge` → `bridge.schema.json`, `bridge.ts` (intern, `bridgeVersion` 1) | S28 |
 | Tech `web` in `ActionPolicy.techs` (erst zusammen mit der `allowedOrigins`-Pflicht und `act.*`; in S28 → `techNotAllowed`, Abgleich mit dem User 2026-12-08) | S29a |
 | `allowedOrigins` gilt auch für `web` und ist dort Pflicht; Warnung `SyntheticEvents`; Bridge `dom.state` (lesend) und `act.*` | S29a |
-| Tech `sap`; Policy `actions.sap.allowOkCode`; `ActionDenied okCodeNotAllowed`; `guarded` `saplogon.exe`/`saplgpad.exe` | S30 |
+| Tech `sap` (S30a); `sap` in `ActionPolicy.techs`, Policy `actions.sap.allowOkCode`, `ActionDenied okCodeNotAllowed`, `guarded` `saplogon.exe`/`saplgpad.exe`, Aktions-`method`s `sap.*` (S30b) | S30a/S30b |
 | Konfiguration `drivers.web { enabled }`, `drivers.sap { enabled }` in `config.json` | S28/S30 |
 
 Jede Änderung folgt Invariante 11; die Bridge-DTOs folgen denselben DTO-Regeln (Invariante 10) und `SchemaExport --check`.

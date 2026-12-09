@@ -41,7 +41,7 @@ internal sealed record SapTableShape(bool IsGrid, int RowCount, int FirstVisible
 /// <summary>The SAP driver's work on its STA lanes (ARCHITECTURE §6.4): everything here runs on the lane of the SAP process.</summary>
 public sealed partial class SapDriver
 {
-    private sealed class LaneCall(SapCall call, SapDriver driver, int processId)
+    private sealed partial class LaneCall(SapCall call, SapDriver driver, int processId)
     {
         private readonly Dictionary<long, SapCalibration> _calibrations = [];
 

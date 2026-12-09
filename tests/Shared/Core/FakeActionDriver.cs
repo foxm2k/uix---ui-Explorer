@@ -13,6 +13,9 @@ public sealed class FakeActionState
 
     public bool Sensitive { get; set; }
 
+    /// <summary>A command line such as SAP's OK-code field (<see cref="ActionTargetState.IsCommandField"/>).</summary>
+    public bool CommandField { get; set; }
+
     public bool Focusable { get; set; } = true;
 
     /// <summary>Semantic method for every request; <c>null</c> = by role (see <see cref="FakeActionDriver"/>).</summary>
@@ -108,6 +111,7 @@ public sealed class FakeActionDriver(string tech = "uia") : IActionableDriver, I
             Bounds = node.Bounds,
             IsEditable = editable,
             IsSensitive = state.Sensitive,
+            IsCommandField = state.CommandField,
             IsFocusable = state.Focusable,
             ProcessId = state.ProcessId,
             TopLevelWindow = state.TopLevelWindow,
