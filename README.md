@@ -1,163 +1,183 @@
-# Uix – UI explorer and selector daemon for Windows
+# Uix – UI-Explorer und Selektor-Daemon für Windows
 
-Uix inspects the user interface of Windows applications across technologies and turns any element into a robust, readable
-selector. A local daemon talks to the applications (UI Automation, Chromium, MSAA/IAccessible2, Java, OCR, a browser
-extension, SAP GUI); the Inspector GUI, the `uix` CLI, a Python and a C# client and an MCP server for AI agents all speak the
-same JSON-RPC protocol to it.
+[![CI](https://github.com/foxm2k/uix---ui-Explorer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/foxm2k/uix---ui-Explorer/actions/workflows/ci.yml)
+[![Version](https://img.shields.io/badge/version-1.0.0--rc.1-orange)](CHANGELOG.md)
+[![Lizenz: MIT](https://img.shields.io/badge/Lizenz-MIT-green)](LICENSE)
+[![Plattform](https://img.shields.io/badge/Plattform-Windows%2011%20x64-0078D6?logo=windows11&logoColor=white)](#schnellstart)
+[![.NET 10](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/download/dotnet/10.0)
+[![Python ≥ 3.11](https://img.shields.io/badge/Python-%E2%89%A5%203.11-3776AB?logo=python&logoColor=white)](python/README.md)
+[![Node.js ≥ 22.12](https://img.shields.io/badge/Node.js-%E2%89%A5%2022.12-5FA04E?logo=nodedotjs&logoColor=white)](#bauen-testen-entwickeln)
+[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](src/inspector-web)
+[![Protokoll](https://img.shields.io/badge/Protokoll-JSON--RPC%202.0%20%2F%20NDJSON-555555)](SPEC.md)
+[![MCP](https://img.shields.io/badge/MCP-14%20Lese--Tools-8A2BE2)](#claude-code--mcp)
+[![Browser-Extension](https://img.shields.io/badge/Chrome%20%2F%20Edge-Manifest%20V3-4285F4?logo=googlechrome&logoColor=white)](#browser-extension-web)
+[![Treiber](https://img.shields.io/badge/Treiber-UIA%20%C2%B7%20CDP%20%C2%B7%20MSAA%20%C2%B7%20Java%20%C2%B7%20OCR%20%C2%B7%20Web%20%C2%B7%20SAP-informational)](#treiber-und-funktionen)
 
-- **Inspect** – live picker with a highlight overlay, visual tree, properties, element screenshots, an LLM-friendly page
-  snapshot and Set-of-Mark screenshots.
-- **Select** – a CSS-like selector language with technology switches (`cdp::`, `java::`, …), fuzzy matching (`~=`) and
-  spatial anchors (`:right-of(…)`), plus a generator that writes stable selectors for you.
-- **Act, safely** – `click`, `type`, `sendKeys`, `invoke`, `select`, `focus` with auto-waiting, only on a daemon that was
-  explicitly unlocked for named processes. Read-only by default.
-- **Record** – capture what a user does and export it as Python, C# or PowerShell code (no replay engine, no workflow format).
+Uix untersucht die Oberfläche von Windows-Anwendungen über Technologiegrenzen hinweg und macht aus jedem Element einen robusten,
+lesbaren Selektor. Ein lokaler Daemon spricht mit den Anwendungen (UI Automation, Chromium, MSAA/IAccessible2, Java, OCR, eine
+Browser-Extension, SAP GUI); die Inspector-GUI, die `uix`-CLI, ein Python- und ein C#-Client sowie ein MCP-Server für KI-Agenten
+sprechen alle dasselbe JSON-RPC-Protokoll mit ihm.
 
-Uix is a clean-room implementation: no code, documentation, syntax or assets of commercial RPA tools were used.
+- **Untersuchen** – Live-Picker mit Highlight-Overlay, visueller Baum, Properties, Element-Screenshots, ein LLM-freundlicher
+  Seiten-Snapshot und Set-of-Mark-Screenshots.
+- **Selektieren** – eine CSS-artige Selektorsprache mit Technologiewechseln (`cdp::`, `java::`, …), unscharfen Treffern (`~=`)
+  und räumlichen Ankern (`:right-of(…)`), dazu ein Generator, der stabile Selektoren für dich schreibt.
+- **Sicher handeln** – `click`, `type`, `sendKeys`, `invoke`, `select`, `focus` mit Auto-Waiting, nur auf einem Daemon, der
+  ausdrücklich für benannte Prozesse freigeschaltet wurde. Standardmäßig nur lesend.
+- **Aufzeichnen** – erfassen, was ein Nutzer tut, und als Python-, C#- oder PowerShell-Code exportieren (keine Replay-Engine,
+  kein Ablaufformat).
 
-> **Status:** `1.0.0-rc.1` – release candidate. The authoritative specification is [`SPEC.md`](SPEC.md) (German), the
-> architecture is described in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), the changes in [`CHANGELOG.md`](CHANGELOG.md).
+Uix ist eine Clean-Room-Implementierung: Es wurden weder Code noch Dokumentation, Syntax oder Assets kommerzieller RPA-Werkzeuge
+verwendet.
 
-<!-- Screenshots: add images under docs/images/ and reference them here. -->
-| Inspector | Selector editor | Set-of-Mark |
+> **Status:** `1.0.0-rc.1` – Release Candidate. Die maßgebliche Spezifikation ist [`SPEC.md`](SPEC.md), die Architektur steht in
+> [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), die Änderungen in [`CHANGELOG.md`](CHANGELOG.md).
+
+<!-- Screenshots: Bilder unter docs/images/ ablegen und hier verlinken. -->
+| Inspector | Selektor-Editor | Set-of-Mark |
 |---|---|---|
-| *screenshot placeholder* | *screenshot placeholder* | *screenshot placeholder* |
+| *Platzhalter für Screenshot* | *Platzhalter für Screenshot* | *Platzhalter für Screenshot* |
 
-## Architecture
+## Architektur
 
 ```mermaid
 flowchart LR
     subgraph Clients
         INS["Inspector<br/>(WPF + WebView2 + React)"]
-        CLI["uix CLI"]
-        PY["Python client<br/>uix-client"]
-        CS["C# client<br/>Uix.Client"]
-        MCP["uix mcp<br/>(MCP server, stdio)"]
+        CLI["uix-CLI"]
+        PY["Python-Client<br/>uix-client"]
+        CS["C#-Client<br/>Uix.Client"]
+        MCP["uix mcp<br/>(MCP-Server, stdio)"]
     end
-    subgraph Daemon["uix daemon (per user session)"]
+    subgraph Daemon["uix daemon (pro Benutzersitzung)"]
         RPC["JSON-RPC 2.0 / NDJSON<br/>\\.\pipe\uix.v1.&lt;session&gt;"]
-        ROUTER["Driver router<br/>claims · stitching · tech::"]
-        GUARD["ActionGuard<br/>default deny"]
+        ROUTER["Treiber-Router<br/>Claims · Stitching · tech::"]
+        GUARD["ActionGuard<br/>Default-Deny"]
         RPC --> ROUTER
         RPC --> GUARD --> ROUTER
     end
-    subgraph Drivers
+    subgraph Treiber
         UIA["uia<br/>UI Automation"]
         CDP["cdp<br/>Chromium DevTools"]
         MSAA["msaa<br/>MSAA / IA2"]
         JAVA["java<br/>Java Access Bridge"]
         OCR["ocr<br/>Windows.Media.Ocr"]
-        WEB["web<br/>browser extension"]
+        WEB["web<br/>Browser-Extension"]
         SAP["sap<br/>SAP GUI Scripting"]
     end
     INS & CLI & PY & CS & MCP --> RPC
     ROUTER --> UIA & CDP & MSAA & JAVA & OCR & WEB & SAP
-    WEB -.bridge pipe.- NH["Uix.NativeHost<br/>(native messaging)"] -.stdio.- EXT["Chrome/Edge extension<br/>(Manifest V3)"]
+    WEB -.Bridge-Pipe.- NH["Uix.NativeHost<br/>(Native Messaging)"] -.stdio.- EXT["Chrome/Edge-Extension<br/>(Manifest V3)"]
 ```
 
-Clients only know the protocol; elements leave the daemon as opaque ids (`e:42`). Coordinates are physical screen pixels.
+Clients kennen nur das Protokoll; Elemente verlassen den Daemon als opake IDs (`e:42`). Koordinaten sind physische
+Bildschirmpixel.
 
-## Drivers and features
+## Treiber und Funktionen
 
-| Tech | Technology | Read | Actions | Needs |
+| Tech | Technologie | Lesen | Aktionen | Voraussetzung |
 |---|---|---|---|---|
-| `uia` | UI Automation (WPF, WinForms, Win32, UWP, Qt, …) | always | patterns + hardware input | – |
-| `cdp` | Chromium DevTools Protocol (Chrome, Edge, Electron, WebView2) | loopback only | page input events | browser started with `--remote-debugging-port=0` and its own profile |
-| `msaa` | MSAA / IAccessible2 (Firefox, Thunderbird, LibreOffice, legacy apps) | explicit `msaa::` | default action, select, value | – |
-| `java` | Java Access Bridge (Swing/AWT) | yes | JAB actions, clicks via hardware | 64-bit JVM with the Access Bridge enabled |
-| `ocr` | Windows OCR, fully local | explicit `ocr::` | hardware click/focus only | an installed OCR language |
-| `web` | Chrome/Edge extension + native messaging | after granting site access | content-script events (`allowedOrigins` required) | `uix ext install`, extension loaded |
-| `sap` | SAP GUI Scripting (COM) | explicit `sap::` | allowlisted methods, guarded | SAP GUI with scripting enabled |
+| `uia` | UI Automation (WPF, WinForms, Win32, UWP, Qt, …) | immer | Patterns + Hardware-Input | – |
+| `cdp` | Chromium DevTools Protocol (Chrome, Edge, Electron, WebView2) | nur Loopback | Eingabe-Events der Seite | Browser mit `--remote-debugging-port=0` und eigenem Profil gestartet |
+| `msaa` | MSAA / IAccessible2 (Firefox, Thunderbird, LibreOffice, Altanwendungen) | explizit `msaa::` | Default-Aktion, Auswahl, Wert | – |
+| `java` | Java Access Bridge (Swing/AWT) | ja | JAB-Aktionen, Klicks per Hardware | 64-Bit-JVM mit aktivierter Access Bridge |
+| `ocr` | Windows-OCR, vollständig lokal | explizit `ocr::` | nur Hardware-Klick/-Fokus | eine installierte OCR-Sprache |
+| `web` | Chrome/Edge-Extension + Native Messaging | nach Freigabe der Website | Events über das Content-Script (`allowedOrigins` Pflicht) | `uix ext install`, Extension geladen |
+| `sap` | SAP GUI Scripting (COM) | explizit `sap::` | Methoden aus einer Allowlist, `guarded` | SAP GUI mit aktiviertem Scripting |
 
-| Feature | CLI | Python | C# | MCP | Inspector |
+| Funktion | CLI | Python | C# | MCP | Inspector |
 |---|---|---|---|---|---|
-| Tree, properties, hit-test | `tree`, `props`, `at` | ✓ | ✓ | ✓ | ✓ |
-| Live picker | `pick` | ✓ | ✓ | `uix_pick` | ✓ |
-| Validate / highlight / generate selectors | `validate`, `highlight`, `generate` | ✓ | ✓ | ✓ | ✓ |
-| Element screenshot, Set-of-Mark | `screenshot [--annotate]` | ✓ | ✓ | ✓ | ✓ |
-| LLM snapshot | `snapshot` | ✓ | ✓ | ✓ | – |
-| Live tree events | – | `tree_watch` | ✓ | – | "Live refresh" |
-| Actions (opt-in) | `click`, `type`, … | ✓ | ✓ | `--allow-actions` | "Test action" |
-| Recorder + code export | – | ✓ | ✓ | – | ✓ |
+| Baum, Properties, Hit-Test | `tree`, `props`, `at` | ✓ | ✓ | ✓ | ✓ |
+| Live-Picker | `pick` | ✓ | ✓ | `uix_pick` | ✓ |
+| Selektoren prüfen / hervorheben / erzeugen | `validate`, `highlight`, `generate` | ✓ | ✓ | ✓ | ✓ |
+| Element-Screenshot, Set-of-Mark | `screenshot [--annotate]` | ✓ | ✓ | ✓ | ✓ |
+| LLM-Snapshot | `snapshot` | ✓ | ✓ | ✓ | – |
+| Live-Baum-Events | – | `tree_watch` | ✓ | – | „Live refresh“ |
+| Aktionen (opt-in) | `click`, `type`, … | ✓ | ✓ | `--allow-actions` | „Test action“ |
+| Recorder + Code-Export | – | ✓ | ✓ | – | ✓ |
 
-A selector example:
+Selektor-Beispiele:
 
 ```text
 window[process="msedge.exe"] >> cdp::button[attr.data-testid="save"]
 window[name~="Rechnung"] >> edit:right-of(text[name="Betrag:"])
 ```
 
-## Security model
+## Sicherheitsmodell
 
-Uix reads by default and never acts on its own. In short (details in [`SPEC.md`](SPEC.md) §11 and [`SECURITY.md`](SECURITY.md)):
+Uix liest standardmäßig nur und handelt nie von sich aus. Kurz gefasst (Details in [`SPEC.md`](SPEC.md) §11 und
+[`SECURITY.md`](SECURITY.md)):
 
-- **Read-only by default.** Actions exist only on a daemon started with
-  `uix daemon --allow-actions --allow-process <exe>…`. Auto-started daemons (CLI, Python, MCP, Inspector) are always read-only,
-  and no configuration file can unlock actions.
-- **Allowlists everywhere.** Processes must be on the allowlist; clients can only narrow it (`processScope`). Uix itself and
-  logon/UAC UI are never reachable; terminals, shells, Explorer, RDP/VM clients and SAP Logon only with an explicit `!`. Web
-  actions need `allowedOrigins`, checked for the page and the frame.
-- **Integrity levels.** A client never acts above its own level; elevated targets are refused.
-- **Secrets stay secret.** Typed text never appears in logs, errors, results or MCP output; password/OTP fields are refused by
-  default and never read by snapshots, the recorder, the extension or the SAP driver.
-- **Visible.** Every action flashes `uix · <action>` on the target and is written to an audit log; a recording shows `● REC`.
-- **Local only.** The daemon listens on a named pipe restricted to the current user; CDP is loopback only; OCR is on-device.
-- **Browser extension.** Pinned extension id, no external messaging, no `eval`, no `chrome.debugger`, reads a site only after the
-  user granted access in its popup. The native host is registered only by `uix ext install` (HKCU) and never starts a daemon.
-- **MCP.** 14 read-only tools; the six action tools appear only with `uix mcp --allow-actions --allow-process …`.
+- **Standardmäßig nur lesend.** Aktionen gibt es nur auf einem Daemon, der mit
+  `uix daemon --allow-actions --allow-process <exe>…` gestartet wurde. Per Autostart gestartete Daemons (CLI, Python, MCP,
+  Inspector) sind immer read-only, und keine Konfigurationsdatei kann Aktionen freischalten.
+- **Allowlists überall.** Prozesse müssen auf der Allowlist stehen; Clients können sie nur verengen (`processScope`). Uix selbst
+  und Anmelde-/UAC-Oberflächen sind nie erreichbar; Terminals, Shells, Explorer, RDP-/VM-Clients und SAP Logon nur mit einem
+  ausdrücklichen `!`. Web-Aktionen brauchen `allowedOrigins`, geprüft für Seite und Frame.
+- **Integritätsstufen.** Ein Client handelt nie oberhalb seiner eigenen Stufe; erhöhte (elevated) Ziele werden abgelehnt.
+- **Geheimnisse bleiben geheim.** Getippter Text erscheint nie in Logs, Fehlern, Ergebnissen oder MCP-Ausgaben; Passwort-/OTP-Felder
+  werden standardmäßig abgelehnt und nie von Snapshots, dem Recorder, der Extension oder dem SAP-Treiber gelesen.
+- **Sichtbar.** Jede Aktion blendet `uix · <aktion>` am Ziel ein und landet im Audit-Log; eine Aufnahme zeigt `● REC`.
+- **Nur lokal.** Der Daemon lauscht auf einer Named Pipe, die auf den aktuellen Benutzer beschränkt ist; CDP nur über Loopback;
+  OCR läuft auf dem Gerät.
+- **Browser-Extension.** Feste Extension-ID, kein externes Messaging, kein `eval`, kein `chrome.debugger`; sie liest eine Website
+  erst, nachdem der Nutzer sie im Popup freigegeben hat. Den Native Host registriert nur `uix ext install` (HKCU), und er startet
+  nie einen Daemon.
+- **MCP.** 14 Lese-Tools; die sechs Aktions-Tools erscheinen nur mit `uix mcp --allow-actions --allow-process …`.
 
-## Quickstart
+## Schnellstart
 
-Requirements: Windows 11 x64 and the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) (not
-needed for a `-SelfContained` package). Unzip `uix-<version>-win-x64.zip` and put the folder on `PATH`, or use a source build
-(below).
+Voraussetzungen: Windows 11 x64 und die [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) (für ein
+`-SelfContained`-Paket nicht nötig). `uix-<version>-win-x64.zip` entpacken und den Ordner in den `PATH` aufnehmen oder einen
+Build aus dem Quellcode nutzen (siehe unten).
 
 ### Inspector
 
 ```powershell
-.\Uix.Inspector.exe            # starts a read-only daemon if none is running
+.\Uix.Inspector.exe            # startet einen read-only Daemon, falls keiner läuft
 ```
 
-Click **Pick**, hover over any application and click the element: the tree reveals it, the properties panel shows it, the
-selector editor gets a generated selector you can validate, refine in the attribute panel and highlight.
+**Pick** anklicken, mit der Maus über eine beliebige Anwendung fahren und das Element anklicken: Der Baum klappt bis zu ihm auf,
+das Property-Panel zeigt es, und der Selektor-Editor erhält einen generierten Selektor, den du prüfen, im Attribut-Panel
+verfeinern und hervorheben kannst.
 
 ### CLI
 
 ```powershell
-uix tree --depth 2                                   # top-level windows
-uix at 800 400                                       # element at a physical screen point
+uix tree --depth 2                                   # Top-Level-Fenster
+uix at 800 400                                       # Element an einem physischen Bildschirmpunkt
 uix validate 'window[name~="Editor"] >> button' --highlight
-uix generate e:12                                    # robust selector for an element id
+uix generate e:12                                    # robuster Selektor für eine Element-ID
 uix screenshot e:12 --out button.png
-uix snapshot 'window[process="myapp.exe"]'           # compact outline with e:N ids
-uix status                                           # version, drivers, action policy
+uix snapshot 'window[process="myapp.exe"]'           # kompakte Gliederung mit e:N-IDs
+uix status                                           # Version, Treiber, Aktions-Policy
 ```
 
-Actions, only against a daemon you started yourself for named processes:
+Aktionen, nur gegen einen selbst gestarteten Daemon für benannte Prozesse:
 
 ```powershell
-uix daemon --allow-actions --allow-process myapp.exe   # keep it running in a separate terminal
+uix daemon --allow-actions --allow-process myapp.exe   # in einem eigenen Terminal laufen lassen
 uix click 'window[process="myapp.exe"] >> button[name="OK"]' --dry-run
-uix type 'window[process="myapp.exe"] >> edit[aid="Search"]' "hello"
+uix type 'window[process="myapp.exe"] >> edit[aid="Search"]' "hallo"
 ```
 
 ### Python
 
 ```powershell
-pip install uix_client-<version>-py3-none-any.whl     # or, from a checkout: pip install ./python
+pip install uix_client-<version>-py3-none-any.whl     # oder aus einem Checkout: pip install ./python
 ```
 
 ```python
 import uix
 
-with uix.connect() as client:                      # starts a read-only daemon if needed
+with uix.connect() as client:                      # startet bei Bedarf einen read-only Daemon
     button = client.wait_for('window[process="myapp.exe"] >> button[name~="Save"]', timeout=10)
     open("button.png", "wb").write(client.element_screenshot(element_id=button.element_id).png_bytes())
     print(client.snapshot('window[process="myapp.exe"]').text)
 ```
 
-Pure standard library, Python ≥ 3.11. Actions (`client.click`, `type_text`, `send_keys`, `invoke`, `select`, `focus`) and a pytest
-plugin (`uix.pytest`) are described in [`python/README.md`](python/README.md).
+Nur Standardbibliothek, Python ≥ 3.11. Aktionen (`client.click`, `type_text`, `send_keys`, `invoke`, `select`, `focus`) und ein
+pytest-Plugin (`uix.pytest`) sind in [`python/README.md`](python/README.md) beschrieben.
 
 ### Claude Code / MCP
 
@@ -169,44 +189,45 @@ plugin (`uix.pytest`) are described in [`python/README.md`](python/README.md).
 }
 ```
 
-Put this into `.mcp.json` (Claude Code) or the MCP configuration of your client. The server offers 14 read-only tools (tree,
-properties, selectors, highlight, pick, screenshots, snapshot, Set-of-Mark). Action tools need
-`"args": ["mcp", "--allow-actions", "--allow-process", "myapp.exe"]` and a daemon started with the same allowlist.
+Das gehört in `.mcp.json` (Claude Code) bzw. in die MCP-Konfiguration deines Clients. Der Server bietet 14 Lese-Tools (Baum,
+Properties, Selektoren, Highlight, Pick, Screenshots, Snapshot, Set-of-Mark). Aktions-Tools brauchen
+`"args": ["mcp", "--allow-actions", "--allow-process", "myapp.exe"]` und einen Daemon, der mit derselben Allowlist gestartet wurde.
 
-### Browser extension (`web::`)
+### Browser-Extension (`web::`)
 
 ```powershell
-uix ext install                 # registers the native host for Edge and Chrome (HKCU only)
+uix ext install                 # registriert den Native Host für Edge und Chrome (nur HKCU)
 ```
 
-Then load the unpacked extension from the `extension\` folder of the package (`edge://extensions` or `chrome://extensions`,
-developer mode, "Load unpacked"; or use `uix-extension-<version>.zip`), open its popup and grant access to the sites Uix may
-read. `uix ext status` shows the registration and the connected browser sessions; `uix ext uninstall` removes it. For Chromium
-with remote debugging, the `cdp` driver works without the extension.
+Danach die entpackte Extension aus dem Ordner `extension\` des Pakets laden (`edge://extensions` bzw. `chrome://extensions`,
+Entwicklermodus, „Entpackte Erweiterung laden“; alternativ `uix-extension-<version>.zip`), ihr Popup öffnen und die Websites
+freigeben, die Uix lesen darf. `uix ext status` zeigt die Registrierung und die verbundenen Browser-Sitzungen; `uix ext uninstall`
+entfernt sie. Für Chromium mit Remote-Debugging funktioniert der Treiber `cdp` auch ohne Extension.
 
-## Build, test, develop
+## Bauen, testen, entwickeln
 
-Prerequisites: .NET SDK 10 (see `global.json`), Node.js ≥ 22.12 (CI uses 24), Python 3.11+ (3.12 recommended), Windows 11 x64.
+Voraussetzungen: .NET SDK 10 (siehe `global.json`), Node.js ≥ 22.12 (die CI nutzt 24), Python 3.11+ (3.12 empfohlen),
+Windows 11 x64.
 
 ```powershell
-dotnet build Uix.slnx                    # also builds the Inspector frontend and the extension via npm
-dotnet test --solution Uix.slnx --filter-not-trait "Category=Desktop"          # unit and contract tests
+dotnet build Uix.slnx                    # baut per npm auch das Inspector-Frontend und die Extension
+dotnet test --solution Uix.slnx --filter-not-trait "Category=Desktop"          # Unit- und Contract-Tests
 dotnet test --solution Uix.slnx --filter-trait "Category=Desktop" --max-parallel-test-modules 1 --ignore-exit-code 8
 npm --prefix src/inspector-web run test ; npm --prefix src/browser-extension run test
-cd python; python -m unittest discover -s tests -t .; cd ..   # Python client (daemon tests skip themselves)
-dotnet run --project tools/SchemaExport -- --check          # generated protocol types are current
-pwsh tools/version.ps1 -Check                               # one version everywhere
-pwsh tools/package.ps1                                      # release artifacts + smoke tests → artifacts/release/
+cd python; python -m unittest discover -s tests -t .; cd ..   # Python-Client (Daemon-Tests überspringen sich selbst)
+dotnet run --project tools/SchemaExport -- --check          # generierte Protokolltypen sind aktuell
+pwsh tools/version.ps1 -Check                               # überall dieselbe Version
+pwsh tools/package.ps1                                      # Release-Artefakte + Smoke-Tests → artifacts/release/
 ```
 
-Desktop tests open small test applications and need an unlocked interactive session; tests that inject real input or write
-the real registry are opt-in (`UIX_TEST_INPUT=1`, `UIX_TEST_REGISTRY=1`). See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the test
-categories, the clean-room rules and the pull request checklist, and [`docs/manual-tests.md`](docs/manual-tests.md) for the
-visual checks.
+Desktop-Tests öffnen kleine Test-Anwendungen und brauchen eine entsperrte, interaktive Sitzung; Tests, die echte Eingaben
+injizieren oder in die echte Registry schreiben, sind opt-in (`UIX_TEST_INPUT=1`, `UIX_TEST_REGISTRY=1`). Testkategorien,
+Clean-Room-Regeln und die Checkliste für Pull Requests stehen in [`CONTRIBUTING.md`](CONTRIBUTING.md), die visuellen Prüfungen in
+[`docs/manual-tests.md`](docs/manual-tests.md).
 
-Repository layout: `src/` (daemon, drivers, clients, Inspector, native host, extension), `tests/`, `python/`, `protocol/schema/`
-(exported JSON schemas), `tools/` (schema export, versioning, packaging), `docs/`.
+Aufbau des Repositorys: `src/` (Daemon, Treiber, Clients, Inspector, Native Host, Extension), `tests/`, `python/`,
+`protocol/schema/` (exportierte JSON-Schemas), `tools/` (Schema-Export, Versionierung, Packaging), `docs/`.
 
-## License
+## Lizenz
 
-MIT – see [`LICENSE`](LICENSE). Third-party components: [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
+MIT – siehe [`LICENSE`](LICENSE). Komponenten Dritter: [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).

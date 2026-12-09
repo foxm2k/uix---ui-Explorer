@@ -1,7 +1,6 @@
 using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
-using StreamJsonRpc;
 using Uix.Client;
 using Uix.Daemon.Tests.Fakes;
 using Uix.Protocol;
