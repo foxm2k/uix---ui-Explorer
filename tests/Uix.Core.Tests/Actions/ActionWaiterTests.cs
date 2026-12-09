@@ -247,8 +247,12 @@ public class ActionWaiterTests
         _actions.Configure(_save, s => s.Enabled = false);
         var reads = 0;
         _actions.BeforeRead = (_, ct) => Interlocked.Increment(ref reads) > 1 ? Task.Delay(Timeout.Infinite, ct) : Task.CompletedTask;
+
+        // Real clock: the second round must start with a remainder well above the hang threshold, or the rule under test ("a short
+        // remainder at the end keeps the last reason", next test) applies instead. With 600 ms a first round slowed by the parallel
+        // test run left less than 300 ms (S31 hardening); 2 s leave room for any such delay.
         var ex = await Assert.ThrowsAsync<TimeoutException>(() => WaitAsync(
-            "window >> button", Click, timeoutMs: 600, clock: new SystemActionClock(), configure: o => o with { HangThreshold = TimeSpan.FromMilliseconds(300) }));
+            "window >> button", Click, timeoutMs: 2000, clock: new SystemActionClock(), configure: o => o with { HangThreshold = TimeSpan.FromMilliseconds(300) }));
         Assert.Contains("disabled", ex.Message);
     }
 

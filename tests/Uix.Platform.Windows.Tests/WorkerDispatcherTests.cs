@@ -120,6 +120,32 @@ public class WorkerDispatcherTests
     }
 
     [Fact]
+    public async Task Wait_for_exit_also_joins_abandoned_workers_once_their_call_returns()
+    {
+        // S31 hardening of the exit spin: a worker stuck in a call (UI Automation into a hung app) must not be left running until the
+        // process exits; once its call returns (the test ended the app), disposing joins it and it releases its context itself.
+        using var release = new ManualResetEventSlim();
+        var disposedOn = new System.Collections.Concurrent.ConcurrentBag<string?>();
+        var dispatcher = new WorkerDispatcher<RecordingContext>(() => new RecordingContext(disposedOn), "worker", ApartmentState.MTA, Fast);
+        await Assert.ThrowsAsync<TimeoutException>(() => dispatcher.InvokeAsync(_ => release.Wait(TimeSpan.FromSeconds(30)), TimeSpan.FromMilliseconds(100)));
+        Assert.Equal(1, dispatcher.AbandonedWorkers);
+
+        dispatcher.Dispose(TimeSpan.Zero);
+        Assert.False(dispatcher.WaitForExit(TimeSpan.FromMilliseconds(200)), "the stuck worker cannot have ended yet");
+
+        release.Set();
+        Assert.True(dispatcher.WaitForExit(TimeSpan.FromSeconds(5)));
+        Assert.Equal(0, dispatcher.AbandonedWorkers);
+        Assert.Contains("worker#1", disposedOn); // the abandoned worker released its own context on its own thread
+        Assert.Contains("worker#2", disposedOn);
+    }
+
+    private sealed class RecordingContext(System.Collections.Concurrent.ConcurrentBag<string?> disposedOn) : IDisposable
+    {
+        public void Dispose() => disposedOn.Add(Thread.CurrentThread.Name);
+    }
+
+    [Fact]
     public async Task Work_queued_behind_a_hung_call_moves_to_the_new_worker()
     {
         using var release = new ManualResetEventSlim();

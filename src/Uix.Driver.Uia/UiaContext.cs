@@ -21,6 +21,7 @@ internal sealed class UiaContext : IDisposable
     private CacheRequest? _actionCache;
     private CacheRequest? _runtimeIdCache;
     private CacheRequest? _windowHandleCache;
+    private CacheRequest? _snapshotChildrenProbe;
     private readonly Dictionary<TreeScope, CacheRequest> _snapshotCaches = [];
     private readonly Dictionary<UiaTreeView, ITreeWalker> _walkers = [];
     private int[]? _rootRuntimeId;
@@ -157,6 +158,26 @@ internal sealed class UiaContext : IDisposable
             _snapshotCaches[scope] = cache;
         }
 
+        return cache;
+    }
+
+    /// <summary>
+    /// The Control-View children of an element with nothing but <c>IsOffscreen</c> (S26 hardening): the cheap first step of a pruned
+    /// snapshot walk. The provider still enumerates every child, but computes none of the ~20 other properties for children whose
+    /// subtree the snapshot drops anyway (offscreen); full properties are read only for the children that stay.
+    /// </summary>
+    public CacheRequest SnapshotChildrenProbe => _snapshotChildrenProbe ??= CreateChildrenProbe();
+
+    private CacheRequest CreateChildrenProbe()
+    {
+        var props = Automation.PropertyLibrary.Element;
+        var cache = new CacheRequest
+        {
+            TreeScope = TreeScope.Children,
+            TreeFilter = new PropertyCondition(props.IsControlElement, true),
+            AutomationElementMode = AutomationElementMode.Full,
+        };
+        cache.Add(props.IsOffscreen);
         return cache;
     }
 

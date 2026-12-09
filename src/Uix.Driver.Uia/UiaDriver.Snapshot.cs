@@ -13,20 +13,30 @@ public sealed partial class UiaDriver
     public const int MaxSnapshotElements = 20000;
 
     /// <summary>
-    /// The element and its Control-View subtree in <b>one</b> cached UIA call (<c>TreeScope.Subtree</c>), with the states a snapshot shows.
-    /// Live reads follow only where the cache cannot help: the label of an unnamed interactive element, and the value of editable fields
-    /// that are not password fields (<c>IsPassword</c> fields are never read, invariant 19). Below the desktop root only the top-level
-    /// windows are read (one subtree over all applications would wait for every hung one). Offscreen elements are always read and
-    /// left to the compaction: an <c>IsOffscreen</c> tree filter would lift visible-looking descendants of offscreen items (WPF reports
-    /// the text of a scrolled-away list row as not offscreen). Tags are <see cref="UiaNode"/>s.
+    /// The element and its Control-View subtree with the states a snapshot shows. Live reads follow only where the cache cannot help:
+    /// the label of an unnamed interactive element, and the value of editable fields that are not password fields (<c>IsPassword</c>
+    /// fields are never read, invariant 19). Below the desktop root only the top-level windows are read (one subtree over all
+    /// applications would wait for every hung one). Tags are <see cref="UiaNode"/>s.
+    /// <para>
+    /// With <paramref name="includeOffscreen"/> the whole subtree comes in <b>one</b> cached call (<c>TreeScope.Subtree</c>). Without it
+    /// the walk is pruned (<see cref="PrunedSnapshot"/>): the compaction drops offscreen elements with their whole subtree, so neither
+    /// they nor their descendants are read with full properties – in a long list only the visible rows cost more than one cached
+    /// property. An <c>IsOffscreen</c> tree filter would not do: it would lift visible-looking descendants of offscreen items (WPF
+    /// reports the text of a scrolled-away list row as not offscreen); pruning drops them together with their offscreen ancestor,
+    /// exactly like the compaction.
+    /// </para>
     /// </summary>
-    public Task<SnapshotSubtree> GetSnapshotAsync(object element, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    public Task<SnapshotSubtree> GetSnapshotAsync(
+        object element, bool includeOffscreen, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
     {
         var handle = Unwrap(element);
         return RunAsync(handle.Lane, ctx =>
         {
             var isDesktop = handle.Lane == Platform.Windows.Threading.WorkerLane.Desktop;
-            var scope = isDesktop ? TreeScope.Element | TreeScope.Children : TreeScope.Element | TreeScope.Subtree;
+            var pruned = !isDesktop && !includeOffscreen;
+            var scope = isDesktop ? TreeScope.Element | TreeScope.Children
+                : pruned ? TreeScope.Element
+                : TreeScope.Element | TreeScope.Subtree;
             using (ctx.SnapshotCache(scope).Activate())
             {
                 var root = UiaContext.Refresh(handle.Element);
@@ -38,10 +48,93 @@ public sealed partial class UiaDriver
 
                 var count = 0;
                 var incomplete = false;
-                var result = Snapshot(ctx, root, ref count, ref incomplete, cancellationToken);
+                var result = pruned
+                    ? PrunedSnapshot(ctx, root, ref count, ref incomplete, cancellationToken)
+                    : Snapshot(ctx, root, ref count, ref incomplete, cancellationToken);
                 return new SnapshotSubtree(result, incomplete, Shallow: isDesktop);
             }
         }, timeout, cancellationToken);
+    }
+
+    /// <summary>
+    /// Pruned walk without offscreen content (two cached calls per element that stays): the children of an element with nothing but
+    /// <c>IsOffscreen</c> (<see cref="UiaContext.SnapshotChildrenProbe"/>), then each child that is not offscreen with the full
+    /// snapshot properties (<see cref="UiaContext.SnapshotCache"/> with <c>TreeScope.Element</c>). Offscreen children are left out with
+    /// their subtree (the compaction would drop them); a child that vanished between the two calls is skipped, like a removed element.
+    /// Must be called inside an active <see cref="UiaContext.SnapshotCache"/> scope for <c>TreeScope.Element</c>.
+    /// </summary>
+    private SnapshotElement PrunedSnapshot(UiaContext ctx, AutomationElement root, ref int count, ref bool incomplete, CancellationToken cancellationToken)
+    {
+        var rootElement = ToSnapshotElement(ctx, root);
+        count++;
+        var stack = new Stack<(AutomationElement Element, SnapshotElement Snapshot)>();
+        stack.Push((root, rootElement));
+        while (stack.Count > 0 && !incomplete)
+        {
+            var (element, snapshot) = stack.Pop();
+            AutomationElement[] children;
+            cancellationToken.ThrowIfCancellationRequested();
+            using (ctx.SnapshotChildrenProbe.Activate())
+            {
+                if (TryRefresh(element) is not { } probed)
+                {
+                    continue; // removed after it was read: shown without children
+                }
+
+                children = probed.CachedChildren ?? [];
+            }
+
+            var converted = new List<(AutomationElement, SnapshotElement)>(children.Length);
+            foreach (var child in children)
+            {
+                if (child.Properties.IsOffscreen.TryGetValue(out var offscreen) && offscreen)
+                {
+                    continue;
+                }
+
+                if (count >= MaxSnapshotElements)
+                {
+                    incomplete = true;
+                    break;
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                if (TryRefresh(child) is not { } full)
+                {
+                    continue;
+                }
+
+                var located = ToSnapshotElement(ctx, full);
+                if ((located.Tag is UiaNode node && IsExcluded(node.Element)) || located.IsOffscreen)
+                {
+                    continue; // excluded process, or it went offscreen between the two calls
+                }
+
+                count++;
+                snapshot.Children.Add(located);
+                converted.Add((full, located));
+            }
+
+            for (var i = converted.Count - 1; i >= 0; i--)
+            {
+                stack.Push(converted[i]);
+            }
+        }
+
+        return rootElement;
+    }
+
+    /// <summary>The element re-read with the active cache request; <c>null</c> if it no longer exists (other failures propagate).</summary>
+    private static AutomationElement? TryRefresh(AutomationElement element)
+    {
+        try
+        {
+            return element.FrameworkAutomationElement.GetUpdatedCache();
+        }
+        catch (Exception ex) when (UiaErrors.Translate(ex) is ElementStaleException)
+        {
+            return null;
+        }
     }
 
     private SnapshotElement Snapshot(UiaContext ctx, AutomationElement root, ref int count, ref bool incomplete, CancellationToken cancellationToken)

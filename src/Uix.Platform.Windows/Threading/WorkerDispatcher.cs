@@ -30,6 +30,7 @@ public sealed class WorkerDispatcher<TContext> : IDisposable
     private readonly WorkerDispatcherOptions _options;
     private readonly Lock _gate = new();
     private Worker _current;
+    private readonly List<Thread> _abandonedThreads = [];
     private int _abandoned;
     private int _generation;
     private bool _disposed;
@@ -152,17 +153,31 @@ public sealed class WorkerDispatcher<TContext> : IDisposable
 
     public void Dispose() => Dispose(TimeSpan.FromSeconds(2));
 
-    /// <summary>Waits until the current worker thread has ended (after <see cref="Dispose(TimeSpan)"/>).</summary>
-    /// <returns><c>false</c> if it is still running after <paramref name="timeout"/>.</returns>
+    /// <summary>
+    /// Waits until the current worker thread and every abandoned worker thread have ended (after <see cref="Dispose(TimeSpan)"/>),
+    /// all within <paramref name="timeout"/>. An abandoned worker returns once its target answers or dies (a test that ends a hung app
+    /// before disposing); joining it lets it release its UI Automation instance on its own thread instead of being killed inside a call
+    /// at process exit (S31 hardening of the exit spin, ARCHITECTURE §9 "Offen nach S8" (2)).
+    /// </summary>
+    /// <returns><c>false</c> if one of them is still running after <paramref name="timeout"/>.</returns>
     public bool WaitForExit(TimeSpan timeout)
     {
-        Worker current;
+        Thread[] threads;
         lock (_gate)
         {
-            current = _current;
+            _abandonedThreads.RemoveAll(t => !t.IsAlive);
+            threads = [_current.Thread, .. _abandonedThreads];
         }
 
-        return current.Thread.Join(timeout < TimeSpan.Zero ? TimeSpan.Zero : timeout);
+        var deadline = Stopwatch.StartNew();
+        var all = true;
+        foreach (var thread in threads)
+        {
+            var left = timeout - deadline.Elapsed;
+            all &= thread.Join(left < TimeSpan.Zero ? TimeSpan.Zero : left);
+        }
+
+        return all;
     }
 
     /// <summary>Stops the current worker; waits at most <paramref name="join"/> for its thread (zero = do not wait).</summary>
@@ -218,6 +233,8 @@ public sealed class WorkerDispatcher<TContext> : IDisposable
 
             worker.Abandoned = true;
             _abandoned++;
+            _abandonedThreads.RemoveAll(t => !t.IsAlive);
+            _abandonedThreads.Add(worker.Thread);
             _current = StartWorker();
 
             // Move everything still queued on the stuck worker to the new one.

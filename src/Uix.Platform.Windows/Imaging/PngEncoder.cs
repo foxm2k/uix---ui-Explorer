@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics;
 
 namespace Uix.Platform.Windows.Imaging;
 
@@ -16,6 +17,11 @@ public static class PngEncoder
 
     /// <summary>Encodes 32-bit BGRA pixels (top-down rows, alpha ignored) as a PNG file.</summary>
     /// <param name="stride">Bytes per source row (at least <c>4 * width</c>).</param>
+    /// <remarks>
+    /// The hot methods are fully optimised on their first call (<see cref="MethodImplOptions.AggressiveOptimization"/>): the daemon
+    /// encodes rarely, and tier-0 code (vector intrinsics not expanded, loops waiting for OSR) made the first captures twice as slow.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static byte[] EncodeBgra(ReadOnlySpan<byte> bgra, int width, int height, int stride, CompressionLevel level = CompressionLevel.Optimal)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(width, 1);
@@ -71,10 +77,15 @@ public static class PngEncoder
     }
 
     /// <summary>Returns the filtered row (filter type byte first) with the smallest sum of absolute values.</summary>
+    /// <remarks>
+    /// One tight, vectorised loop per filter (no per-byte dispatch): this runs for every pixel of every capture and was most of the
+    /// encoder's time before (S31 hardening: ~55 of ~90 ms for full HD). The vector paths compute exactly the scalar formulas, so the
+    /// output is byte-identical (<c>PngEncoderTests.Vector_filters_match_the_scalar_reference</c>); the first
+    /// <see cref="BytesPerPixel"/> bytes and the tail of each row stay scalar.
+    /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static byte[] FilterRow(byte[] row, byte[]? above, byte[][] candidates)
     {
-        // One tight loop per filter (no per-byte dispatch): this runs for every pixel of every capture.
         var n = row.Length;
         var none = candidates[0];
         var sub = candidates[1];
@@ -82,11 +93,7 @@ public static class PngEncoder
         var average = candidates[3];
         var paeth = candidates[4];
         Buffer.BlockCopy(row, 0, none, 1, n);
-        for (var i = 0; i < n; i++)
-        {
-            var a = i >= BytesPerPixel ? row[i - BytesPerPixel] : 0;
-            sub[i + 1] = (byte)(row[i] - a);
-        }
+        FilterSub(row, sub.AsSpan(1, n));
 
         if (above is null)
         {
@@ -102,19 +109,9 @@ public static class PngEncoder
         }
         else
         {
-            for (var i = 0; i < n; i++)
-            {
-                up[i + 1] = (byte)(row[i] - above[i]);
-            }
-
-            for (var i = 0; i < n; i++)
-            {
-                int a = i >= BytesPerPixel ? row[i - BytesPerPixel] : 0;
-                int b = above[i];
-                int c = i >= BytesPerPixel ? above[i - BytesPerPixel] : 0;
-                average[i + 1] = (byte)(row[i] - ((a + b) >> 1));
-                paeth[i + 1] = (byte)(row[i] - Paeth(a, b, c));
-            }
+            FilterUp(row, above, up.AsSpan(1, n));
+            FilterAverage(row, above, average.AsSpan(1, n));
+            FilterPaeth(row, above, paeth.AsSpan(1, n));
         }
 
         var best = 0;
@@ -132,17 +129,165 @@ public static class PngEncoder
         return candidates[best];
     }
 
+    /// <summary>Sub: <c>x - a</c> (a = the byte one pixel to the left, 0 in the first pixel).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal static void FilterSub(ReadOnlySpan<byte> row, Span<byte> output)
+    {
+        var n = row.Length;
+        var i = 0;
+        for (; i < Math.Min(BytesPerPixel, n); i++)
+        {
+            output[i] = row[i];
+        }
+
+        if (Vector128.IsHardwareAccelerated)
+        {
+            for (; i + Vector128<byte>.Count <= n; i += Vector128<byte>.Count)
+            {
+                (Vector128.Create(row.Slice(i, Vector128<byte>.Count)) - Vector128.Create(row.Slice(i - BytesPerPixel, Vector128<byte>.Count)))
+                    .CopyTo(output[i..]);
+            }
+        }
+
+        for (; i < n; i++)
+        {
+            output[i] = (byte)(row[i] - row[i - BytesPerPixel]);
+        }
+    }
+
+    /// <summary>Up: <c>x - b</c> (b = the byte above).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal static void FilterUp(ReadOnlySpan<byte> row, ReadOnlySpan<byte> above, Span<byte> output)
+    {
+        var n = row.Length;
+        var i = 0;
+        if (Vector128.IsHardwareAccelerated)
+        {
+            for (; i + Vector128<byte>.Count <= n; i += Vector128<byte>.Count)
+            {
+                (Vector128.Create(row.Slice(i, Vector128<byte>.Count)) - Vector128.Create(above.Slice(i, Vector128<byte>.Count))).CopyTo(output[i..]);
+            }
+        }
+
+        for (; i < n; i++)
+        {
+            output[i] = (byte)(row[i] - above[i]);
+        }
+    }
+
+    /// <summary>Average: <c>x - ⌊(a + b) / 2⌋</c>; in bytes without widening as <c>(a &amp; b) + ((a ^ b) &gt;&gt; 1)</c>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal static void FilterAverage(ReadOnlySpan<byte> row, ReadOnlySpan<byte> above, Span<byte> output)
+    {
+        var n = row.Length;
+        var i = 0;
+        for (; i < Math.Min(BytesPerPixel, n); i++)
+        {
+            output[i] = (byte)(row[i] - (above[i] >> 1));
+        }
+
+        if (Vector128.IsHardwareAccelerated)
+        {
+            for (; i + Vector128<byte>.Count <= n; i += Vector128<byte>.Count)
+            {
+                var a = Vector128.Create(row.Slice(i - BytesPerPixel, Vector128<byte>.Count));
+                var b = Vector128.Create(above.Slice(i, Vector128<byte>.Count));
+                var floorAverage = (a & b) + Vector128.ShiftRightLogical(a ^ b, 1);
+                (Vector128.Create(row.Slice(i, Vector128<byte>.Count)) - floorAverage).CopyTo(output[i..]);
+            }
+        }
+
+        for (; i < n; i++)
+        {
+            output[i] = (byte)(row[i] - ((row[i - BytesPerPixel] + above[i]) >> 1));
+        }
+    }
+
+    /// <summary>Paeth: <c>x - Paeth(a, b, c)</c> (c = the byte above-left); the vector path compares in 16 bits.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal static void FilterPaeth(ReadOnlySpan<byte> row, ReadOnlySpan<byte> above, Span<byte> output)
+    {
+        var n = row.Length;
+        var i = 0;
+        for (; i < Math.Min(BytesPerPixel, n); i++)
+        {
+            output[i] = (byte)(row[i] - Paeth(0, above[i], 0));
+        }
+
+        if (Vector128.IsHardwareAccelerated)
+        {
+            for (; i + Vector128<byte>.Count <= n; i += Vector128<byte>.Count)
+            {
+                var (aLow, aHigh) = Vector128.Widen(Vector128.Create(row.Slice(i - BytesPerPixel, Vector128<byte>.Count)));
+                var (bLow, bHigh) = Vector128.Widen(Vector128.Create(above.Slice(i, Vector128<byte>.Count)));
+                var (cLow, cHigh) = Vector128.Widen(Vector128.Create(above.Slice(i - BytesPerPixel, Vector128<byte>.Count)));
+                var predictor = Vector128.Narrow(
+                    PaethPredictor(aLow.AsInt16(), bLow.AsInt16(), cLow.AsInt16()).AsUInt16(),
+                    PaethPredictor(aHigh.AsInt16(), bHigh.AsInt16(), cHigh.AsInt16()).AsUInt16());
+                (Vector128.Create(row.Slice(i, Vector128<byte>.Count)) - predictor).CopyTo(output[i..]);
+            }
+        }
+
+        for (; i < n; i++)
+        {
+            output[i] = (byte)(row[i] - Paeth(row[i - BytesPerPixel], above[i], above[i - BytesPerPixel]));
+        }
+    }
+
+    /// <summary><see cref="Paeth"/> for eight values at once (p - a = b - c, p - b = a - c, p - c = (b - c) + (a - c)).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector128<short> PaethPredictor(Vector128<short> a, Vector128<short> b, Vector128<short> c)
+    {
+        var pa = Vector128.Abs(b - c);
+        var pb = Vector128.Abs(a - c);
+        var pc = Vector128.Abs(b - c + a - c);
+        var takeA = Vector128.LessThanOrEqual(pa, pb) & Vector128.LessThanOrEqual(pa, pc);
+        var takeB = Vector128.LessThanOrEqual(pb, pc);
+        return Vector128.ConditionalSelect(takeA, a, Vector128.ConditionalSelect(takeB, b, c));
+    }
+
     /// <summary>Sum of the bytes read as signed values (|v| for v in -128..127).</summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private static long Score(ReadOnlySpan<byte> filtered)
+    internal static long Score(ReadOnlySpan<byte> filtered)
     {
         long score = 0;
-        foreach (var value in filtered)
+        var i = 0;
+        if (Vector128.IsHardwareAccelerated)
         {
+            // |v| of an sbyte is at most 128 (Abs(-128) stays 0x80 = 128 read unsigned); two widened halves add ≤ 256 per 16-bit lane
+            // and round, so the lanes are flushed every 128 rounds (≤ 32768) long before they could overflow.
+            const int RoundsPerFlush = 128;
+            var lanes = Vector128<ushort>.Zero;
+            var rounds = 0;
+            for (; i + Vector128<byte>.Count <= filtered.Length; i += Vector128<byte>.Count)
+            {
+                var magnitude = Vector128.Abs(Vector128.Create(filtered.Slice(i, Vector128<byte>.Count)).AsSByte()).AsByte();
+                var (low, high) = Vector128.Widen(magnitude);
+                lanes += low + high;
+                if (++rounds == RoundsPerFlush)
+                {
+                    score += Flush(lanes);
+                    lanes = Vector128<ushort>.Zero;
+                    rounds = 0;
+                }
+            }
+
+            score += Flush(lanes);
+        }
+
+        for (; i < filtered.Length; i++)
+        {
+            var value = filtered[i];
             score += value < 128 ? value : 256 - value;
         }
 
         return score;
+
+        static long Flush(Vector128<ushort> lanes)
+        {
+            var (low, high) = Vector128.Widen(lanes);
+            return Vector128.Sum(low + high);
+        }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

@@ -67,11 +67,11 @@ public sealed class UiaInspectionDriver(UiaDriver driver, TimeSpan? hoverTimeout
         new UiaNode(await driver.DescribeAsync(handle, requestTimeout, cancellationToken).ConfigureAwait(false));
 
     /// <summary>
-    /// One cached UIA call for the whole subtree (SPEC-PHASE5 §5.3), offscreen elements included (the compaction drops them); tags are
-    /// <see cref="UiaNode"/>s.
+    /// Cached UIA reads of the subtree (SPEC-PHASE5 §5.3): with <paramref name="includeOffscreen"/> one call for everything, otherwise a
+    /// walk that leaves offscreen elements out with their subtree (the compaction drops them anyway); tags are <see cref="UiaNode"/>s.
     /// </summary>
     public Task<SnapshotSubtree> GetSubtreeAsync(object handle, bool includeOffscreen, CancellationToken cancellationToken) =>
-        driver.GetSnapshotAsync(handle, requestTimeout, cancellationToken);
+        driver.GetSnapshotAsync(handle, includeOffscreen, requestTimeout, cancellationToken);
 
     public async Task<InspectedNode?> FromNativeWindowAsync(long windowHandle, CancellationToken cancellationToken) =>
         await driver.ElementFromHandleAsync((nint)windowHandle, requestTimeout, cancellationToken).ConfigureAwait(false) is { } located ? Inspected(located) : null;

@@ -622,6 +622,62 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   (`UIX_TEST_REGISTRY=1`). Test-Browser ist Playwright-Chromium (Skip ohne). Neue Dev-Abhängigkeit nur `@types/chrome` (MIT). SAP
   clean-room ohne SAP-Binaries, nur explizit, `guarded`.
 
+### Übergabe (Test-Härtung vor dem Endtest · 2026-12-09)
+- **Stand:** Härtungsrunde ohne neue Funktionen und ohne Änderung an `SPEC.md`/Protokoll. Alle vier Punkte erledigt; Budgets und
+  Test-Sicherheitsregeln unverändert.
+- **Snapshot-NFR (`CliSnapshotDesktopTests.NFR_snapshot…`, rot seit S29b):** Ursache war der Treiber, nicht die Messmethode (die misst
+  `durationMs` des Daemons, verwirft den ersten Aufruf und nimmt den Median aus drei Messungen). Der eine `Subtree`-`CacheRequest` las
+  alle ~1070 Knoten der WPF-TestApp mit 23 Properties, auch die ~495 Listenzeilen außerhalb des sichtbaren Bereichs, die die Verdichtung
+  ohnehin verwirft. Jetzt läuft ohne `includeOffscreen` ein gestufter Gang (`UiaDriver.PrunedSnapshot`, Details und Messwerte in §16.4):
+  ~330 statt 1250–1700 ms, NFR 5× hintereinander grün, `UiaSnapshotDesktopTests` sichert ab, dass derselbe verdichtete Text herauskommt.
+- **PNG-Budget-Wackler (`PngEncoderTests.Full_hd_*`, seit S10):** Es gab zwei Ursachen. Erstens wurde unter der Last des Parallellaufs nur
+  einmal gemessen. Zweitens war der Hot Path skalar und lief beim ersten Aufruf als Tier-0-Code. Filter und Score laufen jetzt mit
+  `Vector128` und `AggressiveOptimization` (bytegleich, §12): Full HD 90 → 45 ms. Der Test misst nach einem Warm-up mit voller Größe
+  das Beste aus drei Läufen, das Budget bleibt 250 ms. Ebenso der Set-of-Mark-Test (Canvas-Allokation aus der Messung genommen,
+  50 ms). Im wiederholten Parallellauf wackelten noch zwei weitere Tests:
+  - `FuzzySimilarityTests.Ten_thousand_*` misst sequenziell ~30 ms. Unter Volllast waren alle drei Messungen gestreckt. Jetzt zählt das
+    Beste aus bis zu fünf Läufen (Abbruch beim ersten im Budget), das Budget bleibt 100 ms.
+  - `ActionWaiterTests.A_target_that_hangs_after_an_earlier_round_*` mit echter Uhr: Bei 600 ms blieben nach einer verzögerten ersten
+    Runde weniger als die 300 ms Hänger-Schwelle übrig. Damit griff die Regel des Nachbartests („kurzer Rest behält den Grund“). Jetzt
+    sind es 2 s Gesamtfrist, die geprüfte Regel ist unverändert.
+- **Exit-Hänger der Testhosts („Offen nach S8“ (2), S28/S29a/S29b):** trotz gezielter Suche **nicht reproduziert**:
+  - 18 Läufe von `Uix.Driver.Cdp.Tests`;
+  - 30 Läufe eines Reproduzierers mit UIA-Workern, auch mit abgebrochenem Worker in einer hängenden App;
+  - zwei komplette Desktop-Läufe unter einem Wächter, der jeden beendeten, aber noch rechnenden `Uix.*`-Prozess sofort per Dump und
+    Stacks (dbghelp) festhalten sollte. Kein Treffer.
+
+  Das Audit fand drei Wege, auf denen beim Prozessende UIA-Threads mitten in einem Aufruf stecken konnten:
+  1. `WorkerDispatcher.WaitForExit` wartete nur auf den aktuellen Worker, nie auf abgebrochene. Jetzt joint es auch die abgebrochenen
+     (innerhalb derselben Frist), sobald deren Aufruf zurückkehrt. Sie geben ihren Kontext dann selbst frei.
+     Test: `WorkerDispatcherTests.Wait_for_exit_also_joins_abandoned_workers_*`.
+  2. `EdgeFixture` entsorgte den UIA-Treiber vor Edge (UIA-Worker steckten dann noch in Aufrufen an Edge). Jetzt wird zuerst Edge
+     beendet, wie in `ExtensionFixture`.
+  3. Der neue `UiaSnapshotDesktopTests` entsorgte seinen Treiber nicht.
+
+  Als Netz enden alle Testhosts, die `tests/Shared/**` einbinden, jetzt wie `uix daemon` seit S8 (`tests/Shared/TestHostExit.cs`):
+  `ProcessExit` → `ProcessExit.TerminateCurrent(Environment.ExitCode)`, also erst nachdem MTP bzw. xUnit alles gemeldet und `Main`
+  verlassen haben. Weder MTP noch xUnit hängen sich an `ProcessExit`. `TestHostExitTests` prüft, dass ein echter Testhost sofort endet,
+  seinen Exit-Code behält und seine Ausgabe geschrieben hat. Mit `UIX_TEST_NORMAL_EXIT=1` gibt es den normalen Exit, zum Nachstellen.
+  Nebenwirkungen:
+  - `WorkerPool.Dispose` wartet jetzt bei einem Worker, der noch in einer weiter hängenden App steckt, die volle `ShutdownJoin` (2 s).
+    Danach beendet sich der Daemon wie bisher hart.
+  - Später registrierte `ProcessExit`-Handler (z. B. Coverage-Sammler) laufen in Testhosts nur noch mit `UIX_TEST_NORMAL_EXIT=1`.
+
+  Die eigentliche Ursache im DLL-Detach bleibt ungeklärt. Wer den Hänger wieder sieht: mit `UIX_TEST_NORMAL_EXIT=1` laufen lassen und
+  den rechnenden Prozess dumpen, bevor man ihn per CIM beendet.
+- **Opt-in-Test Hardware-`sendKeys` über `web::`:** `WebHardwareInputDesktopTests` (`Category=Desktop` + `Input`, nur mit
+  `UIX_TEST_INPUT=1`, sonst übersprungen) läuft über eine eigene Fixture `ExtensionEdgeHardwareFixture`: privates Edge ohne DevTools,
+  In-Process-Daemon mit Hardware, Allowlist = voller Pfad von `msedge.exe`, `techs: ["web"]`, `allowedOrigins` = Test-Server. Geprüft
+  werden `sendKeys` (`End ArrowLeft Shift+Home Escape` → `sendInput.keys`, Tasten im Seiten-Log), Hardware-Klick ohne
+  `SyntheticEvents`, Hardware-Tippen mit Umlauten und ein Passwortfeld (`sensitiveTarget`, nichts im Audit). Jeder Test endet mit
+  „ungestört, keine Taste gedrückt, Cursor unverändert“. Noch nicht gelaufen: Er gehört zum gesammelten Opt-in-Lauf.
+- **Tests (ohne `UIX_TEST_INPUT`/`UIX_TEST_REGISTRY`):** Build 0 Warnungen, `SchemaExport --check` aktuell, Inspector-Web lint/Vitest 333,
+  Extension lint/Vitest 46. Unit/Contract komplett parallel 1872/1872 grün (vor den letzten
+  Änderungen 3 weitere Parallelläufe 1869/1869 grün). Desktop/CLI komplett seriell 368 Tests, 0 Fehler, 13 Skips (7 Hardware-Input, 6
+  „anderes Fenster verdeckt Edge/Test-Browser“), 15:22 min, alle Testhosts sofort beendet.
+- **Offen:** der Opt-in-Lauf `UIX_TEST_INPUT=1` aller `Category=Input`-Tests (`CliHardwareInputTests`, `RecorderHookInputTests`,
+  `WebHardwareInputDesktopTests`), der manuelle Endtest Phase 1–6, S31.
+
 ### Übergabe (Stand nach S30b · Phase 6 automatisiert fertig · 2026-12-09)
 - **Stand:** Phase 6 ist automatisiert fertig: S28, S29a, S29b, S30a und S30b umgesetzt (AK-W1…W7, AK-S1…S4; AK-S5 = manueller Prüfplan
   auf einer SAP-Workstation). S30b: SAP-Aktionen hinter dem Guard – Details, Entscheidungen, Review-Befunde und Tests in §17.6.
@@ -1644,7 +1700,12 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   jede Kante ≥ 1 px, nie Vergrößerung. **`PngEncoder`**: RGB8, pro Zeile der Filter mit der kleinsten Summe der Beträge (None, Sub, Up,
   Average, Paeth in getrennten Schleifen), ein IDAT über `ZLibStream` (Optimal), eigenes CRC-32. Getestet gegen einen unabhängigen
   Decoder (`tests/Shared/Imaging/PngTestDecoder.cs`). `Uix.Platform.Windows` baut mit `Optimize=true` (Full HD im Debug-Build sonst
-  ~320 ms nur für das Kodieren).
+  ~320 ms nur für das Kodieren). **Test-Härtung vor S31 (2026-12-09):** Filter und Score laufen mit `Vector128` (Sub/Up direkt,
+  Average als `(a & b) + ((a ^ b) >> 1)`, Paeth in 16 Bit, Score über `Abs` der `sbyte`s mit 16-Bit-Lanes, alle 128 Runden geleert);
+  bytegleich zur skalaren Referenz (`Vector_filters_match_the_scalar_reference`, `Vector_score_…`, Vergleich alter/neuer Encoder auf
+  Full HD und 50 Zufallsbildern). `EncodeBgra` und die Filter sind `AggressiveOptimization`: Tier-0-Code (Intrinsics nicht expandiert,
+  Zeilenschleife wartet auf OSR) machte die ersten Aufnahmen eines Prozesses doppelt so langsam. Full HD: 90 → 45 ms, erster Aufruf
+  103 → 50 ms (davon ~35 ms zlib).
 - **Overlays:** `HighlightOverlay.CreateOverlayWindow` setzt `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` auf Rahmen und Label
   (Highlight-Pool und Picker-Overlay); `HighlightOverlay.CaptureExclusionFailed` meldet ein Scheitern (Warnung im Daemon-Log). Test-Hooks:
   `OverlayWindowState.DisplayAffinity`, `SetCaptureExclusionAsync(false)` für die Gegenprobe.
@@ -2559,7 +2620,17 @@ P/Invokes und FlaUI 5 im Scratchpad, gegen das Aktionsfenster der WPF-TestApp; d
   `uix_annotated_screenshot` (1568/4096 px, 40/100 Marken; `ImageContent` plus Legende, `structuredContent` ohne `data`) als 13./14.
   Tool vor den Aktions-Tools; `instructions` nennen beide Tools und die `e:N`-Marken (2020 Zeichen).
 - **Messwerte (Debug, 2026-12-05):** WPF-TestApp (≈ 1070 Rohknoten durch die 500-Zeilen-Liste) ≈ 560–800 ms, fast ganz der
-  `CacheRequest` des WPF-Providers; WinForms ≈ 20 ms. Annotierter Screenshot einer ≈ Full-HD-Fläche (WinForms + 500 px Rand) ≈ 85 ms;
+  `CacheRequest` des WPF-Providers; WinForms ≈ 20 ms. **Nachmessung und Fix (Test-Härtung vor S31, 2026-12-09):** auf derselben Maschine
+  1,2–1,7 s, davon ~1,2 s im einen `Subtree`-Request (Selektor 0 ms, Stitching ≤ 12 ms, Verdichtung + Rendern ≤ 8 ms); der WPF-Provider
+  kostet ~0,4 ms pro Knoten für den Gang plus ~25 ms pro zusätzlicher Property über alle Knoten. Ursache im Treiber: Er las alle 1069
+  Knoten mit 23 Properties, obwohl die Verdichtung Offscreen-Teilbäume ohnehin verwirft (von 500 Listenzeilen sind ~5 sichtbar).
+  Ohne `includeOffscreen` läuft jetzt ein **gestufter Gang** (`UiaDriver.PrunedSnapshot`): Kinder eines Knotens mit nur `IsOffscreen`
+  (`UiaContext.SnapshotChildrenProbe`), volle Snapshot-Properties (`SnapshotCache(Element)`) nur für Kinder, die nicht offscreen sind;
+  Offscreen-Kinder fallen samt Teilbaum weg (genau die Regel der Verdichtung, deshalb auch kein Rückfall in das `IsOffscreen`-Filter-
+  Problem oben), zwischen beiden Aufrufen verschwundene Kinder werden übersprungen. WPF-TestApp: 81 + 81 Aufrufe, 574 statt 1069 Knoten,
+  ~330 ms statt ~1250 ms. Mit `includeOffscreen` und am Desktop bleibt es bei einem Aufruf. Absicherung: `UiaSnapshotDesktopTests`
+  (verdichteter Text des gestuften Gangs = der des vollständigen Lesens; Offscreen-Zeilen werden nie gelesen) und der NFR-Test
+  (`durationMs` des Daemons, erster Aufruf als Warm-up verworfen, Median der übrigen drei – misst weder Prozessstart noch Pipe-Aufbau). Annotierter Screenshot einer ≈ Full-HD-Fläche (WinForms + 500 px Rand) ≈ 85 ms;
   200 Marken auf Full HD zeichnen in wenigen ms.
 - **Review (Sub-Agent gegen CLAUDE.md/SPEC-PHASE5):** behoben mit Regressionstests – fälschbare Legende über Rolle/Tech
   (`ScreenshotLegendTests`, Python `test_types`, `AnnotatedMarkTests`), doppelte Marken-IDs, Verdeckung durch Fenster derselben App,

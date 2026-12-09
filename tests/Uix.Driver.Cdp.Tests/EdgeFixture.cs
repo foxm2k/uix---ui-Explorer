@@ -123,9 +123,11 @@ public abstract class EdgeFixture : IAsyncLifetime
         }
         finally
         {
-            // Edge and its profile go away even if the daemon did not stop in time.
-            Uia.Dispose();
+            // Edge and its profile go away even if the daemon did not stop in time. Edge first: UIA workers still stuck in a call to a
+            // hung page return once it is gone, so disposing the driver afterwards can join them instead of leaving them inside UI
+            // Automation until the test host exits (S31 hardening, like ExtensionFixture).
             Edge?.Dispose();
+            Uia.Dispose();
             Server.Dispose();
             GC.SuppressFinalize(this);
         }

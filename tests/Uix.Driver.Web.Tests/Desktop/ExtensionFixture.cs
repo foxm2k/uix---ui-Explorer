@@ -15,6 +15,7 @@ using Uix.Daemon.Windows;
 using Uix.Driver.Cdp;
 using Uix.Driver.Uia;
 using Uix.Driver.Web.Actions;
+using Uix.Platform.Windows;
 using Uix.Protocol.Bridge;
 using Uix.Protocol.Dtos;
 using Uix.Tests.Shared;
@@ -132,9 +133,24 @@ public abstract class ExtensionFixture : IAsyncLifetime
     /// <summary>Selectors (relative to <see cref="Window"/>) that show the page is ready for UIA and for the extension.</summary>
     private protected virtual (string Uia, string Web) Ready => (" >> *[aid=\"cancel\"]", " >> web::button[attr.id=\"oop-btn\"]");
 
+    /// <summary>Whether this fixture starts at all (the hardware fixture only with <c>UIX_TEST_INPUT=1</c>).</summary>
+    private protected virtual bool Enabled => true;
+
+    /// <summary>Called before the daemon is composed (the hardware fixture starts its Win32 UI thread here).</summary>
+    private protected virtual Task PrepareAsync() => Task.CompletedTask;
+
+    /// <summary>The executors of a daemon with a policy: semantic web actions only, no hardware executor.</summary>
+    private protected virtual IActionExecutors CreateExecutors(ActionRuntime runtime) =>
+        new WebOnlyExecutors(new WebActionExecutor(Web, runtime.Policy.AllowsOrigin));
+
+    /// <summary>Disposes what <see cref="PrepareAsync"/> created; runs after the daemon and the browser are gone.</summary>
+    private protected virtual void DisposeExtras()
+    {
+    }
+
     public async ValueTask InitializeAsync()
     {
-        if (BrowserExe is null || !File.Exists(Path.Combine(Paths.TestExtension, "manifest.json")))
+        if (!Enabled || BrowserExe is null || !File.Exists(Path.Combine(Paths.TestExtension, "manifest.json")))
         {
             return;
         }
@@ -198,13 +214,14 @@ public abstract class ExtensionFixture : IAsyncLifetime
         // 5. In-process daemon: UIA host + web driver behind the production router; with a policy also the production action
         //    pipeline for web (guard, waiter, audit) with the real process facts – semantic only, no hardware executor.
         var service = new UiaElementService(Uia, new ElementRegistry(), foreign: [new WebInspectionDriver(Web)], log: Log);
+        await PrepareAsync();
         var actions = Policy is null
             ? null
             : new ActionComposition(
                 Policy with { Audit = Policy.Audit with { Path = AuditPath }, Flash = false },
                 new WindowsActionPlatform(),
                 [new WebActionableDriver(Web)],
-                runtime => new WebOnlyExecutors(new WebActionExecutor(Web, runtime.Policy.AllowsOrigin)));
+                CreateExecutors);
         _server = new DaemonServer(
             new DaemonServerOptions(_clientPipe, "9.9.9-test", actions is null ? ["picker", "multitech", "snapshot"] : ["picker", "multitech", "snapshot", "actions"]),
             new FakePickerPlatform(), service, Log, capture: CapturesScreen ? new WindowsScreenCapturePlatform() : null, actions: actions);
@@ -408,7 +425,15 @@ public abstract class ExtensionFixture : IAsyncLifetime
                 await Bridge.DisposeAsync();
             }
 
-            Uia.Dispose();
+            try
+            {
+                Uia.Dispose();
+            }
+            finally
+            {
+                DisposeExtras();
+            }
+
             Server.Dispose();
             TryDelete(_temp);
             GC.SuppressFinalize(this);
@@ -556,4 +581,50 @@ public sealed class ExtensionEdgeSnapshotFixture : ExtensionActionFixture
         base.Launch(chromium, extension) with { Urls = [Server.Url("snapshot.html")], App = true, DevTools = false, Height = 820 };
 
     private protected override (string Uia, string Web) Ready => (" >> *[aid=\"forged\"]", " >> web::button[attr.data-testid=\"sh-closed\"]");
+}
+
+/// <summary>
+/// The action page in a private Edge without DevTools and a daemon that may use <c>SendInput</c> (S31 hardening, the open hardware
+/// part of AK-W6): policy = the S29a policy plus <c>AllowHardware</c>, executors = the web executor plus the production
+/// <see cref="HardwareExecutor"/> on its own Win32 UI thread. Starts only with <c>UIX_TEST_INPUT=1</c> (CLAUDE.md, hardware input).
+/// </summary>
+public sealed class ExtensionEdgeHardwareFixture : ExtensionActionFixture
+{
+    private Win32UiThread? _ui;
+    private WindowsHardwarePlatform? _hardware;
+
+    public override string Window => "window[process=\"msedge.exe\", name^=\"Uix Web Actions\"]";
+
+    private protected override string? BrowserExe => EdgeSession.EdgeExe;
+
+    private protected override bool Enabled => Environment.GetEnvironmentVariable("UIX_TEST_INPUT") == "1";
+
+    private protected override EdgeLaunch Launch(string chromium, string extension) =>
+        base.Launch(chromium, extension) with { Urls = [Server.Url("actions.html")], App = true, DevTools = false, Height = 820 };
+
+    private protected override ActionPolicy CreatePolicy(string browser) => base.CreatePolicy(browser) with { AllowHardware = true };
+
+    private protected override async Task PrepareAsync() => _ui = await Win32UiThread.StartAsync("Uix.Test.WebHardware");
+
+    private protected override IActionExecutors CreateExecutors(ActionRuntime runtime)
+    {
+        var web = new WebActionExecutor(Web, runtime.Policy.AllowsOrigin);
+        _hardware = new WindowsHardwarePlatform(_ui!);
+        var hardware = new HardwareExecutor(
+            _hardware, runtime.Platform, runtime.Drivers, tech => tech == WebDriver.TechName ? web : null, runtime.Policy, runtime.Log, runtime.PickerActive);
+        return new WebHardwareExecutors(web, hardware);
+    }
+
+    private protected override void DisposeExtras()
+    {
+        _hardware?.Dispose();
+        _ui?.Dispose();
+    }
+
+    private sealed class WebHardwareExecutors(WebActionExecutor web, HardwareExecutor hardware) : IActionExecutors
+    {
+        public IActionExecutor? Semantic(string tech) => tech == WebDriver.TechName ? web : null;
+
+        public IActionExecutor? Hardware => hardware;
+    }
 }
