@@ -35,7 +35,7 @@ verwendet.
 
 <!-- Screenshots: Bilder unter docs/images/ ablegen und hier verlinken. -->
 | Inspector | Selektor-Editor | Set-of-Mark |
-|---|---|---|
+| --- | --- | --- |
 | *Platzhalter für Screenshot* | *Platzhalter für Screenshot* | *Platzhalter für Screenshot* |
 
 ## Architektur
@@ -76,7 +76,7 @@ Bildschirmpixel.
 ## Treiber und Funktionen
 
 | Tech | Technologie | Lesen | Aktionen | Voraussetzung |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | `uia` | UI Automation (WPF, WinForms, Win32, UWP, Qt, …) | immer | Patterns + Hardware-Input | – |
 | `cdp` | Chromium DevTools Protocol (Chrome, Edge, Electron, WebView2) | nur Loopback | Eingabe-Events der Seite | Browser mit `--remote-debugging-port=0` und eigenem Profil gestartet |
 | `msaa` | MSAA / IAccessible2 (Firefox, Thunderbird, LibreOffice, Altanwendungen) | explizit `msaa::` | Default-Aktion, Auswahl, Wert | – |
@@ -86,7 +86,7 @@ Bildschirmpixel.
 | `sap` | SAP GUI Scripting (COM) | explizit `sap::` | Methoden aus einer Allowlist, `guarded` | SAP GUI mit aktiviertem Scripting |
 
 | Funktion | CLI | Python | C# | MCP | Inspector |
-|---|---|---|---|---|---|
+| --- | --- | --- | --- | --- | --- |
 | Baum, Properties, Hit-Test | `tree`, `props`, `at` | ✓ | ✓ | ✓ | ✓ |
 | Live-Picker | `pick` | ✓ | ✓ | `uix_pick` | ✓ |
 | Selektoren prüfen / hervorheben / erzeugen | `validate`, `highlight`, `generate` | ✓ | ✓ | ✓ | ✓ |
