@@ -6,7 +6,12 @@ still 1); new functions arrive as capabilities. Section numbers refer to [`SPEC.
 
 ## [Unreleased]
 
-Nothing yet. Findings of the manual end test against `1.0.0-rc.1` will be listed here.
+Findings of the manual end test against `1.0.0-rc.1` will be listed here.
+
+### Fixed
+- Under load the daemon or a .NET client could read the parameters or result of a JSON-RPC message from a buffer that already
+  belonged to another message: a valid request failed with `InvalidParams`, or in the worst case ran with the parameters of
+  another request. Every message now owns its bytes (`UixWire`).
 
 ## [1.0.0-rc.1] – 2026-12-09
 

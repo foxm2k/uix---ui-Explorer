@@ -1,5 +1,7 @@
+using System.Buffers;
 using System.IO.Pipelines;
 using StreamJsonRpc;
+using StreamJsonRpc.Protocol;
 
 namespace Uix.Protocol;
 
@@ -22,7 +24,7 @@ public static class UixWire
     public static NewLineDelimitedMessageHandler CreateHandler(Stream duplexStream)
     {
         ArgumentNullException.ThrowIfNull(duplexStream);
-        var formatter = new SystemTextJsonFormatter
+        var formatter = new OwnedBufferFormatter
         {
             // The formatter adds its own converters, so it gets a private mutable copy.
             JsonSerializerOptions = UixJson.CreateOptions(),
@@ -37,4 +39,16 @@ public static class UixWire
 
     /// <summary>Creates a (not yet listening) <see cref="JsonRpc"/> over the stream.</summary>
     public static JsonRpc CreateRpc(Stream duplexStream) => new(CreateHandler(duplexStream));
+
+    /// <summary>
+    /// Gives every message its own copy of the line. The base class keeps a <see cref="System.Text.Json.JsonDocument"/> over the
+    /// buffer it gets and reads parameters and results from it later, but <see cref="NewLineDelimitedMessageHandler"/> returns that
+    /// buffer to the shared pool right after <c>Deserialize</c> (StreamJsonRpc 2.26). Without the copy another message, even of
+    /// another connection, can overwrite the parameters before the method gets them.
+    /// </summary>
+    private sealed class OwnedBufferFormatter : SystemTextJsonFormatter, IJsonRpcMessageFormatter
+    {
+        JsonRpcMessage IJsonRpcMessageFormatter.Deserialize(ReadOnlySequence<byte> contentBuffer) =>
+            Deserialize(new ReadOnlySequence<byte>(contentBuffer.ToArray()));
+    }
 }

@@ -185,7 +185,7 @@ public sealed class SapActionDaemonTests : IAsyncDisposable
     {
         var unconfirmed = Start(Allow(p => p with { AllowedProcesses = [ProcessRule.Parse("saplogon.exe", allowConfirmation: true)] }));
         var guarded = Error(await RawAsync(unconfirmed, UixMethods.ActionClick, $$"""{"selector":"{{Escape(Selector("button[name=\"UIX-SAVE\"]"))}}"}"""));
-        Assert.Equal((UixErrorCodes.ActionDenied, "protectedProcess"), (guarded.Code, guarded.Reason));
+        Assert.True((guarded.Code, guarded.Reason) == (UixErrorCodes.ActionDenied, "protectedProcess"), $"{guarded.Code} {guarded.Reason}: {guarded.Message}");
         Assert.Contains("saplogon.exe!", guarded.Message, StringComparison.Ordinal);
 
         var uiaOnly = Start(Allow(p => p with { Techs = ["uia"] }));
