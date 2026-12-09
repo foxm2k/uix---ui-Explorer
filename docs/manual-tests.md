@@ -564,7 +564,7 @@ Automatisch abgesichert:
   Zielen (`ActionRpcTests`).
 - Auto-Wait (AK-W1, Fakes): Core mit manueller Uhr (`ActionWaiterTests`), über RPC Mehrdeutigkeit nach ~500 ms, `$/cancelRequest`,
   `timeoutMs: 0` (`ActionRpcTests`).
-- Policy-Datei streng (unbekannte Schlüssel, ungültige Werte → Exit 2), Listen geschützter Prozesse = SPEC §3.5 (Vertragstest),
+- Policy-Datei streng (unbekannte Schlüssel, ungültige Werte → Exit 2), Listen geschützter Prozesse = `SPEC.md` §11.5 (Vertragstest),
   Audit-Rotation (`ActionPolicyTests`).
 - Echter UIA-Zustand für `dryRun` gegen die WPF-TestApp: `uia.invoke`/`toggle`/`setValue`/`setFocus`/`selectionItem`, Hardware-Plan
   mit echtem Hit-Test (`receivesEvents`), echte Prozessfakten (`notAllowlisted` mit `Uix.TestApp.Wpf.exe`)
@@ -1022,7 +1022,7 @@ keine Transaktion per Uix starten). Vorher: `uix stop`, damit der Daemon die akt
 - [ ] S30a-02 **Client-Scripting aus:** SAP-GUI-Optionen → Barrierefreiheit & Scripting → Scripting „Skripting aktivieren“ aus, SAP Logon
   starten → `sap: unavailable – SAP GUI scripting is disabled on this client (…)`; wieder einschalten → `ready`
 - [ ] S30a-03 **ROT-Eintrag:** angemeldet (z. B. SU3 oder Startbild) `uix validate "window[class=\"SAP_FRONTEND_SESSION\"] >> sap::text-field"`
-  → Treffer. Trifft nichts, Daemon-Log prüfen (ROT-Name `SAPGUI`?) und notieren, wie sich SAP GUI in der ROT meldet (SPEC §18)
+  → Treffer. Trifft nichts, Daemon-Log prüfen (ROT-Name `SAPGUI`?) und notieren, wie sich SAP GUI in der ROT meldet (`SPEC.md` §20.3.6)
 - [ ] S30a-04 **WarnOnAttach/WarnOnConnection:** mit eingeschalteten Hinweisen zeigt `uix status` „SAP GUI asks the user on first
   access“. Inspector öffnen, über das SAP-Fenster hovern und den Baum aufklappen → **kein** SAP-Dialog („Ein Skript versucht …“);
   erst „Inspect with sap“ bzw. ein `sap::`-Selektor löst ihn aus. Den Dialog ablehnen → Fehler/Teilergebnis, Daemon läuft weiter

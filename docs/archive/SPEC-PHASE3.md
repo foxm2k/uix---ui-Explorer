@@ -1,4 +1,7 @@
 # SPEC – Uix Phase 3 (Multi-Tech: Driver-Router, CDP, MSAA/IA2, Java Access Bridge)
+
+> **Archiviert – konsolidiert in [`SPEC.md`](../../SPEC.md)** (v1.0, S31, 2026-12-09). Dieses Dokument bleibt unverändert als historischer Stand erhalten; maßgeblich ist allein `SPEC.md`. Die Abschnittsnummern hier sind die alten – `SPEC.md` Anhang A nennt zu jedem Abschnitt den neuen Ort.
+
 Status: v0.5 · 2026-12-03 · S14–S18 umgesetzt, Phase 3 automatisiert fertig (S15 präzisiert §3.2 und §6 nach Befunden in Edge 139, S16 präzisiert §7, S17 präzisiert §8, S18 präzisiert §5.2, §9–§11 und §13) · verbindlich für Phase 3, ergänzt `SPEC.md` (v0.7) und `docs/SPEC-PHASE2.md`
 (v0.6). Bei Widerspruch gilt für Phase-3-Themen dieses Dokument; alles, was hier nicht geändert wird, gilt unverändert aus den beiden
 anderen. Die Übernahme von Phase 2 und 3 in `SPEC.md` folgt nach dem gesammelten manuellen Endtest.

@@ -1,7 +1,7 @@
 # uix-client – Python-Client für den Uix-Daemon
 
 Reines Python ≥ 3.11 (nur Standardbibliothek, Windows). Spricht das Uix-Protokoll (JSON-RPC 2.0 als NDJSON über die Named
-Pipe des Daemons) mit generierten, typisierten Methoden und Datentypen. Spezifikation: `docs/SPEC-PHASE2.md` §9.
+Pipe des Daemons) mit generierten, typisierten Methoden und Datentypen. Spezifikation: `SPEC.md` §7.7.
 
 ```powershell
 pip install ./python            # aus dem Repo-Root; keine weiteren Pakete

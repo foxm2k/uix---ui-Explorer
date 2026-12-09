@@ -211,12 +211,12 @@ public sealed partial class ActionPolicyTests : IDisposable
         Assert.Equal(@"C:\Tools\app.exe", ProcessRule.Parse(@"C:\Tools\.\sub\..\app.exe", allowConfirmation: true).Pattern);
     }
 
-    /// <summary>The lists in the code are the lists in SPEC-PHASE4 §3.5 (contract test).</summary>
+    /// <summary>The lists in the code are the lists in SPEC.md §11.5 (formerly SPEC-PHASE4 §3.5; contract test).</summary>
     [Fact]
     public void Protected_process_lists_match_the_specification()
     {
-        var spec = File.ReadAllText(Path.Combine(RepoPaths.Root, "docs", "SPEC-PHASE4.md"));
-        var section = spec[spec.IndexOf("### 3.5 Geschützte Prozesse", StringComparison.Ordinal)..spec.IndexOf("### 3.6", StringComparison.Ordinal)];
+        var spec = File.ReadAllText(Path.Combine(RepoPaths.Root, "SPEC.md"));
+        var section = spec[spec.IndexOf("### 11.5 Geschützte Prozesse", StringComparison.Ordinal)..spec.IndexOf("### 11.6", StringComparison.Ordinal)];
         var blockedText = section[section.IndexOf("**`blocked`**", StringComparison.Ordinal)..section.IndexOf("**`guarded`**", StringComparison.Ordinal)];
         var guardedText = section[section.IndexOf("**`guarded`**", StringComparison.Ordinal)..section.IndexOf("- Die Listen", StringComparison.Ordinal)];
 

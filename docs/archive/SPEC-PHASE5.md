@@ -1,4 +1,7 @@
 # SPEC – Uix Phase 5 (Tree-Events, OCR-Treiber, KI-Vision, Recorder mit Code-Export)
+
+> **Archiviert – konsolidiert in [`SPEC.md`](../../SPEC.md)** (v1.0, S31, 2026-12-09). Dieses Dokument bleibt unverändert als historischer Stand erhalten; maßgeblich ist allein `SPEC.md`. Die Abschnittsnummern hier sind die alten – `SPEC.md` Anhang A nennt zu jedem Abschnitt den neuen Ort.
+
 Status: v0.3 · 2026-12-04 · Planung freigegeben (D0–D20), Probes P-E1/P-O1 ausgewertet (`docs/ARCHITECTURE.md` §16.1; §3.2, §3.3 und §4.4 präzisiert), S24 umgesetzt (§3.3 Hänger-Probe, §3.5/§3.6 Watch-Zeitpunkt) · verbindlich für
 Phase 5, ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md`, `docs/SPEC-PHASE3.md` und `docs/SPEC-PHASE4.md`. Bei Widerspruch gilt für
 Phase-5-Themen dieses Dokument; alles, was hier nicht geändert wird, gilt unverändert aus den vier anderen.

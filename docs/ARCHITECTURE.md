@@ -1,6 +1,6 @@
 # Architektur – Uix
 Status: v2.4 · 2026-12-08 · Phase 2, 3, 4 (S19–S23) und 5 (S24–S27) automatisiert umgesetzt, offen ist der gesammelte manuelle
-Endtest (Phase 1–5); Phase 6 läuft (S28, S29a und S29b umgesetzt, S30 offen) · ergänzt `SPEC.md`, `docs/SPEC-PHASE2.md` … `docs/SPEC-PHASE6.md`
+Endtest (Phase 1–5); Phase 6 läuft (S28, S29a und S29b umgesetzt, S30 offen) · ergänzt `SPEC.md`, `docs/archive/SPEC-PHASE2.md` … `docs/archive/SPEC-PHASE6.md`
 (das *Was*) um das *Wie*
 
 ## 1. Überblick
@@ -74,7 +74,7 @@ MCP-Test-Client (`tests/Shared/Mcp`) prüft stdout Byte für Byte.
 `TestDaemon` mit Fake-Plattform bzw. einen stummen Pipe-Server, das pytest-Plugin und eine venv-Installation; kein Desktop); der
 Desktop-E2E-Test liegt in `Uix.Cli.Tests` (`PythonClientDesktopTests`), `tests/Shared/Python/PythonRunner.cs` findet Python ≥ 3.11.
 
-**Ab S14 (Phase 3, `docs/SPEC-PHASE3.md`):** `Uix.Daemon/Routing` (Driver-Router, plattformneutral, §6.3); Testtreiber
+**Ab S14 (Phase 3, `docs/archive/SPEC-PHASE3.md`):** `Uix.Daemon/Routing` (Driver-Router, plattformneutral, §6.3); Testtreiber
 `FakeForeignDriver` in `tests/Shared` (nur im In-Process-`TestDaemon`, nie in `uix.exe`). **Ab S15:** `Uix.Driver.Cdp` (net10.0-windows,
 nur `Core` + `Platform.Windows`, keine NuGet-Abhängigkeit; §14.4), im Daemon `Windows/CdpInspectionDriver`; Win32-Helfer
 `Platform.Windows/ChromiumWindows` (Render-Widgets) und `TcpListeners` (`GetExtendedTcpTable`); Web-TestApp `tests/TestApps/Web` (HTML) mit
@@ -87,7 +87,7 @@ TestApp `Uix.TestApp.Msaa` (rohes Win32-Fenster mit eigenem `IAccessible`/IA2 pe
 `Uix.Driver.Java` (S17) mit Testprojekt und `tests/TestApps/Swing` (Java-Quellen, zur Testzeit mit `javac` gebaut). Fremdtreiber hängen an `Core` und `Platform.Windows`, der Daemon referenziert sie und adaptiert sie über
 `IInspectionDriver` (§6.3).
 
-**Ab S19 (Phase 4, `docs/SPEC-PHASE4.md`, §15):** `Uix.Core/Actions` (Wait-Engine `ActionWaiter`, Prüfregeln, `KeyChordParser`,
+**Ab S19 (Phase 4, `docs/archive/SPEC-PHASE4.md`, §15):** `Uix.Core/Actions` (Wait-Engine `ActionWaiter`, Prüfregeln, `KeyChordParser`,
 `IActionableDriver`, Uhr-Abstraktion; plattformneutral), `Uix.Daemon/Actions` (`ActionService`, `ActionGuard`, `ActionPolicy`,
 `ProtectedProcesses`, `ActionAudit`, ab S20 `HardwareExecutor`), ab S20 `Uix.Platform.Windows/Input` (`InputInjector` über
 `SendInput`, `InputBatches`, `KeyboardMap`, `ForegroundControl`, `UserInputWatch`), `Uix.Platform.Windows/Threading/ActionWorkers`,
@@ -97,7 +97,7 @@ TestApp `Uix.TestApp.Msaa` (rohes Win32-Fenster mit eigenem `IAccessible`/IA2 pe
 `tests/Shared/Core` (veränderlicher Zustand, manuelle Uhr); ab S20 ein aufzeichnender `IHardwarePlatform`-Fake in
 `HardwareExecutorTests` (Batches, gedrückte Tasten, Cursor, Vordergrund, Textfeld).
 
-**Ab S24 (Phase 5, `docs/SPEC-PHASE5.md`, §16):** `Uix.Daemon/Events` (Watch-Sets, Debouncer, Diff, Storm-Schutz; plattformneutral)
+**Ab S24 (Phase 5, `docs/archive/SPEC-PHASE5.md`, §16):** `Uix.Daemon/Events` (Watch-Sets, Debouncer, Diff, Storm-Schutz; plattformneutral)
 mit UIA-Event-Handlern im UIA-Treiber (`UiaDriver.Watch.cs`, Registrierung auf der Lane; im Daemon `IInspectionDriver.WatchAsync` →
 `IWatchSubscription`). **Ab S25:** `Uix.Driver.Ocr` (net10.0-windows,
 nur `Core` + `Platform.Windows`, schmale WinRT-ABI-Interop als `[GeneratedComInterface]` in `Interop/`, `IOcrEngine` mit
@@ -108,7 +108,7 @@ Wurzelauflösung) mit der Erfassung im Router (`RoutedElementService.Snapshot.cs
 `Uix.Platform.Windows/Imaging` (`DigitFont`, `SetOfMarkRenderer`), Legende in `Uix.Client/ScreenshotLegend`. **Ab S27:** `Uix.Daemon/Recorder` (Sitzung, Bündelung, Zielauflösung), Recorder-Hooks in
 `Uix.Platform.Windows/Input`, zustandsloser Code-Export in `Uix.Core/Codegen`.
 
-**Ab S28 (Phase 6, `docs/SPEC-PHASE6.md`, §17):** `Uix.NativeHost` (net10.0-windows, nur `Protocol`: Native-Messaging-Framing ↔
+**Ab S28 (Phase 6, `docs/archive/SPEC-PHASE6.md`, §17):** `Uix.NativeHost` (net10.0-windows, nur `Protocol`: Native-Messaging-Framing ↔
 Web-Bridge-Pipe), `Uix.Protocol/Bridge` (interne Bridge-DTOs, `bridgeVersion`), `Uix.Driver.Web` (net10.0-windows, `Core`,
 `Protocol`, `Platform.Windows`, `Driver.Cdp`; DOM-Modell, Vokabular und Geometrie wie CDP, dazu die Web-Bridge `WebBridgeServer` mit
 Pipe `….web` und Sitzungen), im Daemon `Windows/WebInspectionDriver` und der Start der Bridge (`DaemonHost`), Verwaltung `uix ext` in `Uix.Cli` (Registry über ein übergebenes Wurzelhandle), Extension
@@ -131,7 +131,7 @@ Test-COM-App `Uix.TestApp.SapFake`.
 | Serializer | StreamJsonRpc `SystemTextJsonFormatter` mit `UixJson.Options` | Gleiche Optionen für Wire **und** Schema-Export → Schema == Wire |
 | Bridge zu WebView | Die Shell reicht NDJSON-Zeilen **roh** durch (§10) | Das JS spricht selbst JSON-RPC, die Shell enthält keine Logik. Für die Entwicklung gibt es optional `--dev-ws` (WebSocket nur auf `127.0.0.1`, Token, Origin- und Host-Prüfung) für Vite-HMR im Browser. |
 | Frontend-Hosting | `SetVirtualHostNameToFolderMapping` auf `https://inspector.uix.example` (reservierte TLD), CSP per `<meta>` nur im Build | ES-Module und CSP verhalten sich wie auf einem echten https-Origin; `file://` würde beides brechen |
-| Selektoren | Eigene CSS-artige Sprache, offene Bezeichner, reserviertes `tech::` (SPEC §5) | LLMs kennen CSS. Clean-Room. Vorwärtskompatibel zu Multi-Tech |
+| Selektoren | Eigene CSS-artige Sprache, offene Bezeichner, reserviertes `tech::` (`SPEC.md` §5) | LLMs kennen CSS. Clean-Room. Vorwärtskompatibel zu Multi-Tech |
 | Element-Referenzen | Opake `elementId` (`"e:42"`), serverseitige Registry (LRU, RuntimeId) | COM-Objekte überqueren nie eine Grenze. Veraltete Elemente liefern einen sauberen Fehler |
 | Overlay | Eigene Win32-Layered-Windows: Rahmen per Color-Key (Innenfläche transparent), Label mit Alpha; `WS_POPUP \| WS_DISABLED` + `WS_EX_LAYERED \| TRANSPARENT \| NOACTIVATE \| TOPMOST \| TOOLWINDOW`; Pool für Mehrfach-Highlight ab S3 | Kein WPF im Daemon, pixelgenau, klickdurchlässig. `WS_DISABLED` ist nötig, weil UIA-Hit-Testing `WS_EX_TRANSPARENT` bei undurchsichtigen Layered Windows ignoriert |
 | P/Invoke | CsWin32-Generator | Typsicher, kein handgeschriebenes `DllImport` |
@@ -199,7 +199,7 @@ interface INode
   gar nicht vor).
 - **Regex:** `Regex` mit `CultureInvariant` und Match-Timeout (`MatchOptions.RegexTimeout`, 200 ms). Nach dem ersten Timeout gilt der
   Filter für den Rest der Auswertung als „kein Treffer“, so sind die Kosten pro Regex-Filter begrenzt.
-- **Fuzzy `~=` (ab S11, SPEC-PHASE2 §4.2):** `FuzzySimilarity` – `Normalize` (NFC nur, wenn ein Zeichen ≥ U+0300 vorkommt; darunter ist
+- **Fuzzy `~=` (ab S11, `SPEC.md` §5.7):** `FuzzySimilarity` – `Normalize` (NFC nur, wenn ein Zeichen ≥ U+0300 vorkommt; darunter ist
   Text immer NFC; Leerraum trimmen/zusammenfassen; ` i` = `Rune.ToLowerInvariant`) liefert Codepoint-Arrays, `IsMatch` rechnet
   `k = ⌊(1 − t) · max⌋` dezimal, verwirft per Längen- und Häufigkeits-Untergrenze (64 Buckets) und rechnet sonst die OSA-Distanz im
   Band `|i − j| ≤ k` mit Zeilen-Abbruch (drei rotierende Zeilen in einem Thread-Puffer, über `int[]` statt Spans, damit auch der
@@ -213,7 +213,7 @@ interface INode
   Roundtrip wie `FindAll`, aber als gefilterter Baum, dessen Pre-Order die Dokumentreihenfolge ist und der die Verschachtelung der
   Treffer liefert (`FindResult.Containers`, ab S8). Ein Desktop-Test sichert ab, dass das exakt der Walker-Reihenfolge der Control View
   entspricht. `process` wird nie delegiert (Name aus der ProcessId). Veraltete oder UIPI-geschützte Kontexte liefern keine Kandidaten.
-- **Verschachtelte Kontexte (ab S8, SPEC §5.5):** Der Matcher führt zu den Treffern jedes Segments mit, welcher Treffer welchen enthält
+- **Verschachtelte Kontexte (ab S8, `SPEC.md` §5.5):** Der Matcher führt zu den Treffern jedes Segments mit, welcher Treffer welchen enthält
   (aus `FindResult.Containers`, solange bekannt). `>>` ohne `:nth` durchsucht nur äußere Kontexte. Bei `>` holt er für innere Kontexte
   einmal den Pfad (`GetPathAsync`, erst wenn ihr äußerer Kontext an der Reihe ist, also nicht nach einem frühen Abbruch), findet das Kind
   des äußeren Kontexts, das sie enthält („Anker“), und sortiert ihre Kinder direkt nach diesem Anker ein. Ist der Pfad nicht lesbar
@@ -228,7 +228,7 @@ interface INode
   `FindResult.Skipped` gemeldet; der Matcher macht daraus eine Warnung `PartialResult` statt eines `Timeout` für den ganzen Selektor.
   `tree.children` des Desktops bleibt der exakte UIA-Aufruf (alle Views); er kann bei einer frisch hängenden App bis zum
   UIA-Timeout (5 s) dauern.
-- **Räumliche Anker (ab S12a, SPEC-PHASE2 §4.3):** `SpatialGeometry` (Relationen mit 2 px Toleranz, Abstand, Container-Ausschluss,
+- **Räumliche Anker (ab S12a, `SPEC.md` §5.8):** `SpatialGeometry` (Relationen mit 2 px Toleranz, Abstand, Container-Ausschluss,
   `HasUsableBounds`). Ein Segment mit Ankern läuft über `StepRun.AnchoredAsync`: jeder Kontext einzeln (keine Zusammenlegung
   verschachtelter Kontexte, Verschachtelung danach unbekannt), pro Kontext und Pseudo ein Lauf des kompilierten Anker-Selektors
   (`CompiledStep.Anchors`, dieselbe Auswertung `RunAsync` mit dem Kontext als Start), Kandidaten mit Rolle/Filtern, dann UND über die
@@ -240,7 +240,7 @@ interface INode
   (`UiaSearchCriteria.WithLabels`, `ChildrenCache(view, withLabels)`, `ElementCacheWithLabels` für Element-Pfade der Selektor-Engine), der
   Label-Name wird live gelesen (`UiaDriver.ReadLabel`, ein Roundtrip pro Element mit Label). Angefordert wird er, wenn ein Segment
   `labeledby` filtert oder der Generator ihn über `keys` verlangt; sonst bleibt `UiaElementInfo.LabeledBy` `null`.
-- **Tech-Wechsel (ab S14, SPEC-PHASE3 §4.2):** Bis Phase 2 meldete der Checker jeden Wechsel als `UnsupportedTech`. Ab S14:
+- **Tech-Wechsel (ab S14, `SPEC.md` §5.3.1):** Bis Phase 2 meldete der Checker jeden Wechsel als `UnsupportedTech`. Ab S14:
   ```csharp
   interface INode   { …; long NativeWindow => 0;                          // opakes Fenster-Handle (Core interpretiert es nie)
                       IReadOnlyList<string> NamespacedKeys => []; }        // z. B. attr.id – für Modell und Generator
@@ -267,8 +267,8 @@ interface INode
 - `SelectorModelBuilder.Build(model) → SelectorAst → Format() → Text`. Der Formatter bleibt der einzige Text-Erzeuger; der Text wird
   danach erneut analysiert, damit Diagnosen Positionen im Text tragen. `>` zwischen benachbarten verwendeten Segmenten, sonst `>>`;
   ein erstes verwendetes Segment ≠ 0 bekommt ein führendes `>>`.
-- `SelectorModelMapper.Map(ast, chain, model, driver)` ordnet Text dem Modell zu (strikt mit Backtracking, sonst über die Rolle; SPEC §5.6).
-- `SelectorGenerator` (SPEC §5.5) setzt nur `included`/`nth` (ab S12a auch `ModelSegment.Anchors`) im Modell. Der Text folgt per `Build`.
+- `SelectorModelMapper.Map(ast, chain, model, driver)` ordnet Text dem Modell zu (strikt mit Backtracking, sonst über die Rolle; `SPEC.md` §5.6).
+- `SelectorGenerator` (`SPEC.md` §5.5) setzt nur `included`/`nth` (ab S12a auch `ModelSegment.Anchors`) im Modell. Der Text folgt per `Build`.
   - **Schritt 4b (ab S12a):** nach dem Zwischen-Anker, vor `:nth`, nur bei eindeutigem Fenster-Anker: Labels der Profil-Rollen
     (`LabelRoles`, UIA `text`) mit eindeutigem stabilem `LabelKeys`-Wert im Kontext (ein zusätzliches `FindAsync`), die 5 nächsten,
     Relationen in der Reihenfolge right-of → below → left-of → above → near, lokal gegen die gecachten Kandidaten bewertet; eindeutig
@@ -290,7 +290,7 @@ interface INode
 ## 5. Protokoll & DTOs (`Uix.Protocol`)
 - **Wire:** `new JsonRpc(new NewLineDelimitedMessageHandler(pipe, pipe, new SystemTextJsonFormatter { JsonSerializerOptions = UixJson.Options }))`.
 - **`UixJson.Options`:** camelCase, `JsonStringEnumConverter` (camelCase), `DefaultIgnoreCondition = WhenWritingNull`, `WriteIndented = false` (Pflicht für NDJSON).
-- **DTO-Regeln (siehe auch SPEC §6.2):**
+- **DTO-Regeln (siehe auch `SPEC.md` §6.2):**
   - nur `sealed record`/`class` mit primitiven Feldern, String-Enums, Arrays/Listen und anderen DTOs
   - keine abstrakten Basistypen, kein `[JsonPolymorphic]`, kein `object`/`JsonElement`/`Dictionary<string, object>`
   - Alternativen als optionale Felder (`HighlightTarget { string? ElementId; Rect? Rect; }`), Prüfung im Handler → `InvalidParams`
@@ -384,7 +384,7 @@ mit derselben Hash-Kopfzeile; `--check` und `PythonClientContractTests` decken a
   wiederverwendet, ein UI-Thread-Hop pro Show, Farbe pro Show). Das Picker-Overlay bleibt eine eigene Instanz.
   Schlägt ein Show halb fehl, versteckt der Service alles, und nichts gilt als aktiv. `clear` ohne Id versteckt immer.
 
-### 6.3 Driver-Router (ab S14, SPEC-PHASE3 §3)
+### 6.3 Driver-Router (ab S14, `SPEC.md` §4)
 ```
  RPC / Picker / SelectorService ──► IElementService = RoutedElementService (Uix.Daemon/Routing, plattformneutral)
                                         │ ElementRegistry: e:N → (tech, identity, Handle, NativeWindow)
@@ -426,7 +426,7 @@ Kein Treiber ruft auf dem Win32-UI-Thread (Overlay, Hooks) oder in einem RPC-Han
 Lane: ein `Invoke`, das einen modalen Dialog öffnet, blockiert bis zu dessen Schließen); MSAA auf der STA-Lane, Java auf dem
 Aufruf-Thread, CDP async; Hardware-Input auf dem Thread `Uix.Input`, daemonweit serialisiert.
 
-### 6.5 Aktions-Pipeline (ab S19, SPEC-PHASE4 §3–§5)
+### 6.5 Aktions-Pipeline (ab S19, `SPEC.md` §10, §11)
 ```
  RPC action.* ──► ActionService (Uix.Daemon/Actions)
                     ├─ ActionGuard: freigeschaltet? Client-IL/AppContainer (Pipe-Client-PID), gesperrte Chords (vor dem Auflösen)
@@ -447,7 +447,7 @@ Aufruf-Thread, CDP async; Hardware-Input auf dem Thread `Uix.Input`, daemonweit 
   UIA-/MSAA-/Java-/CDP-Ausführer noch `InputInjector`/`UserInputWatch` noch eine CDP-Aktionsfreigabe (AK-G1, Vertragstest über
   `ActionHarness.FactoryCalls`).
 
-### 6.6 Event-Pipeline (ab S24, SPEC-PHASE5 §3)
+### 6.6 Event-Pipeline (ab S24, `SPEC.md` §12)
 ```
  tree.watch ──► TreeWatchService (Uix.Daemon/Events): Watch-Set pro Verbindung, Pins in der Registry
                   ├─ IInspectionDriver.WatchAsync → WatchTarget(Gruppe = Top-Level-Fenster, IWatchSubscription?):
@@ -462,7 +462,7 @@ Aufruf-Thread, CDP async; Hardware-Input auf dem Thread `Uix.Input`, daemonweit 
 ```
 Details und Probe-Ergebnisse: §16.
 
-### 6.7 Recorder-Pipeline (ab S27, SPEC-PHASE5 §6)
+### 6.7 Recorder-Pipeline (ab S27, `SPEC.md` §14)
 ```
  recorder.start ──► RecorderService (exklusiv zu Picker und ausgeführten Aktionen → PickerBusy)
                   ├─ RecorderInputHooks (Uix.Platform.Windows/Input, Win32-UI-Thread): lassen alles durch, ignorieren injizierte
@@ -475,7 +475,7 @@ Details und Probe-Ergebnisse: §16.
  code.export ──► Uix.Core/Codegen (zustandslos): Python · C# · PowerShell-CLI
 ```
 
-### 6.8 Web-Bridge (ab S28, SPEC-PHASE6 §3–§7)
+### 6.8 Web-Bridge (ab S28, `SPEC.md` §8.6.1–§8.6.5)
 ```
  Content-Script (isolierte Welt, pro Frame) ⇄ Service Worker ⇄ connectNative("uix.bridge")
    ⇄ Uix.NativeHost (4-Byte-Längenpräfix ↔ NDJSON, Origin-Pinning, Stücke ≤ 8 MB, Daemon → Browser ≤ 1 MB)
@@ -528,7 +528,7 @@ Details und Probe-Ergebnisse: §16.
 | MSAA: keine stabile Identität, STA-Bindung (S16) | IA2 `uniqueID` → Eltern + `ChildId` → Strukturpfad; STA-Lanes; Neuauflösung über den Pfad mit Prüfung von Rolle und `uniqueID` statt Crash; Referenzen nur für registrierte Elemente, Freigabe auf der eigenen Lane (`MsaaDiagnostics` zählt Lecks und Fremd-Thread-Freigaben) |
 | JAB: Hänger am EDT, globaler DLL-Zustand, 32-Bit-JVMs (S17) | Probe §14.3, eigener Thread hinter `IJabApi` (auslagerbar), Watchdog, Diagnosen statt Fehlern |
 | Aktionen öffnen modale Dialoge und blockieren (Phase 4) | UIA: eigener Action-Worker, nach 1 s `dispatched: true`; `auto` meidet blockierende Wege (D2: WinForms über MSAA-Default-Aktion bzw. Hardware, Java per Hardware); MSAA: nach 1 s `dispatched`, der Lane-Worker wird aufgegeben und ein frischer übernimmt; Java: Bridge bleibt bis zur Rückkehr „busy“ (Aufrufe → sofort `Timeout`); Probe P2 (§15.1) |
-| Vordergrund-Sperre für Hardware-Input (Phase 4) | D1 (SPEC-PHASE4 §5.9): schon vorn → nichts; `SetForegroundWindow`; sonst Aktivierungsklick ins editierbare, unverdeckte Ziel bzw. auf nachweislich tote Caption-Fläche (`HTCAPTION` + UIA-Hit-Test auf `TitleBar`); sonst `foregroundDenied`; keine Umgehung der Sperre; Probe P1 |
+| Vordergrund-Sperre für Hardware-Input (Phase 4) | D1 (`SPEC.md` §10.2.9): schon vorn → nichts; `SetForegroundWindow`; sonst Aktivierungsklick ins editierbare, unverdeckte Ziel bzw. auf nachweislich tote Caption-Fläche (`HTCAPTION` + UIA-Hit-Test auf `TitleBar`); sonst `foregroundDenied`; keine Umgehung der Sperre; Probe P1 |
 | TOCTOU und Nutzereingaben bei `SendInput` (Phase 4) | Ein Batch pro Klick, Prüfung direkt davor und danach, Low-Level-Hook bricht bei physischer Eingabe ab, Key-Up-Garantie |
 | Confused Deputy / UIPI (Phase 4) | Client-IL ≥ Daemon-IL, keine AppContainer-Clients, Ziel-IL ≤ min(Client, Daemon) |
 | Agent tippt in Terminal/Shell (Phase 4) | `guarded`-Stufe, Win-Taste und Shell-Chords gesperrt, MCP nur mit eigenem Opt-in und Schnittmenge |
@@ -582,14 +582,14 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S30b SAP-Aktionen & Abschluss** | Aktionen hinter dem Guard (`sap` in `ActionPolicy.techs`, `guarded` `saplogon.exe`/`saplgpad.exe`, `actions.sap.allowOkCode`, `ActionDenied okCodeNotAllowed`), `SapActionGrant`, 1 s → `dispatched` + `TargetBusy`, Passwort-Redaction; Python/MCP-Prüfung, manueller Prüfplan, Phase-6-Abschluss | `FakeSapGuiApi`, Test-COM-App mit Action-Log; AK-S4, AK-S5 |
 
 ### Plan Phase 2 (Stand 2026-11-29)
-- **Was:** `docs/SPEC-PHASE2.md` (verbindlich). Reihenfolge S10 → S11 → S12a → S12b → S13; das Python-Paket kommt zuletzt, damit die
+- **Was:** `docs/archive/SPEC-PHASE2.md` (verbindlich). Reihenfolge S10 → S11 → S12a → S12b → S13; das Python-Paket kommt zuletzt, damit die
   generierten Typen alle neuen DTOs enthalten. UIA-Events/Auto-Refresh sind bewusst verschoben.
 - **Leitplanken:** `protocolVersion` bleibt 1, neue Funktionen als Capabilities (`screenshot`, `fuzzy`, `spatial`); Clients tolerieren
   unbekannte Enum-Werte und Diagnose-Codes. Fuzzy und Anker liegen treiberneutral in `Uix.Core` (Invarianten 1/2); `labeledby` ist
   UIA-Vokabular. Der manuelle Endtest des Users findet gesammelt am Ende von Phase 2 statt (zusammen mit dem offenen Endtest von Phase 1).
 
 ### Plan Phase 3 (Stand 2026-12-01)
-- **Was:** `docs/SPEC-PHASE3.md` (verbindlich). Reihenfolge S14 → S15 → S16 → S17 → S18; vor S14 zwei Wegwerf-Probes im Scratchpad
+- **Was:** `docs/archive/SPEC-PHASE3.md` (verbindlich). Reihenfolge S14 → S15 → S16 → S17 → S18; vor S14 zwei Wegwerf-Probes im Scratchpad
   (JAB-Threading/Hänger, CDP-OOPIF-Koordinaten), Ergebnisse in §14.3.
 - **Leitplanken:** `protocolVersion` bleibt 1 (additiv, Capability `multitech`, `driverStatus`). Selektoren ohne `tech::` bleiben
   reines UIA. Keine neuen NuGet-Abhängigkeiten (CDP über .NET-Bordmittel, COM-Source-Generator, JAB per `NativeLibrary`). Uix startet
@@ -597,7 +597,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   Endtest von Phase 1–3 findet gesammelt am Ende statt.
 
 ### Plan Phase 4 (Stand 2026-12-03)
-- **Was:** `docs/SPEC-PHASE4.md` (verbindlich). Reihenfolge S19 → S20 → S21a (CDP) → S21b (MSAA + Java) → S22 → S23; vor S19 die Wegwerf-Probes
+- **Was:** `docs/archive/SPEC-PHASE4.md` (verbindlich). Reihenfolge S19 → S20 → S21a (CDP) → S21b (MSAA + Java) → S22 → S23; vor S19 die Wegwerf-Probes
   P1–P5 im Scratchpad (Ergebnisse §15.1).
 - **Leitplanken:** `protocolVersion` bleibt 1 (Capability `actions`, `hello.actionPolicy`, Fehlercodes -32009…-32012). Default-Deny:
   Autostart und Standard-Daemon bleiben read-only, die Policy steht nur beim Start fest. Höchstens eine Ausführung pro Aufruf, nie bei
@@ -605,7 +605,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   Aktionen in Tests nur auf privater Pipe mit `--exit-with`. Keine neuen NuGet-Abhängigkeiten.
 
 ### Plan Phase 5 (Stand 2026-12-04)
-- **Was:** `docs/SPEC-PHASE5.md` (verbindlich). Reihenfolge S24 → S25 → S26 → S27; vor S24/S25 die Wegwerf-Probes P-E1 (UIA-Events) und
+- **Was:** `docs/archive/SPEC-PHASE5.md` (verbindlich). Reihenfolge S24 → S25 → S26 → S27; vor S24/S25 die Wegwerf-Probes P-E1 (UIA-Events) und
   P-O1 (WinRT-ABI ohne TFM), vor S27 P-R1 (Fokus-Latenz, Hooks und elevated Fenster, `ToUnicodeEx`); Ergebnisse in §16.1.
 - **Leitplanken:** `protocolVersion` bleibt 1 (Capabilities `treeWatch`, `snapshot`, `recorder`; Treiber `ocr`). Keine neuen
   NuGet-Abhängigkeiten und kein Windows-SDK-TFM (D1: eigene WinRT-ABI-Interop; kippt P-O1 das, erst Rückfrage beim User). OCR nur
@@ -614,7 +614,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   lateinischer Schrift, ohne Sprache übersprungen).
 
 ### Plan Phase 6 (Stand 2026-12-05)
-- **Was:** `docs/SPEC-PHASE6.md` (verbindlich, Entscheidungen E1–E12 mit dem User abgestimmt). Reihenfolge S28 → S29a → S29b → S30
+- **Was:** `docs/archive/SPEC-PHASE6.md` (verbindlich, Entscheidungen E1–E12 mit dem User abgestimmt). Reihenfolge S28 → S29a → S29b → S30
   (ggf. S30a/S30b); vor S28 die Wegwerf-Probes P-W1…P-W5, vor S30 P-S1 (Ergebnisse §17.1). Stopp-Regel: Kippt eine Probe eine
   Kernentscheidung (Laden der Extension, Koordinaten, Reconnect, Framing), erst Rücksprache mit dem User.
 - **Leitplanken:** `protocolVersion` 1, keine neue Client-Methode; Bridge intern mit eigener Version und eigener Pipe. MCP-Baseline
@@ -716,7 +716,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 - **Offen:** manueller Endtest Phase 1–6 (inkl. S30a-01…13, S30b-01…15, „Schnelldurchlauf Phase 6“, SAP-Workstation: ROT-Name,
   `ScreenLeft/Top` physisch oder logisch, `sapgui.exe`), Opt-in-Lauf `UIX_TEST_INPUT=1` (Hardware-`sendKeys` über `web::`), das rote
   NFR `CliSnapshotDesktopTests.NFR_snapshot…`, Ursache des Exit-Hängers von Testprozessen.
-- **Ausblick S31:** `docs/SPEC-PHASE2..6.md` in `SPEC.md` übernehmen (Protokoll-Tabelle, Fehler-`reason`s inkl. `okCodeNotAllowed`,
+- **Ausblick S31:** `docs/archive/SPEC-PHASE2..6.md` in `SPEC.md` übernehmen (Protokoll-Tabelle, Fehler-`reason`s inkl. `okCodeNotAllowed`,
   `guarded`-Liste), README, Befunde des Endtests einarbeiten.
 
 ### Übergabe (Stand nach S30a · 2026-12-09)
@@ -729,10 +729,10 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   das bekannte `CliSnapshotDesktopTests.NFR_snapshot…`, siehe S29b).
 - **Wichtige Entscheidungen:** Lese-Allowlist und Verbotsliste in `SapMembers`, Zugriff nur über `SapCall` (Aktionen nur mit
   `SapActionGrant`, in S30a ungenutzt). `WM_NULL` vor jeder Lane, `Busy` vor jedem Sitzungszugriff. Fenster-Objekte sind
-  transparente Einstiegswurzeln. `DisabledByServer` → `PartialResult` (wie `web` §5.3; SPEC §11.7 angeglichen – vorher stand dort
+  transparente Einstiegswurzeln. `DisabledByServer` → `PartialResult` (wie `web` `SPEC.md` §8.6.3.3; `SPEC.md` §8.7.7 angeglichen – vorher stand dort
   `NoForeignContent`). Testprofil `UIX_SAP_TEST_ROT` statt Registry. Fix im `WorkerDispatcher`: selbst geworfene
   `TimeoutException`s behalten Typ und Meldung.
-- **Nächster Schritt S30b (SPEC-PHASE6 §11.8, Invariante 26):** `sap` in `ActionPolicy.KnownTechs`, `saplogon.exe`/`saplgpad.exe`
+- **Nächster Schritt S30b (`SPEC.md` §8.7.8, Invariante 26):** `sap` in `ActionPolicy.KnownTechs`, `saplogon.exe`/`saplgpad.exe`
   `guarded`, Policy `actions.sap.allowOkCode` + `ActionDenied okCodeNotAllowed` (Invariante 11: DTO → `SchemaExport` → `SPEC.md`-
   Tabelle → Contract-Snapshots), `SapActionableDriver`/`SapActionExecutor` über `WorkerPool.InvokeActionAsync` mit `SapActionGrant`
   (`press`, `Text`, `Selected`, `Key`, `Select`, `SetFocus`, `SetCurrentCell`/`SelectedRows`, `SendVKey` nur benannte Tasten), 1 s →
@@ -758,7 +758,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   Dafür lässt `WebDriver.FromPointAsync` Zeitüberschreitungen durch (wie CDP); nur geschlossene Bridge/Fehlerantwort = „nichts da“.
   Textarea-Text verlässt die Seite nie (Content-Script). Popup: `host.daemonClosed` vom Host, `daemonEpoch` gegen späte Antworten an
   einen neuen Daemon, `host.*` vom Daemon verwirft der Host.
-- **Nächster Schritt S30 (SAP GUI Scripting `sap::`, SPEC-PHASE6 §11–§13, Invariante 26):** zuerst Probe **P-S1** (ohne SAP GUI auf
+- **Nächster Schritt S30 (SAP GUI Scripting `sap::`, `SPEC.md` §8.7, §6.7.4, §17.4, Invariante 26):** zuerst Probe **P-S1** (ohne SAP GUI auf
   diesem Rechner: ROT-Zugriff, `IDispatch`-Aufrufe über `GetIDsOfNames`/`Invoke` gegen eine eigene Test-COM-App, STA-Lane mit Pump,
   Ergebnis in §17.5). Dann `Uix.Driver.Sap`: `ISapGuiApi` (rohes `IDispatch`, kein Interop-Assembly von SAP), `GetObject("SAPGUI")`
   über die ROT, Aufrufe und Freigaben nur auf der STA-Lane des SAP-Prozesses (`WorkerPool`), feste Member-Allowlist lesend bzw. für
@@ -777,7 +777,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 
 ### Übergabe (Stand nach S29a · 2026-12-08)
 - **Stand:** Phase 6 läuft. S28 und S29a (Aktionen über `web::`, AK-W6) sind umgesetzt – Details, Entscheidungen und Tests in §17.3.
-  Spec-Abgleich aus S28 (SPEC-PHASE6 §5.3 `PartialResult`, §12 `web` ab S29a in `ActionPolicy.techs`) ist nachgezogen. Client-
+  Spec-Abgleich aus S28 (`SPEC.md` §8.6.3.3 `PartialResult`, §6.7.4 `web` ab S29a in `ActionPolicy.techs`) ist nachgezogen. Client-
   Protokoll unverändert (`protocolVersion` 1, keine neue Methode); Bridge intern erweitert (`dom.state`, `act.click/type/select/focus/
   scroll`, Fehler -32106 `NotDelivered`/-32107 `DocumentChanged`, `bridgeVersion` bleibt 1). MCP unverändert (`*.phase5.json`).
 - **Tests:** Gesamtlauf (`--max-parallel-test-modules 1`) 2079 Tests, 2068 grün, 8 bewusst übersprungen (Hardware/`UIX_TEST_INPUT`,
@@ -793,7 +793,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   dem Senden gegen `webNavigation` (`DocumentChanged`). Werte verlassen die Seite nie; `verified` rechnet das Content-Script selbst
   aus, bei sensiblen Feldern ohne Lesen. Die Action-E2E laufen zweimal: in Playwright-Chromium (Navigation nur durch den Test-Harness
   per DevTools) und in einem privaten Edge **ohne** `--remote-debugging-port` (Playwright-Chromium ignoriert jede Start-URL).
-- **Nächster Schritt S29b (`web::`-Integration, SPEC-PHASE6 §10, AK-W7):** Snapshot (`page.snapshot` über `IInspectionDriver.
+- **Nächster Schritt S29b (`web::`-Integration, `SPEC.md` §8.6.7, AK-W7):** Snapshot (`page.snapshot` über `IInspectionDriver.
   GetSubtreeAsync` bzw. eigener Pfad für `web`, Werte nie – `WebActionableDriver.ReadValueAsync` liefert nur `Unsupported`/`Secret`)
   und Set-of-Mark; Recorder: `web`-Ziele einstufen, `preferTech: "web"`, `data-testid` bevorzugen, Feldwert beim Fokuswechsel gibt es
   für `web` nicht (Text nur aus Tastenanschlägen nach Einstufung „nicht sensibel“, Invariante 19); Inspector (Badges, „Inspect with
@@ -813,8 +813,8 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   brauchen Playwright-Chromium unter `%LOCALAPPDATA%\ms-playwright` (sonst Skip).
 - **Wichtige Entscheidungen:** Die Bridge (`WebBridgeServer`) liegt in `Uix.Driver.Web`, der Daemon startet sie nur; der Kanal besitzt
   und schließt die Pipe. Die Vorfahren-Prüfung des Browsers ist im Daemon immer an, nur In-Process-E2E schalten sie ab. `web` wird nur
-  gestitcht, wo `cdp` nichts stitcht. `web` ist noch kein Policy-Tech (`techNotAllowed`), das kommt mit S29a (SPEC-PHASE6 §12 nachgezogen, vom User bestätigt 2026-12-08).
-- **Nächster Schritt S29a (`web::`-Aktionen, SPEC-PHASE6 §8.3/§9, AK-W6):** `act.*` in `rpc.ts`/`commands.ts` und im Content-Script
+  gestitcht, wo `cdp` nichts stitcht. `web` ist noch kein Policy-Tech (`techNotAllowed`), das kommt mit S29a (`SPEC.md` §6.7.4 nachgezogen, vom User bestätigt 2026-12-08).
+- **Nächster Schritt S29a (`web::`-Aktionen, `SPEC.md` §11.9.3/§8.6.6, AK-W6):** `act.*` in `rpc.ts`/`commands.ts` und im Content-Script
   (nur nach `daemon.hello { actions: true }`, fester Katalog; `insertText` zuerst, Fallback nativer Setter, Warnung `SyntheticEvents`),
   `WebOptions.ActionsEnabled` aus `--allow-actions` (heute in `DaemonHost` fest `false`), `ActionPolicy.KnownTechs` + `web` mit
   Pflicht-`allowedOrigins` (gegen die URL aus `tabs.list`/Frame, nicht aus der Seite), Warnzeile für Policies ohne `techs`,
@@ -825,7 +825,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   HKCU); `UIX_TEST_REGISTRY`-Opt-in-Test einmal nach Ankündigung (DoD Phase 6); S29b, S30 (Probe P-S1 vorab); S31.
 
 ### Übergabe (Stand nach S27 · Phase 5 automatisiert fertig · 2026-12-05)
-- **Stand:** S24–S27 sind fertig (SPEC-PHASE5 §11 „automatisiert erfüllt“). S27 (Aktions-Recorder mit Code-Export, SPEC-PHASE5 §6,
+- **Stand:** S24–S27 sind fertig (`SPEC.md` §18.5 „automatisiert erfüllt“). S27 (Aktions-Recorder mit Code-Export, `SPEC.md` §14,
   AK-R1…R5) – Details, Entscheidungen und Review in §16.5. Protokoll: `recorder.start/pause/resume/stop`, `code.export`, Notifications
   `recorder.step/stepUpdated/state`, Capability `recorder` (`protocolVersion` 1), `SPEC.md` §6 ergänzt. MCP unverändert (14 Lese-Tools,
   Snapshots unberührt; Invariante 21). `Uix.Client` hat ergonomische Aktions-Überladungen und `UixClientOptions.FromEnvironment()`.
@@ -837,15 +837,15 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   Hooks, `Category=Input`) lief nach Rücksprache mit dem User live mit `UIX_TEST_INPUT=1`: grün (~11 s, 2026-12-05).
 - **Offen:** gesammelter manueller Endtest Phase 1–5 (`docs/manual-tests.md`, Schnelldurchläufe, neu S27-01…09 und „Schnelldurchlauf
   Phase 5“); S31 (Übernahme der Phase-Specs in `SPEC.md`); danach Phase 6.
-- **Ausblick Phase 6 (S28–S30, `SPEC.md` §11):** Chrome-/Edge-Extension (Manifest V3 + Native Messaging) als zweiter Web-Weg neben CDP
+- **Ausblick Phase 6 (S28–S30, `SPEC.md` §20.2):** Chrome-/Edge-Extension (Manifest V3 + Native Messaging) als zweiter Web-Weg neben CDP
   (ohne Debug-Port, im Profil des Users – braucht ein eigenes Sicherheitsmodell analog Invariante 13, eine Freigabe pro Origin und
   einen Native-Messaging-Host, der nur mit dem Daemon spricht) und SAP GUI Scripting (`sap::`, COM, nur mit aktiviertem Scripting
-  auf Server und Client; STA-Lanes wie MSAA). Davor eine eigene `docs/SPEC-PHASE6.md` mit dem User abstimmen und Probes (MV3-Service-
+  auf Server und Client; STA-Lanes wie MSAA). Davor eine eigene `docs/archive/SPEC-PHASE6.md` mit dem User abstimmen und Probes (MV3-Service-
   Worker-Lebensdauer, Native Messaging aus dem Paket, SAP-Scripting-Verfügbarkeit). Der Recorder kann dann Web-Schritte über die
   Extension statt CDP aufnehmen (`preferTech`). **S31:** `SPEC-PHASE2..6` in `SPEC.md` übernehmen, README, Befunde des Endtests.
 
 ### Übergabe (Stand nach S26 · 2026-12-05)
-- **Stand:** S26 (LLM-Snapshot und Set-of-Mark, `docs/SPEC-PHASE5.md` §5, AK-V1…V4) ist fertig; Details und Review-Befunde in §16.4.
+- **Stand:** S26 (LLM-Snapshot und Set-of-Mark, `SPEC.md` §13, AK-V1…V4) ist fertig; Details und Review-Befunde in §16.4.
   Protokoll: `page.snapshot`, `page.annotatedScreenshot`, Capability `snapshot` (`protocolVersion` 1), `SPEC.md` §6/§7.2 ergänzt; CLI
   `uix snapshot` und `uix screenshot --annotate`, Python `client.snapshot`/`annotated_screenshot`, MCP-Tools 13/14
   (`uix_page_snapshot`, `uix_annotated_screenshot`; Phase-3-Präfix byte-gleich, `*.phase5.json` neu aufgenommen).
@@ -859,14 +859,14 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   für gezeigte Zeilen/Marken registriert, eine ID pro Zeile bzw. Marke. (f) Marken: größte zuerst, sichtbar = gleiches Top-Level-Fenster
   am Mittelpunkt. (g) Rollen/Techs als Tokens, Namen escaped inkl. Format-Zeichen; Legende identisch in C# und Python.
 - **Offen:** manuelle Prüfungen S26-01…06 im gesammelten Endtest; Speicher registrierter UIA-Snapshot-Elemente (§16.4).
-- **Übergabe an S27 (Aktions-Recorder mit Code-Export):** `docs/SPEC-PHASE5.md` §6 und „Plan Phase 5“ (§9); zuerst die Probe P-R1
+- **Übergabe an S27 (Aktions-Recorder mit Code-Export):** `SPEC.md` §14 und „Plan Phase 5“ (§9); zuerst die Probe P-R1
   (durchlassende Hooks, Erkennung injizierter Eingaben, Fokuswechsel-Werte). Capability `recorder`; nie über MCP (Invariante 21),
   Recorder nur lesend mit `● REC`-Overlay und `PickerBusy`-Ausschluss (Invariante 23), Text-Redaktion nach Invariante 19, Verbindungsende
   beendet die Aufnahme (Invariante 4a). Code-Export (Python, C#, CLI) nutzt die Selektor-Generierung; kein Replay, keine Speicherung im
   Daemon.
 
 ### Übergabe (Stand nach S25 · 2026-12-05)
-- **Stand:** S25 (OCR-Treiber `ocr::`, `docs/SPEC-PHASE5.md` §4, AK-O1…O5) ist fertig; Details in §16.3. Kein Protokoll-DTO geändert
+- **Stand:** S25 (OCR-Treiber `ocr::`, `SPEC.md` §8.5, AK-O1…O5) ist fertig; Details in §16.3. Kein Protokoll-DTO geändert
   (`protocolVersion` 1, keine neue Capability; OCR erscheint als Treiber `ocr` in `driverStatus`). Neues Projekt `Uix.Driver.Ocr` mit
   eigener WinRT-ABI-Interop (kein Windows-SDK-TFM, keine NuGet-Abhängigkeit), Testprojekt `tests/Uix.Driver.Ocr.Tests`.
 - **Tests:** Clean-Build ohne Warnungen; `SchemaExport --check` aktuell; Web lint/test (310)/build grün; Unit/Contract 1477, grün bis
@@ -877,22 +877,22 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   (Zeitmessung 3020 ms, einzeln 3× grün).
 - **Entscheidungen S25:** (a) Die Status-Probe läuft beim Start einmal auf einem kurzlebigen Thread: verfügbare Sprachen, dazu ohne
   konfigurierte Sprache einmal `TryCreateFromUserProfileLanguages` (nur so ist die tatsächlich verwendete Sprache bekannt; die Engine
-  wird sofort freigegeben). Worker, dauerhafte Engine und Aufnahmen gibt es erst beim ersten expliziten Gebrauch (SPEC §4.2,
+  wird sofort freigegeben). Worker, dauerhafte Engine und Aufnahmen gibt es erst beim ersten expliziten Gebrauch (`SPEC.md` §8.5.2,
   Invariante 14). (b) `upscale` auto
   ist für AK-O2 nötig (1×: bis ~7 px Abweichung). (c) Sichtbarkeit pro Wort über den Mittelpunkt (`WindowFromPoint` → Root =
   Host-Fenster); Zeilen werden aus den sichtbaren Wörtern neu gebildet. (d) OCR-Aktionen: `click`/`focus` → `sendInput.click`, alles
   andere `noSemanticEquivalent` (auch `mode: semantic`), ohne Hardware in der Policy `modeNotAllowed`; Zielprozess = Prozess des
   Host-Fensters. (e) „Inspect with ocr“ für jeden UIA-Knoten mit Rechteck unterhalb des Desktops, nur wenn `ocr` bereit ist.
 - **AK-O4 live** (`UIX_TEST_INPUT=1`, mit Freigabe des Users, 2026-12-05): grün – Hardware-Klick trifft „Speichern“ auf der Canvas,
-  keine Taste gedrückt, Cursor zurück. Die Probe-Ausnahme zu SPEC §4.2 ist mit dem User abgestimmt und dort nachgetragen.
+  keine Taste gedrückt, Cursor zurück. Die Probe-Ausnahme zu `SPEC.md` §8.5.2 ist mit dem User abgestimmt und dort nachgetragen.
 - **Offen:** manuelle Prüfungen S25-01…06 im gesammelten Endtest. Lokal nur `de-DE` – andere Sprachen ungetestet.
-- **Übergabe an S26 (LLM-Snapshot und Set-of-Mark):** `docs/SPEC-PHASE5.md` §5. `includeOcr` nutzt `OcrDriver.AttachAsync` +
+- **Übergabe an S26 (LLM-Snapshot und Set-of-Mark):** `SPEC.md` §13. `includeOcr` nutzt `OcrDriver.AttachAsync` +
   `FindAsync` (Wörter haben keine semantischen Aktionen, also nur Hardware-Klick); IDs `e:N` aus der Registry. Snapshots lesen Werte
   sensibler Felder nie (Invariante 19). MCP bekommt zwei Lese-Tools (14), die ersten 12 byte-gleich (`*.phase5.json`).
 
 ### Übergabe (Stand nach S24 · 2026-12-04)
 - **Stand:** Probes P-E1/P-O1 ausgewertet (§16.1; D1 Option B bestätigt, D4 nur verfeinert: Win32/WinForms werden gepollt). S24
-  (`tree.watch`/`tree.unwatch`/`tree.changed`, Capability `treeWatch`, Inspector „Live refresh“; `docs/SPEC-PHASE5.md` §3 v0.3,
+  (`tree.watch`/`tree.unwatch`/`tree.changed`, Capability `treeWatch`, Inspector „Live refresh“; `SPEC.md` §12, SPEC-PHASE5 v0.3,
   AK-E1…E4) ist fertig. Details in §16.2. Protokoll: neue DTOs in `Uix.Protocol/Dtos/WatchDtos.cs`, Schema-Export (TS, Python),
   `UixClient.TreeChanged`, `SPEC.md` §6 ergänzt; `protocolVersion` bleibt 1.
 - **Tests:** Clean-Build ohne Warnungen; `SchemaExport --check` aktuell; Web lint/test (309)/build grün; Unit/Contract inkl. Python
@@ -908,14 +908,14 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   (d) Neue TestApp-Modi `--live` (WPF `LiveWindow`, WinForms `LiveForm`, stdin-Befehle) und WPF `--title`; `tests/Shared/LiveTestApp.cs`.
 - **Offen:** wie nach S23 (gesammelter manueller Endtest inkl. S24-01…06). Recorder-Fokus-Events (S27) bauen auf
   `UiaDriver.Watch.cs` auf; MCP bekommt kein `tree.watch` (Invariante 21).
-- **Übergabe an S25 (OCR-Treiber):** `docs/SPEC-PHASE5.md` §4 und §16.1 (P-O1: IIDs/Slots aus `WinMetadata`, parametrisierte IIDs per
+- **Übergabe an S25 (OCR-Treiber):** `SPEC.md` §8.5 und ARCHITECTURE §16.1 (P-O1: IIDs/Slots aus `WinMetadata`, parametrisierte IIDs per
   UUID v5, Pixel über `Buffer` + `IBufferByteAccess`, `IAsyncInfo`-Polling, nur `de-DE`). Neues Projekt `Uix.Driver.Ocr` (nur Core +
   Platform.Windows, kein Windows-SDK-TFM – bei Problemen erst den User fragen), `IOcrEngine`/`FakeOcrEngine`, `OcrInspectionDriver`
   ohne Claim (`CanAttachTo("uia")`), eigener OCR-Worker, Canvas-Fläche in der WinForms-TestApp; AK-O1…O5. Ein OCR-Element hat keine
   Watch-Subscription (der Default von `IInspectionDriver.WatchAsync` pollt).
 
 ### Übergabe (Stand nach S23 · Phase 4 automatisiert fertig · 2026-12-04)
-- **Stand:** S23 (Inspector-Sandbox „Test action“; `docs/SPEC-PHASE4.md` §11 v0.9, AK-I1, AK-T3) ist fertig, damit **Phase 4 (S19–S23)
+- **Stand:** S23 (Inspector-Sandbox „Test action“; `SPEC.md` §7.9.4, SPEC-PHASE4 v0.9, AK-I1, AK-T3) ist fertig, damit **Phase 4 (S19–S23)
   automatisiert fertig**. Details in §15.7. Keine Protokolländerung (`SchemaExport --check` aktuell); `SPEC.md` §6 nennt jetzt
   `action.*`, `actionPolicy`, -32009…-32012 und die Capability `actions` (Invariante 11, keine Übernahme der Phase-Specs).
 - **Tests (AK-T3):** Clean-Build ohne Warnungen; Web lint/test (298)/build grün; Unit/Contract inkl. Python 1369 grün; Desktop/CLI
@@ -928,11 +928,11 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   echtes UIPI (AK-G2, manuell S19-01); Cross-Tech-Akzeptanz (F22) über die CLI-/Python-Desktop-Tests pro Treiber, die Inspector-Leiste
   ist tech-neutral (Selektor bzw. `elementId`) und per UIA getestet.
 - **Offen:** gesammelter manueller Endtest Phase 1–4 (`docs/manual-tests.md`, Schnelldurchläufe Phase 1–4, S19–S23), einmal die
-  `Category=Input`-Tests mit `UIX_TEST_INPUT=1` nach Ankündigung; danach Übernahme von `docs/SPEC-PHASE2.md`/`-PHASE3.md`/`-PHASE4.md`
+  `Category=Input`-Tests mit `UIX_TEST_INPUT=1` nach Ankündigung; danach Übernahme von `docs/archive/SPEC-PHASE2.md`/`-PHASE3.md`/`-PHASE4.md`
   in `SPEC.md`.
 
 ### Übergabe (Stand nach S22 · 2026-12-04)
-- **Stand:** S22 (CLI-Aktionsbefehle, Python-Ergonomie und `uix_actions`, MCP-Opt-in; `docs/SPEC-PHASE4.md` §8–§10 v0.8, AK-P3,
+- **Stand:** S22 (CLI-Aktionsbefehle, Python-Ergonomie und `uix_actions`, MCP-Opt-in; `SPEC.md` §7.5, §7.6.3, §7.7.7 (SPEC-PHASE4 v0.8), AK-P3,
   AK-MC1) ist fertig. Details in §15.6. Keine Protokolländerung (`SchemaExport --check` aktuell; nur der Python-Generator ist erweitert).
 - **Tests:** Clean-Build ohne Warnungen; Web lint/test (266)/build grün; Unit/Contract 1367 grün; Desktop nacheinander 285 Tests:
   alle grün bis auf die 4 übersprungenen `Category=Input`-Tests, 3 CDP-Tests, die sich wegen eines verdeckenden Fensters übersprangen
@@ -949,7 +949,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   `src/generated/protocol.ts` nehmen; Fehlertexte/Hinweise wie in `Uix.Mcp/ActionText.cs`.
 
 ### Übergabe (Stand nach S21b · 2026-12-04)
-- **Stand:** S21b (MSAA- und Java-Aktionen; `docs/SPEC-PHASE4.md` §6.3/§6.4 v0.7, AK-MS2, AK-J3) ist fertig, damit S21 komplett. Details
+- **Stand:** S21b (MSAA- und Java-Aktionen; `SPEC.md` §8.3.1/§8.4.1, SPEC-PHASE4 v0.7, AK-MS2, AK-J3) ist fertig, damit S21 komplett. Details
   und Befunde in §15.5 (oleacc kehrt bei `accDoDefaultAction` selbst nach ~1 s/~3 s zurück; `JList`-Zellen = `label`; Bridge-Pufferlimits).
 - **Tests:** Clean-Build ohne Warnungen; `SchemaExport --check` aktuell (keine Protokolländerung); Web lint/test (266)/build grün;
   Unit/Contract 1353 grün nach den Review-Fixes (im parallelen Gesamtlauf wackelte wieder nur der Zeitbudget-Test
@@ -968,7 +968,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   nach dem Dispatch ergibt wie bei UIA `ElementStale`.
 
 ### Übergabe (Stand nach S21a · 2026-12-04)
-- **Stand:** S21a (CDP-Aktionen; `docs/SPEC-PHASE4.md` §6.2, AK-C4) ist fertig. Details in §15.4; SPEC-PHASE4 v0.6 (§6.2 Ablauf,
+- **Stand:** S21a (CDP-Aktionen; `SPEC.md` §8.2.1, AK-C4) ist fertig. Details in §15.4; SPEC-PHASE4 v0.6 (§6.2 Ablauf,
   Freigabe, Fristen; `allowedOrigins` für Seite **und** Frame; `cdp.focus`).
 - **Tests:** Clean-Build ohne Warnungen; `SchemaExport --check` aktuell (keine Protokolländerung); Web lint/test (266)/build grün;
   Unit/Contract 1336 grün (Module nacheinander; parallel wackelt der Zeitbudget-Test `PngEncoderTests.Full_hd_encodes_within_the_budget`,
@@ -987,7 +987,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 - **Entscheidungen S21a:**
   - (a) Eine Freigabe gilt pro Aktion für die Seite und ihre OOPIF-Sessions und wird danach widerrufen; der Client prüft Freigabe,
     Session und Parameter vor dem Senden (auch Editierbefehle und `callFunctionOn`-Argumente).
-  - (b) CDP-`invoke` ist ein Klick (SPEC §5.5) und braucht deshalb `visible` + `receivesEvents`; `auto` nimmt für CDP immer die
+  - (b) CDP-`invoke` ist ein Klick (`SPEC.md` §10.2.5) und braucht deshalb `visible` + `receivesEvents`; `auto` nimmt für CDP immer die
     Seiten-Events (nie blockierend).
   - (c) Antwortet die Seite nach dem ersten Event nicht binnen 1 s → `dispatched` + `TargetBusy`; Loslassen wird ohne Warten gepostet.
   - (d) `DOM.getNodeForLocation` mit Dokument-Koordinaten (Befund §15.4) – korrigiert auch den Picker-Hit-Test aus S15.
@@ -1009,7 +1009,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   5. Offen aus S20: Python-`repr` der generierten `TypeParams` enthält weiterhin den Text (S22).
 
 ### Übergabe (Stand nach S20 · 2026-12-03)
-- **Stand:** S20 (UIA-Aktionen und Win32-Hardware-Input; `docs/SPEC-PHASE4.md` §5.2–§5.9, AK-U1, AK-W1 echt, AK-H1) ist fertig.
+- **Stand:** S20 (UIA-Aktionen und Win32-Hardware-Input; `SPEC.md` §10.2.2–§10.2.9, AK-U1, AK-W1 echt, AK-H1) ist fertig.
   Details in §15.3.
 - **Tests:** Clean-Build ohne Warnungen; `SchemaExport --check` aktuell (keine Protokolländerung); Web lint/test (266)/build grün;
   Unit/Contract 1254 grün (nach dem Review); Desktop sequenziell 261 ohne `UIX_TEST_INPUT`: 254 grün, übersprungen die 4
@@ -1038,10 +1038,10 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
      `MsaaReadOnlyContractTests` erweitern), JAB-Aktionen; `IActionExecutors.Semantic(tech)` und `HardwareExecutor` (Zustandsleser pro
      Tech, `IActionTargetControl` pro Tech) sind darauf vorbereitet.
   3. Python-`repr` der generierten `TypeParams` enthält weiterhin den Text (S22).
-  4. ~~Zwei kleine Abweichungen von SPEC-PHASE4 §6.1/§5.9~~ – vom User bestätigt, SPEC-PHASE4 v0.5 entsprechend angepasst.
+  4. ~~Zwei kleine Abweichungen von `SPEC.md` §8.1.1/§10.2.9~~ – vom User bestätigt, SPEC-PHASE4 v0.5 entsprechend angepasst.
 
 ### Übergabe (Stand nach S19 · 2026-12-03)
-- **Stand:** S19 (Sicherheitsmodell, Auto-Wait, Protokoll; `docs/SPEC-PHASE4.md` §3, §4, §5.8, §7, AK-G1…G3, AK-W1 gegen Fakes) ist
+- **Stand:** S19 (Sicherheitsmodell, Auto-Wait, Protokoll; `SPEC.md` §11, §10.1, §10.2.8, §10.3, AK-G1…G3, AK-W1 gegen Fakes) ist
   fertig (Commit „feat: add the action security model, auto-wait and protocol (S19)“). Details in §15.2.
 - **Tests:** Clean-Build ohne Warnungen; `SchemaExport --check` aktuell; Web lint/test (266)/build grün; Unit/Contract 1190 grün;
   Desktop sequenziell 249 (ohne `UIX_TEST_INPUT`): ein Smoke-Test brauchte die neue Capability `actions` (nachgezogen, grün), die
@@ -1079,9 +1079,9 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
      aus `repr`/Exceptions heraushalten (Invariante 19).
 
 ### Übergabe (Stand nach S18 · Phase 3 automatisiert fertig · 2026-12-03)
-- **Stand:** S18 (Multi-Tech im Inspector, MCP-/Python-Abgleich, Abschluss Phase 3; `docs/SPEC-PHASE3.md` §5.2, §9–§14, AK-X1) ist
+- **Stand:** S18 (Multi-Tech im Inspector, MCP-/Python-Abgleich, Abschluss Phase 3; `SPEC.md` §5.14.2, §6.7.2, §7.6.5, §7.9.3, §15.3, §16.4, §18.3, AK-X1) ist
   fertig (Commit „feat: add the multi-tech inspector and finish Phase 3 (S18)“). Damit sind S14–S18 umgesetzt und die DoD Phase 3
-  automatisiert erfüllt (SPEC-PHASE3 §14).
+  automatisiert erfüllt (`SPEC.md` §18.3).
 - **Tests:**
   - `dotnet build` (clean) ohne Warnungen; `tools/SchemaExport --check` aktuell (keine Protokolländerung).
   - Web: `npm run lint`, `test` (266) und `build` sauber.
@@ -1124,7 +1124,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 - **Offen nach Phase 3:**
   1. **Gesammelter manueller Endtest Phase 1–3** (`docs/manual-tests.md`: Schnelldurchläufe Phase 1, 2, 3 und die offenen
      Einträge bis S18-06) durch den User.
-  2. Danach die Übernahme von `docs/SPEC-PHASE2.md` und `docs/SPEC-PHASE3.md` in `SPEC.md`, samt Protokoll-Tabelle.
+  2. Danach die Übernahme von `docs/archive/SPEC-PHASE2.md` und `docs/archive/SPEC-PHASE3.md` in `SPEC.md`, samt Protokoll-Tabelle.
   3. Bekannte Grenzen:
      - JVM-Isolation per Helper-Prozess und 32-Bit-Java;
      - kein Text-, Tabellen- oder Wert-Interface von JAB/IA2;
@@ -1132,7 +1132,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
      - das Vite-Bundle > 500 kB (Warnung von Vite, schon vor S18).
 
 ### Übergabe (Stand nach S17 · 2026-12-02)
-- **Stand:** S17 (Java-Access-Bridge-Treiber, `docs/SPEC-PHASE3.md` §8, AK-J1/J2) ist fertig (Commit „feat: add the Java Access Bridge
+- **Stand:** S17 (Java-Access-Bridge-Treiber, `SPEC.md` §8.4, AK-J1/J2) ist fertig (Commit „feat: add the Java Access Bridge
   driver (S17)“). Tests: `dotnet build` warnungsfrei, `tools/SchemaExport --check` aktuell (keine Protokolländerung), `npm run
   lint`/`test` (242)/`build` sauber; Unit/Vertrag 1038 Tests grün; Desktop sequenziell 232 Tests (vor den Review-Fixes) mit zwei Befunden:
   ein veralteter CLI-Test (`--tech java` galt als unbekannt → jetzt `nope`, Java strikt ohne Treffer) und der CDP-Hit-Test-NFR
@@ -1172,7 +1172,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   gesammelte manuelle Endtest Phase 1–3.
 
 ### Übergabe (Stand nach S16 · 2026-12-02)
-- **Stand:** S16 (MSAA/IA2-Treiber, `docs/SPEC-PHASE3.md` §7, AK-M1) ist fertig (Commit „feat: add the MSAA/IAccessible2 driver (S16)“).
+- **Stand:** S16 (MSAA/IA2-Treiber, `SPEC.md` §8.3, AK-M1) ist fertig (Commit „feat: add the MSAA/IAccessible2 driver (S16)“).
   Tests: `dotnet build` warnungsfrei, `tools/SchemaExport --check` aktuell (keine Protokolländerung), `npm run lint`/`test` (242)/`build`
   sauber; nach den Review-Fixes Unit/Vertrag 983 Tests (der PNG-Budget-Test scheitert nur unter paralleler Last, allein grün),
   Desktop sequenziell 209 Tests grün nach dem Occlusion-Fix für Test-Edges (`Uix.Driver.Msaa.Tests` 67 inkl. Unit, `Uix.Driver.Cdp.Tests`
@@ -1209,13 +1209,13 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   `--tech msaa`, Firefox/Thunderbird mit IA2, klassische Win32/Office-Apps, Inspector-Pfad). (2) Uix' UIA-Treiber vergibt den einfachen
   Listeneinträgen des UIA-MSAA-Proxys dieselbe `elementId` wie der Liste (Proxy-RuntimeIds); betrifft nur UIA, ggf. in S18 ansehen.
   (3) MSAA-Inhalt im Inspector (Badges, „Inspect with msaa“) folgt in S18. (4) Kein IA2-Text/Tabellen-Interface (nur Rolle, Zustände,
-  Attribute, `uniqueID`). **Als Nächstes:** S17 Java Access Bridge (`Uix.Driver.Java`, `docs/SPEC-PHASE3.md` §8, AK-J1/J2): eigener
+  Attribute, `uniqueID`). **Als Nächstes:** S17 Java Access Bridge (`Uix.Driver.Java`, `SPEC.md` §8.4, AK-J1/J2): eigener
   Thread mit Message-Loop hinter `IJabApi` (Probe §14.3), `releaseJavaObject` auf diesem Thread (Vorbild: Freigabe-Queue und
   `MsaaDiagnostics` aus S16), Claims für `SunAwt*`-Fenster, Swing-TestApp per `javac` (Bridge pro JVM per System-Property, nie
   `jabswitch`); Router-Anbindung wie `MsaaInspectionDriver`/`CdpInspectionDriver`, Tests wie `Uix.Driver.Msaa.Tests` plus `FakeJab`.
 
 ### Übergabe (Stand nach S15 · 2026-12-02)
-- **Stand:** S15 (Chromium/CDP-Treiber, `docs/SPEC-PHASE3.md` §6, AK-C1…C3) ist fertig (Commit „feat: add the Chromium/CDP driver (S15)“). Tests nach einem Clean-Build:
+- **Stand:** S15 (Chromium/CDP-Treiber, `SPEC.md` §8.2, AK-C1…C3) ist fertig (Commit „feat: add the Chromium/CDP driver (S15)“). Tests nach einem Clean-Build:
   `dotnet build` warnungsfrei, `tools/SchemaExport --check` aktuell (keine Protokolländerung), `npm run lint`/`test` (242)/`build` sauber,
   voller sequenzieller .NET-Lauf nach den Review-Fixes 1118 Tests grün, 0 übersprungen (NFR CDP: `tree.children` bei 500 Kindern ~31 ms,
   Hit-Test p95 ~30 ms). Neu: `Uix.Driver.Cdp.Tests` – Unit/Vertrag/Protokoll ohne Browser
@@ -1233,7 +1233,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   (13) Edge/Profil-Leck bei fehlschlagender Fixture-Initialisierung; (14) WebSocket ohne Proxy; (16) `EnsureAllowed` prüft auch
   `waitForDebuggerOnStart: false` und `flatten: true`.
 - **Entscheidungen S15:** (a) **Andockpunkt = äußerstes Fenster des Browser-Prozesses** über dem Render-Widget (Edge/Chrome: Top-Level),
-  weil das Render-Widget kein UIA-Element hat (Befund, SPEC-PHASE3 §3.2 Fußnote); das Render-Widget liefert nur den Viewport-Ursprung.
+  weil das Render-Widget kein UIA-Element hat (Befund, `SPEC.md` §4.2 Fußnote); das Render-Widget liefert nur den Viewport-Ursprung.
   (b) **Baum aus `DOM.getDocument { pierce }`, Rechtecke aus einem `DOMSnapshot` pro Session** (Geräte-Pixel, dokument-relativ, mit
   Scroll und `overflow` fürs Clipping), Frame-Versatz über `DOM.getBoxModel` der Owner; OOPIFs über Auto-Attach (nur `iframe`, nie
   pausiert), unter den Owner gehängt. (c) **Seiten↔Fenster ohne UIA:** Sichtbarkeit und Viewport-Größe gegen die Render-Widgets,
@@ -1248,12 +1248,12 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   oben (`WindowFromPoint`); Picker-Übergabe für CDP nur mit `--tech cdp` (Claim `supplement`). (6) Ein `attachToTarget`, das erst nach
   seinem Timeout gelingt, hinterlässt eine Session im Browser, bis die Verbindung endet (selten, harmlos). (5) S18: CDP-Alternative im Generator für
   UIA-Elemente in Chromium-Inhalt, Badges/„Inspect with …“ im Inspector. **Als Nächstes:** S16 MSAA/IA2 (`Uix.Driver.Msaa`,
-  `docs/SPEC-PHASE3.md` §7, AK-M1): generischer `WorkerPool` mit STA-Lanes nach `Uix.Platform.Windows/Threading`, IA2 als
+  `SPEC.md` §8.3, AK-M1): generischer `WorkerPool` mit STA-Lanes nach `Uix.Platform.Windows/Threading`, IA2 als
   `[GeneratedComInterface]`, `Uix.TestApp.Msaa`; Vorbild für Router-Anbindung und Tests ist `CdpInspectionDriver` + `Uix.Driver.Cdp.Tests`
   (Fake-Transport → für MSAA eine Fake-`IAccessible`-Schicht).
 
 ### Übergabe (Stand nach S14 · 2026-12-02)
-- **Stand:** S14 (Driver-Router und Multi-Tech-Selektoren, `docs/SPEC-PHASE3.md` §2–§5, §9) ist fertig und committet. Vorher liefen die
+- **Stand:** S14 (Driver-Router und Multi-Tech-Selektoren, `SPEC.md` §2.3, §4, §5.1.3–§5.14, §6.7.2) ist fertig und committet. Vorher liefen die
   Probes (§14.3). Tests nach einem Clean-Build: `dotnet build` warnungsfrei, `tools/SchemaExport --check` aktuell, voller sequenzieller
   Lauf nach den Review-Fixes 977 .NET-Tests grün, 0 übersprungen (zwei exakte Capability-Listen in `Uix.Cli.Tests` um `multitech`
   ergänzt; auch der sonst wackelige Hänger-Timing-Test war in beiden vollen Läufen grün), Web (Vitest) 242, `npm run lint` sauber. Neu: `MultiTechSelectorTests` (Core, inkl. AK-T1 auf
@@ -1285,11 +1285,11 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   echten Fremdtreiber in S15. (3) `alternateTechs` wird nur bei Registrierung über Baum/Pfad/Hit-Test/Describe gesetzt, nicht bei
   Selektor-Treffern (synchron, ohne Claims). (4) Für JAB (S17): eine Freigabe kann mit einem laufenden Aufruf auf dem alten Handle
   konkurrieren – der Treiber braucht kanonische Handles bzw. Referenzzählung. (5) Die Normalisierung des Andockpunkts (Review (6)) ist
-  ohne reines Raw-View-Fenster in den TestApps nicht per Desktop-Test belegt. **Als Nächstes:** S15 Chromium/CDP (`Uix.Driver.Cdp`, `docs/SPEC-PHASE3.md` §6, Probe-Ergebnisse
+  ohne reines Raw-View-Fenster in den TestApps nicht per Desktop-Test belegt. **Als Nächstes:** S15 Chromium/CDP (`Uix.Driver.Cdp`, `SPEC.md` §8.2, Probe-Ergebnisse
   §14.3, AK-C1…C3).
 
 ### Übergabe (Stand nach S13 · Phase 2 abgeschlossen · 2026-12-01)
-- **Stand:** S13 (Python-Client `uix-client`, §13, `docs/SPEC-PHASE2.md` §9/§9.6) ist fertig und committet; damit sind **alle Slices
+- **Stand:** S13 (Python-Client `uix-client`, §13, `SPEC.md` §7.7/§7.7.6) ist fertig und committet; damit sind **alle Slices
   von Phase 2 (S10–S13) umgesetzt** und AK-S1…AK-P2 automatisiert abgesichert, soweit möglich. Tests nach einem Clean-Build
   (`artifacts/bin`, `artifacts/obj`, `dist/` gelöscht): `dotnet build` warnungsfrei, `tools/SchemaExport --check` aktuell (inkl. der
   Python-Dateien), `npm run lint`/`build` sauber, Web (Vitest) 242, .NET Unit/Contract 775 (neu: `PythonClientContractTests`,
@@ -1313,14 +1313,14 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   automatisiert über ein Wheel aus einer Kopie und `pip install --no-index` in ein frisches venv. (g) `wait_for(count=1)` als
   Mindestzahl; semantische Selektorfehler als `SelectorSyntaxError` mit Position der Diagnose.
 - **Offen nach S13 / Phase 2:** (1) **Manueller Endtest** von Phase 1 und 2 (`docs/manual-tests.md`: Schnelldurchläufe Phase 1 und
-  Phase 2, dann S1…S13). (2) Danach `docs/SPEC-PHASE2.md` in `SPEC.md` übernehmen (Kopfzeile der Phase-2-Spec). (3) Flaky
+  Phase 2, dann S1…S13). (2) Danach `docs/archive/SPEC-PHASE2.md` in `SPEC.md` übernehmen (Kopfzeile der Phase-2-Spec). (3) Flaky
   Hänger-Timing-Tests wie nach S12a (3). (4) Python: kein Auto-Reconnect nach Daemon-Verlust (neuer `connect()` nötig), keine
   Client-seitige Prüfung des Pipe-Server-Besitzers (wie `smoke.py`), Strg+C während eines Aufrufs nur manuell geprüft (S13-03);
   Python 3.11 nicht automatisiert getestet (lokal 3.12, Code ohne 3.12-Syntax). **Als Nächstes:** Endtest des Users.
 
 ### Übergabe (Stand nach S12b · 2026-12-01)
 - **Stand:** S12b (Anker im Inspector) ist fertig und committet; damit sind S10–S12 umgesetzt, offen ist nur **S13 Python-Client**
-  (`docs/SPEC-PHASE2.md` §9, AK-P1/AK-P2). **S12a-Nachprüfung bei entsperrter Sitzung:** voller sequenzieller Desktop-/CLI-Lauf
+  (`SPEC.md` §7.7, AK-P1/AK-P2). **S12a-Nachprüfung bei entsperrter Sitzung:** voller sequenzieller Desktop-/CLI-Lauf
   119 Tests, 118 grün, 0 übersprungen; rot nur der bekannte Hänger-Timing-Test (`UiaSelectorDesktopTests.A_hung_app_is_skipped…`,
   8,3 s statt < 2 s im Modul-Lauf, siehe Offen S12a (3)). Alle sperrbedingten Fehler aus S12a (Hit-Test/Picker, Overlay, Screenshot,
   `uix at`) sind damit grün. Tests nach S12b: .NET Unit/Contract 761, Web (Vitest) 242, Inspector-Desktop 7 (neu:
@@ -1340,13 +1340,13 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   Verbindungsabbruch brechen ihn ab, ein Panel-Edit während `selector.anchor` ebenfalls (der Anker käme sonst auf ein anderes Modell).
   (c) **Anker sofort ins Modell**, Text per einem `selector.build` ohne Entprellung (AK-A2); Validierung wie gehabt entprellt.
   (d) **Anker-Sektion** auch ohne Capability sichtbar, wenn das Segment schon Anker hat (Relink), dann ohne „Pick anchor“ – analog zu
-  `~=` in S11. (e) Fake-Daemon: rekursiver Parser über die Tokenizer-Tokens, Geometrie wie SPEC-PHASE2 §4.3, `formTree()`;
+  `~=` in S11. (e) Fake-Daemon: rekursiver Parser über die Tokenizer-Tokens, Geometrie wie `SPEC.md` §5.8, `formTree()`;
   `TestDaemon` meldet `spatial`. (f) `useSyncExternalStore` bekommt den Getter auch als Server-Snapshot (nur für Render-Tests mit
   `renderToStaticMarkup`). (g) Zusammengesetzte Status-/Ergebnistexte sind je ein Textknoten (exakte UIA-Namen in Desktop-Tests).
 - **Offen nach S12b:** (1) Manuell: `docs/manual-tests.md` S12b-01…05 (echter Picker, Optik, DPI). (2) Flaky Hänger-Timing-Tests wie
   nach S12a (3). (3) AK-A2 „≤ 100 ms“ ist strukturell abgesichert (kein Timer zwischen Anker und Build, Vitest); im E2E-Test nur grob
   messbar (Picker, Generator und UIA-Polling liegen dazwischen). **Als Nächstes:** S13 Python-Client (`python/`, Codegen in
-  `tools/SchemaExport`, `ctypes`-Overlapped-Pipe, `wait_for`, opt-in `uix.pytest`; `docs/SPEC-PHASE2.md` §9, AK-P1/AK-P2).
+  `tools/SchemaExport`, `ctypes`-Overlapped-Pipe, `wait_for`, opt-in `uix.pytest`; `SPEC.md` §7.7, AK-P1/AK-P2).
 
 ### Übergabe (Stand nach S12a · 2026-12-01)
 - **Stand:** S12a (räumliche Anker, `labeledby`, Generator-Schritt 4b, `selector.anchor`) ist fertig und committet. Tests: .NET
@@ -1362,7 +1362,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   (2) Verschachtelung nach einem Anker-`>>`-Segment galt als disjunkt – jetzt aus `FindResult.Containers` (der Folgeschritt sucht nicht doppelt);
   dazu kanonischer Anker-Text in Warnungen, `MissingBounds` ohne Doppelzählung, kein `labeledby` für Top-Level-Fenster im Modell.
   **Als Nächstes:** S12b (Inspector: Anker im Attribut-Panel, „Pick anchor“ über `selector.anchor`, Anker-Zählung im Validate-Ergebnis;
-  `docs/SPEC-PHASE2.md` §8, AK-A2).
+  `SPEC.md` §7.9.2, AK-A2).
 - **Entscheidungen S12a:** (a) **Anker-AST** als `Segment.Spatial` mit relativem `SelectorAst` (Kombinator des ersten Schritts =
   `>`/`>>`), ausgewertet über dieselbe Matcher-Funktion (`RunAsync`) mit dem Kontext als Start – eine Engine, keine zweite Semantik.
   (b) **Rechtecke** aus dem vorhandenen Summary-CacheRequest (`NodeBounds`, kein Extra-Roundtrip). (c) **`labeledby` bei Bedarf** über
@@ -1390,7 +1390,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   keine Blocker; behoben (mit Regressionstests): (1) das Schwellwertfeld übernahm beim Segmentwechsel einen halb getippten Entwurf
   (`key` pro Segment), (2) `00.5`/`01` wurden still akzeptiert – jetzt Syntaxfehler gemäß Grammatik `digit ['.' digit{1,3}]` (Parser
   und `parseThreshold`), (3) ein einzelnes Surrogate schaltete NFC für den ganzen Wert ab (jetzt erst U+FFFD, dann NFC).
-  **Als Nächstes:** S12a (Anker: Engine, Protokoll, CLI, Generator; `docs/SPEC-PHASE2.md` §4.3, §4.4, §5.1, §6).
+  **Als Nächstes:** S12a (Anker: Engine, Protokoll, CLI, Generator; `SPEC.md` §5.8, §5.9, §5.12, §6.7.1).
 - **Entscheidungen S11:** (a) **`FuzzySimilarity` in `Uix.Core`** (treiberneutral), Matcher normalisiert den Filterwert einmal pro
   Auswertung; `~=` wird nie delegiert. (b) **`k` dezimal** (`(1 − 0.8) · 10` ist in `double` 1.999…). (c) **Vorfilter:** Längen- und
   Häufigkeits-Untergrenze vor dem Band; NFC-Prüfung nur, wenn ein Zeichen ≥ U+0300 vorkommt (darunter ist Text immer NFC, vom Review
@@ -1416,7 +1416,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   `WDA_EXCLUDEFROMCAPTURE` (Pool-Overlays entstehen bei Bedarf) wird jetzt im Moment des Fehlers geloggt
   (`HighlightOverlay.CaptureExclusionRefused`), (4) höchstens eine Aufnahme gleichzeitig (bis ~0,5 GB bei 8192²), (5) nicht
   schreibbares `--out` ergibt Exit 1 statt Absturz, (6) „Refresh“ im Inspector nimmt das gezeigte Element auf.
-  **Als Nächstes:** S11 (Fuzzy `~=`, `docs/SPEC-PHASE2.md` §4.2).
+  **Als Nächstes:** S11 (Fuzzy `~=`, `SPEC.md` §5.7).
 - **Entscheidungen S10:** (a) **Bildschirm statt Fenster:** GDI-`BitBlt` vom Bildschirm-DC (`CAPTUREBLT`) – zeigt, was der User sieht,
   spricht die Ziel-App nie an; Verdeckung wird nur gemeldet (`occluded`). (b) **Overlays per `WDA_EXCLUDEFROMCAPTURE`** auf jedem
   Overlay-Fenster: wirkt mit Color-Key-Rahmen und Alpha-Label (Desktop-Test mit Gegenprobe); kein Hide/`DwmFlush`-Fallback nötig.
@@ -1623,7 +1623,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   danach ausgeführt (kein verschachteltes Dispatch); der Dedupe-Schlüssel enthält den Text, damit gleiche Diagnosen für neu getippten
   Text die gemappten Marker ersetzen. `Mod-Enter` (Prec.highest) validiert. Die View
   hängt in einem Shadow Root (CSP, siehe Übergabe S7); `#selector-editor` ist die AutomationId für Desktop-Tests.
-- **Multi-Tech (ab S18, SPEC-PHASE3 §11):** Alles hängt an der Capability `multitech` und am Treiberstatus aus `system.hello`
+- **Multi-Tech (ab S18, `SPEC.md` §7.9.3):** Alles hängt an der Capability `multitech` und am Treiberstatus aus `system.hello`
   (`bindWorkspace` reicht `drivers` + `driverStatus` als `WorkspaceConnection.drivers` durch; `driverStatusesOf` erzeugt für ältere
   Daemons Status `ready` aus `drivers`).
   - `Workspace.inspectTechs(node)`: `alternateTechs` des Knotens und seiner Vorfahren desselben Techs, nur bereite Treiber, nie der
@@ -1648,7 +1648,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
     - Tokenizer-Typ `namespace` für `attr.`.
   - Tests gegen `fakeDaemon.multiTechTree()` (UIA-Fenster mit `alternateTechs`, gestitchter CDP-Teil, ungestitchter MSAA-Teil) und
     einen tech-bewussten `fakeSelectors`.
-- **Test action (ab S23, SPEC-PHASE4 §11):** `ActionSandbox` (`src/actions`, React-frei) hält Formular und Lauf
+- **Test action (ab S23, `SPEC.md` §7.9.4):** `ActionSandbox` (`src/actions`, React-frei) hält Formular und Lauf
   (`idle`/`running`/`done`/`failed`/`cancelled`) und bekommt vom Workspace nur `request`, die Policy (`hello.actionPolicy` über
   `WorkspaceConnection.actionPolicy`), „Pick aktiv?“ und das Ziel (`Workspace.actionTarget`: Editor-Text oder Baum-Auswahl). Details in
   §15.7; Ansicht `ActionPanel.tsx` unter dem `SelectorPanel` (nur mit Capability `actions`), Texte/Hinweise in `actionText.ts`.
@@ -1680,7 +1680,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   `notifications/cancelled`) wird durchgereicht.
 - **`DaemonGateway`**: eine Verbindung, lazy beim ersten Aufruf (mit Autostart), Zugriff serialisiert; `ConnectAsync` samt
   `system.hello` per `WaitAsync` am Token (ein spät fertiger Client wird entsorgt). `DaemonSession.TryReportLoss` markiert den
-  Verlust: Gemeldet wird er den laufenden Aufrufen bzw. dem nächsten (SPEC §7.3), danach verbindet der nächste neu. `Abort()` schließt
+  Verlust: Gemeldet wird er den laufenden Aufrufen bzw. dem nächsten (`SPEC.md` §7.3), danach verbindet der nächste neu. `Abort()` schließt
   die Pipe ohne Gate und bricht ein laufendes Connect über ein eigenes Lifetime-Token ab.
 - **`uix_pick`**: Notifications werden vor `picker.start` abonniert, dann `WhenAny(Ergebnis, Verbindungsende, Timeout)`; bei Timeout
   oder Abbruch genau ein `picker.cancel` (1 s per `WaitAsync`, best effort – sonst beendet spätestens das Schließen der Pipe den
@@ -1774,7 +1774,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 - **Host-Treiber** `uia` (Desktop-Wurzel), **Fremdtreiber** `cdp`/`msaa`/`java` mit virtueller **Treiber-Wurzel**, deren Kinder die
   **Einstiegswurzeln** sind (CDP `#document` pro Seite, Java-Top-Level-Fenster, MSAA `OBJID_CLIENT`). Jede Einstiegswurzel trägt das
   HWND ihres **Andockpunkts** (`INode.NativeWindow`); der Andockpunkt ist das UIA-Element dieses HWND.
-- Einstiegswurzeln erscheinen im Baum (Tech-Badge, Properties), sind in Selektoren aber transparent (SPEC-PHASE3 §4.2) und nicht
+- Einstiegswurzeln erscheinen im Baum (Tech-Badge, Properties), sind in Selektoren aber transparent (`SPEC.md` §5.3.1) und nicht
   adressierbar (§5.1).
 
 ### 14.2 Testtreiber `FakeForeignDriver` (S14)
@@ -1837,7 +1837,7 @@ Eine `WM_NULL`-Probe erkennt den Hänger nicht: Die Fensternachrichten verarbeit
   (`waitForDebuggerOnStart: false`).
 - **Andocken:** Einstiegswurzel = Seite (`#document`, Identität `endpoint/targetId`), `NativeWindow` = äußerstes Fenster des
   Browser-Prozesses über dem Render-Widget (`ChromiumRenderWidget.AttachWindow`), weil Chromium das Render-Widget nicht als UIA-Element
-  zeigt (SPEC-PHASE3 §3.2 Fußnote). Claim `supplement` + Stitching für dieses Fenster, nur mit erreichbarem Endpoint des Prozesses.
+  zeigt (`SPEC.md` §4.2 Fußnote). Claim `supplement` + Stitching für dieses Fenster, nur mit erreichbarem Endpoint des Prozesses.
   `AttachAsync`: `>` = Seiten dieses Fensters, `>>` = Seiten, deren Andockfenster im Fenster-Teilbaum des Hosts liegt.
 - **Snapshot** (`DomSnapshotBuilder.CaptureAsync`): pro Session parallel `DOM.getDocument { depth: -1, pierce: true }` (Baum inkl. offener
   und geschlossener Shadow-Roots und Same-Origin-Frames; User-Agent-Shadow-Roots werden verworfen), `DOMSnapshot.captureSnapshot`
@@ -2012,7 +2012,7 @@ Eine `WM_NULL`-Probe erkennt den Hänger nicht: Die Fensternachrichten verarbeit
 
 ### 14.7 Multi-Tech im Inspector, Generator-Alternative, MCP, Python (S18)
 - **Inspector:** siehe §10.1 „Multi-Tech“. Keine Protokolländerung: „Inspect with …“ nutzt `element.fromPoint { tech }` auf die
-  Elementmitte (das optionale `element.alternatives` aus SPEC-PHASE3 §9 war nicht nötig).
+  Elementmitte (das optionale `element.alternatives` aus `SPEC.md` §6.7.2 war nicht nötig).
 - **CDP-Alternative im Generator** (`SelectorService.TryWebAlternativeAsync`, nur `selector.generate` über RPC, nicht im Picker):
   - Voraussetzungen: UIA-Element mit `fw = "Chrome"`, sichtbares Rechteck und Treiber `cdp` bereit.
   - Ablauf: strenger Hit-Test `cdp` auf die Mitte. Die Kanten müssen auf ≤ 3 px passen, und der generierte CDP-Selektor muss
@@ -2047,7 +2047,7 @@ Hardware-Teile nur gegen eigene Testfenster, mit Idle-Prüfung und Low-Level-Hoo
   „im Hintergrund“). Ausnahme: Nach mehr als `ForegroundLockTimeout` (hier 200 s) ohne Nutzereingabe gelingt es einmal – nicht
   verlässlich. UIA `SetFocus` auf ein Steuerelement setzt aber den **Tastaturfokus innerhalb** des Hintergrundfensters
   (`HasKeyboardFocus` true, `GotFocus` in der App) – reicht für `action.focus` (semantisch), nicht für Hardware-Tastatur.
-  → Die in SPEC-PHASE4 §5.9 vorgesehenen „sauberen Wege“ scheitern im Normalfall. Verlässlich ist nur ein Hardware-Klick (P3).
+  → Die in `SPEC.md` §10.2.9 vorgesehenen „sauberen Wege“ scheitern im Normalfall. Verlässlich ist nur ein Hardware-Klick (P3).
 - **P2 modale Dialoge:**
 
   | Weg | Rückkehr | Zielprozess währenddessen per UIA |
@@ -2191,10 +2191,10 @@ Hardware-Teile nur gegen eigene Testfenster, mit Idle-Prüfung und Low-Level-Hoo
   `IsSelected`) macht nie einen Fehler, sondern `verified: null`; die MSAA-Default-Aktion prüft Objekt und Default-Aktion **vor**
   `DispatchGate.Begin` (fehlt sie → `NotActionable unsupported`, nichts ausgeführt). Test-Daemons in Desktop-Tests ohne
   `Category=Input` laufen mit `--no-hardware` (Hardware nur für `dryRun`-Fälle per `StartWithHardwareAsync`).
-- **Abweichungen von SPEC v0.4 (vom User bestätigt, in SPEC-PHASE4 v0.5 §5.9/§6.1 übernommen):** (1) SPEC §6.1: Meldet UIA beim Dispatch `ElementNotEnabled` bzw.
+- **Abweichungen von SPEC v0.4 (vom User bestätigt, in SPEC-PHASE4 v0.5 §5.9/§6.1 übernommen):** (1) `SPEC.md` §8.1.1: Meldet UIA beim Dispatch `ElementNotEnabled` bzw.
   `ElementNotAvailable`, kommt sofort `NotActionable notEnabled` bzw. `ElementStale` – kein erneutes Warten/Auflösen im Ausführer (der
   Waiter hat unmittelbar davor „aktiviert“/„vorhanden“ festgestellt; ein Retry nach begonnenem Dispatch widerspräche Invariante 17).
-  (2) SPEC §5.9 „Vordergrund vor dem Klick“: Für Zeigeraktionen ersetzt der Hit-Test (Wurzelfenster unter dem Punkt gehört dem
+  (2) `SPEC.md` §10.2.9 „Vordergrund vor dem Klick“: Für Zeigeraktionen ersetzt der Hit-Test (Wurzelfenster unter dem Punkt gehört dem
   Zielprozess, UIA-Hit-Test trifft das Element) die Vordergrundprüfung – ein Klick darf ein Hintergrundfenster treffen (er holt es nach
   vorn, P3); nur Tastatur-Batches verlangen den Zielprozess im Vordergrund.
 - **TestApps:** WPF und WinForms mit `--actions [--action-log PATH]` (eigenes Fenster, das Hauptfenster bleibt unverändert), WPF
@@ -2280,7 +2280,7 @@ Hardware-Teile nur gegen eigene Testfenster, mit Idle-Prüfung und Low-Level-Hoo
   MSAA-Lanes und Java) wertet die drei Phasen aus (Vorbereitung ≤ 5 s, Rückkehr ≤ 1 s, Verifikation ≤ 2 s). Kehrt ein MSAA-Aufruf zu
   spät zurück, gibt `WorkerDispatcher.AbandonWorkerOn(thread)` den Lane-Worker auf; ein frischer STA-Worker bedient die Lane weiter
   (Elemente über den Strukturpfad), der alte entsorgt seinen Kontext nach der Rückkehr auf dem eigenen Thread (Invariante 15). Mehr
-  als `MaxAbandonedWorkers` hängende Worker → `Timeout`. SPEC-PHASE4 §6.3 („Lane bleibt belegt“) ist entsprechend angepasst.
+  als `MaxAbandonedWorkers` hängende Worker → `Timeout`. `SPEC.md` §8.3.1 („Lane bleibt belegt“) ist entsprechend angepasst.
 - **Java – Zustand** (`JavaActionableDriver`): `ReadActionFactsAsync` auf dem Aufruf-Thread (Rolle, englische Zustände, Rechteck, erster
   nicht leerer Aktionsname, Text-/Selection-Interface). `visible` = `showing` + Rechteck, `enabled`, `editable` = Text-Interface +
   `editable`, `sensitive` = `password-text`. D2: `java.doAction` ist `SemanticMayBlock` → `auto` mit erlaubter Hardware klickt per
@@ -2342,7 +2342,7 @@ Hardware-Teile nur gegen eigene Testfenster, mit Idle-Prüfung und Low-Level-Hoo
   als `JsonElement`) und `ActionError` (`ActionErrorData`, sobald `reason` vorhanden ist); dafür liest der Client-`JsonRpc`
   (`ClientRpc.GetErrorDetailsDataType`) Fehlerdaten als `JsonElement` statt als `CommonErrorData`.
 - **CLI** (`Uix.Cli/Commands/ActionCommands.cs`): sechs Befehle mit gemeinsamen Optionen (`--timeout`, `--mode`, `--dry-run`,
-  `--json`, `--pipe`) und den Aliassen aus SPEC-PHASE4 §8. Verbindung immer mit `autoStart: false` (E2): ohne Daemon Exit 1 mit dem
+  `--json`, `--pipe`) und den Aliassen aus `SPEC.md` §7.6.3. Verbindung immer mit `autoStart: false` (E2): ohne Daemon Exit 1 mit dem
   Startbefehl, gegen einen Read-only-Daemon Exit 4 (`ActionsDisabled`). `--text-stdin` liest UTF-8 ohne BOM-Zwang und entfernt genau
   einen abschließenden Zeilenumbruch; lokale Fehler (`CliInputException`) nennen nie den Text. Exit-Codes nach §8, `dryRun` mit
   `policy` → 4. `CliOutput.ErrorName` kennt die Phase-4-Codes über `ProtocolMethods.ErrorCodes`.
@@ -2430,7 +2430,7 @@ MTA-Thread-Queue und eigener `UIA3Automation`):
 - **Befund mit Folge (Nachschärfung von D4, keine Grundsatzänderung):** Win32-Controls über UIAs MSAA-Proxy (WinForms-`ListBox`,
   Hinzufügen/Entfernen/Umbenennen) lösen **weder Struktur- noch `Name`-Events** aus (nur `BoundingRectangle` eines Labels). Beobachtete
   UIA-Knoten mit Framework `Win32` oder `WinForm` werden deshalb wie Fremdtreiber per Polling-Diff (1 Hz) verglichen; für andere
-  Frameworks (WPF, XAML/DirectUI, Chromium, …) gelten die Events (SPEC-PHASE5 §3.2).
+  Frameworks (WPF, XAML/DirectUI, Chromium, …) gelten die Events (`SPEC.md` §12.2).
 
 **P-O1 – `Windows.Media.Ocr` über eigene WinRT-ABI-Interop ohne Windows-SDK-TFM** (`net10.0-windows`, CsWin32 mit
 `allowMarshaling: false` für `RoInitialize`, `RoGetActivationFactory`, `WindowsCreateString`/`WindowsGetStringRawBuffer`/
@@ -2554,7 +2554,7 @@ P/Invokes und FlaUI 5 im Scratchpad, gegen das Aktionsfenster der WPF-TestApp; d
   = Prozess des Top-Level-Fensters des Hosts, `ReceivesEvents` = Hit-Test im Host-Fenster) und `OcrActionTargetControl` in
   `WindowsActionExecutors`. `DaemonHostOptions.OcrOptions` (sonst `config.json` `drivers.ocr`, Warnungen ins Log). Keine neue
   Capability: `ocr` erscheint als Treiber in `driverStatus` (`ready` mit Sprache, `unavailable` mit Grund, `disabled`).
-  `ActionPolicy.KnownTechs` += `ocr`, `ProtectedProcesses.Guarded` += `mstsc.exe`, `msrdc.exe`, `vmconnect.exe` (SPEC-PHASE4 §3.5).
+  `ActionPolicy.KnownTechs` += `ocr`, `ProtectedProcesses.Guarded` += `mstsc.exe`, `msrdc.exe`, `vmconnect.exe` (`SPEC.md` §11.5).
 - **Inspector:** „Inspect with ocr“ für jeden UIA-Knoten unterhalb des Desktops mit Rechteck, wenn `ocr` bereit ist
   (`Workspace.inspectTechs`); Tooltip in `KNOWN_TECHS`.
 - **TestApp:** WinForms `--ocr [--ocr-scale F] [--click-log PFAD] [--title T]` (`OcrForm`): Panel `OcrCanvas` zeichnet bekannte Wörter
@@ -2571,7 +2571,7 @@ P/Invokes und FlaUI 5 im Scratchpad, gegen das Aktionsfenster der WPF-TestApp; d
   Probe-Fehler ließen den Status auf „nicht geprüft“ → jeder Fehler wird zum Grund. (5) Beim Beenden liefen eingereihte Jobs noch →
   `ObjectDisposedException`. (6) Der Host-Bereich enthielt den unsichtbaren Resize-Rand des Fensters (Pixel der Fenster dahinter) →
   `WindowProbe.VisibleWindowRect` (`DWMWA_EXTENDED_FRAME_BOUNDS`). Bewusst offen: Die Identität rundet auf 4 px, „veraltet“ erst ab
-  > 3 px (SPEC §4.3) – ein Wort, das über eine 4-px-Grenze zittert, bekommt eine neue `elementId`, die alte bleibt auflösbar.
+  > 3 px (`SPEC.md` §8.5.3) – ein Wort, das über eine 4-px-Grenze zittert, bekommt eine neue `elementId`, die alte bleibt auflösbar.
 - **Tests:** `Uix.Driver.Ocr.Tests`: `WinRtInterfaceContractTests` (IIDs, Slots, Enum-Werte und Default-Interfaces gegen
   `WinMetadata`, UUID v5 inkl. `IVectorView<String>`), `WinRtOcrEngineTests` (echte Engine, Rechtecke, 200 Läufe ohne Leck, zu großes
   Bild), `OcrDriverTests` (Fake-Engine, die Wörter als eindeutige Farben im Bild findet – Kacheln/Vergrößerung laufen echt),
@@ -2601,7 +2601,7 @@ P/Invokes und FlaUI 5 im Scratchpad, gegen das Aktionsfenster der WPF-TestApp; d
   `label[for]` bzw. umschließendem `label`, der Text einer `textarea` nie als Name oder Label (er ist ihr Wert); Offscreen-Teilbäume ohne
   `includeOffscreen` gar nicht. MSAA, Java und OCR laufen über den Standardweg `IInspectionDriver.GetSubtreeAsync` =
   `InspectionSnapshots.WalkAsync` (`GetChildrenAsync` rekursiv, verschwundene Kinder übersprungen, Zeitüberschreitung → unvollständig)
-  – er liest **nie** Werte; `InspectedNode.IsSensitive` (MSAA `STATE_SYSTEM_PROTECTED`, Java `password-text`, SPEC-PHASE4 §3.6) ergibt
+  – er liest **nie** Werte; `InspectedNode.IsSensitive` (MSAA `STATE_SYSTEM_PROTECTED`, Java `password-text`, `SPEC.md` §11.6) ergibt
   den Zustand `password`. Obergrenzen 20000 Rohknoten (UIA/CDP) bzw. 5000 (Standardweg), dann `PartialResult`.
 - **Router:** `RoutedElementService.CaptureSnapshotAsync` liest die Wurzel über ihren Treiber, hängt unter jedem Host-Element mit eigenem
   Fenster die gestitchten Fremdwurzeln an (`StitchedRootsAsync`, wie `tree.children`; Fehler eines Teils → `PartialResult` mit dem
@@ -2834,7 +2834,7 @@ Tab-Zuordnung), AK-W4 präzisiert.
 - **Router:** `WebInspectionDriver` (Daemon) = `supplement` + Stitching, `CanClaimPrimary` false; `s_stitchOrder = java, cdp, web`
   und `s_stitchedUnless { web → cdp }`: hat `cdp` ein Fenster gestitcht, bleibt `web` nur in `alternateTechs` (Unit-Test
   `Web_is_only_stitched_where_cdp_stitched_nothing…`). Die Generator-Alternative versucht `cdp`, dann `web`.
-- **Abweichungen von SPEC-PHASE6 (vom User bestätigt und in SPEC-PHASE6 §5.3/§12 nachgezogen, 2026-12-08):** (1) §12 nennt `web` in `ActionPolicy.techs` für S28; umgesetzt ist
+- **Abweichungen von SPEC-PHASE6 (vom User bestätigt und in `SPEC.md` §8.6.3.3/§6.7.4 nachgezogen, 2026-12-08):** (1) SPEC-PHASE6 §12 (jetzt `SPEC.md` §6.7.4) nannte `web` in `ActionPolicy.techs` für S28; umgesetzt ist
   es noch nicht (`ActionPolicy.KnownTechs` ohne `web`, Ziele im `web`-Inhalt → `techNotAllowed`), weil es ohne die Pflicht für
   `allowedOrigins` und ohne `act.*` (beides S29a) nur eine Lücke im Default wäre. (2) Tabs ohne Site-Freigabe bzw. nicht skriptbare
   Seiten erscheinen als Einstiegswurzel ohne Kinder; den Grund nennt der Hinweis `PartialResult` („no site access granted …“), nicht
@@ -2998,7 +2998,7 @@ Tab-Zuordnung), AK-W4 präzisiert.
   `Com/ISapGuiApi` (ROT-Suche, `Get`/`Invoke`/`Put`/`Release` auf undurchsichtigen `SapRef`s, `SapValue`), `Com/NativeSapGuiApi`
   (rohe Vtbl-Aufrufe `IDispatch::GetIDsOfNames`/`Invoke`, DISPID-Cache pro `(Type, Member)`, `ComVariant`, ROT per
   `EnumRunning` + Anzeigename ohne führendes `!`, ohne Groß-/Kleinschreibung), `Com/SapMembers` (Lese-Allowlist `Read`, Aktions-Katalog
-  `Action` für S30b, Verbotsliste `Forbidden` nach SPEC-PHASE6 §11.1 plus `UnlockSessionUI` und `Record*`). `SapCall` ist der einzige
+  `Action` für S30b, Verbotsliste `Forbidden` nach `SPEC.md` §8.7.1 plus `UnlockSessionUI` und `Record*`). `SapCall` ist der einzige
   Weg zu `ISapGuiApi`: lesend nur Member aus `Read`, `Act`/`Put` nur mit einem gültigen `SapActionGrant` (interner Konstruktor, in S30a
   ungenutzt) und Membern aus `Action`; jede COM-Referenz eines Aufrufs wird am Ende auf der Lane freigegeben (außer `Keep`).
 - **Threading:** `WorkerPool<SapContext>` mit einer STA-Lane pro SAP-Prozess (max. 8, ≤ 2 hängende Worker, Idle-Cleanup 60 s), der
@@ -3055,7 +3055,7 @@ Tab-Zuordnung), AK-W4 präzisiert.
 
 ### 17.6 Umsetzung S30b (SAP-Aktionen hinter dem Guard, Phase-6-Abschluss)
 - **Policy/Guard (`Uix.Daemon/Actions`):** `sap` in `ActionPolicy.KnownTechs` (Default „alle Treiber“ enthält es), `saplogon.exe`/
-  `saplgpad.exe`/`sapgui.exe` in `ProtectedProcesses.Guarded` (SPEC-PHASE4 §3.5 nachgezogen, Contract-Test vergleicht beide), Policy-Objekt
+  `saplgpad.exe`/`sapgui.exe` in `ProtectedProcesses.Guarded` (`SPEC.md` §11.5 nachgezogen, Contract-Test vergleicht beide), Policy-Objekt
   `actions.sap { allowOkCode }` (`ActionPolicy.AllowSapOkCode`, unbekannte Keys → Startfehler, `DescribeScope` nennt das Flag). Guard
   Schritt 7: `ActionTargetState.IsCommandField` (neu in `Uix.Core`, treiberneutral) + `type`/`sendKeys` ohne Flag →
   `ActionDenied okCodeNotAllowed` (auch im `dryRun`, Meldung ohne Text); für `sap` ohne Flag außerdem nur eine Taste pro `sendKeys`
@@ -3071,7 +3071,7 @@ Tab-Zuordnung), AK-W4 präzisiert.
   Ergebnis unverifiziert; `SapCall.EnsureCanAct` prüft Abbruch und Grant **vor** `Begin`. Grid-Zeilen/-Zellen (ohne eigenes Rechteck im
   Scripting-API) nehmen für „sichtbar“ das Rechteck des Grids, `OwnBounds = false` schließt Hardware aus. `SapHandle.WindowObject` liefert `wnd[n]` eines Elements.
 - **`Actions/SapActionableDriver`:** `StateFor(SapActionFacts, ActionRequest)` (rein, unit-getestet) wählt die Methode nach Rolle
-  (Tabelle SPEC-PHASE6 §11.8: `sap.press/select/setSelected/setFocus/setText/setKey/setCurrentCell/selectRows/sendVKey`),
+  (Tabelle `SPEC.md` §8.7.8: `sap.press/select/setSelected/setFocus/setText/setKey/setCurrentCell/selectRows/sendVKey`),
   `SemanticMayBlock = false` (ein Roundtrip verzögert nur die Rückkehr), `CanScrollIntoView = false`, Hardware nur für click/type/sendKeys
   (wenn die Policy sie erlaubt). `SapVirtualKeys`: Enter = 0, F1–F12 = 1–12, Shift = +12, Ctrl = +24, Ctrl+Shift = +36; sonst kein
   semantischer Weg. **Entscheidung:** Da `wnd[n]` in Selektoren transparent ist, geht `sendKeys` auf jedem SAP-Element an dessen Fenster

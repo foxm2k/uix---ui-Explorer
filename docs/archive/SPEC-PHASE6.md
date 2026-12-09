@@ -1,4 +1,7 @@
 # SPEC – Uix Phase 6 (Browser-Extension `web::` und SAP GUI Scripting `sap::`)
+
+> **Archiviert – konsolidiert in [`SPEC.md`](../../SPEC.md)** (v1.0, S31, 2026-12-09). Dieses Dokument bleibt unverändert als historischer Stand erhalten; maßgeblich ist allein `SPEC.md`. Die Abschnittsnummern hier sind die alten – `SPEC.md` Anhang A nennt zu jedem Abschnitt den neuen Ort.
+
 Status: v0.5 · 2026-12-09 · Planung mit dem User abgestimmt (Entscheidungen E1–E12, §17), Probes P-W1…P-W5 ausgewertet
 (`docs/ARCHITECTURE.md` §17.1: Frame-Verknüpfung per `postMessage`, Tab-Zuordnung über Render-Widgets, AK-W4 präzisiert), S28 umgesetzt
 (ARCHITECTURE §17.2), S29a/S29b umgesetzt (§17.3/§17.4), P-S1 ausgewertet (§17.1), S30a (SAP lesend) und S30b (SAP-Aktionen) umgesetzt (§17.5/§17.6) · verbindlich für Phase 6, ergänzt `SPEC.md` und `docs/SPEC-PHASE2.md` …
