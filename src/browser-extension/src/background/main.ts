@@ -23,6 +23,12 @@ const factory: TransportFactory = __UIX_TEST__ ? testTransport : nativeTransport
 
 const inbox = new FrameTokenInbox();
 
+/** Full product version (e.g. 1.0.0-rc.1): the manifest's `version` is numeric only, `version_name` carries the SemVer. */
+function fullVersion(): string {
+  const manifest = chrome.runtime.getManifest();
+  return manifest.version_name ?? manifest.version;
+}
+
 // Parameters are checked by `rpc.checkParams` before a handler runs.
 const handlers: Handlers = {
   'tabs.list': () => tabsList(chromeApi),
@@ -54,7 +60,7 @@ async function hello(): Promise<ExtHello> {
   const chromium = /Chrom(?:e|ium)\/([\d.]+)/.exec(agent);
   return {
     bridgeVersion: BRIDGE_VERSION,
-    extensionVersion: chrome.runtime.getManifest().version,
+    extensionVersion: fullVersion(),
     profileId: await profileId(),
     browserName: edge ? 'edge' : 'chromium',
     browserVersion: edge?.[1] ?? chromium?.[1] ?? '',
@@ -119,7 +125,7 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse: (s
   sendResponse({
     state: connection.daemonConnected ? 'connected' : connection.connected ? 'waitingForDaemon' : 'disconnected',
     detail: connection.error,
-    version: chrome.runtime.getManifest().version,
+    version: fullVersion(),
   });
   return false;
 });

@@ -75,8 +75,11 @@ public sealed class WorkerPoolTests
         using var release = new ManualResetEventSlim();
         using var pool = Pool();
         var lane = WorkerLane.ForProcess(100);
+        // Warm-up: the worker thread exists, so the stuck job starts long before its deadline even under parallel test load
+        // (with a cold lane and 50 ms the deadline sometimes passed before the job ran – then nothing was abandoned).
+        await pool.InvokeAsync(lane, _ => 0);
         await Assert.ThrowsAsync<TimeoutException>(() =>
-            pool.InvokeAsync(lane, _ => release.Wait(TimeSpan.FromSeconds(30)), TimeSpan.FromMilliseconds(50)));
+            pool.InvokeAsync(lane, _ => release.Wait(TimeSpan.FromSeconds(30)), TimeSpan.FromMilliseconds(300)));
         Assert.Equal(1, pool.AbandonedWorkers);
         Assert.True(pool.IsUnresponsive(lane));
 

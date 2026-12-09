@@ -1,6 +1,6 @@
 # Architektur – Uix
-Status: v2.4 · 2026-12-08 · Phase 2, 3, 4 (S19–S23) und 5 (S24–S27) automatisiert umgesetzt, offen ist der gesammelte manuelle
-Endtest (Phase 1–5); Phase 6 läuft (S28, S29a und S29b umgesetzt, S30 offen) · ergänzt `SPEC.md`, `docs/archive/SPEC-PHASE2.md` … `docs/archive/SPEC-PHASE6.md`
+Status: v2.5 · 2026-12-09 · Phase 1–6 automatisiert umgesetzt, S31 (Release `1.0.0-rc.1`) abgeschlossen; offen ist der manuelle
+Gesamt-Endtest gegen das Release-Paket · ergänzt `SPEC.md` v1.0 (die konsolidierte Spezifikation; die Teil-Spezifikationen liegen in `docs/archive/`)
 (das *Was*) um das *Wie*
 
 ## 1. Überblick
@@ -580,6 +580,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
 | ✅ | **S29b `web::`-Integration** | Snapshot/Set-of-Mark (`WebDriver.GetSnapshotAsync`, nie Werte, Shadow-Inhalt auch für CDP), Recorder (`web::`-Selektor, Geheimfeld-Prüfung über `web`), Inspector (Badge, Hinweise, `SyntheticEvents`), Popup-Status (`host.daemonClosed`), CLI (`--pipe` für validate/generate, Techs in `uix status`), Python, MCP-Baseline | Fake-Extension (`WebSnapshotDaemonTests`, `WebRecorderDaemonTests`), Vitest, Edge **ohne** Debug-Port mit `uix.exe`/Python/`uix mcp` (`WebSnapshotDesktopTests`); AK-W7 |
 | ✅ | **S30a SAP lesend** | `Uix.Driver.Sap` (`ISapGuiApi` mit rohem `IDispatch` und DISPID-Cache, ROT, `WorkerPool<SapContext>` mit STA-Lane pro SAP-Prozess, `WM_NULL` + `Busy` vor jedem Aufruf), Lese-Allowlist + Verbotsliste, Vokabular, Identität mit Bildschirm, Tabellen/Grids ohne Scrollen, Passwort nie gelesen, Generator, Snapshot, Diagnosen ohne COM; `SapInspectionDriver` (Claim `supplement` ohne Stitching), Inspector-Badge/-Hinweis; Test-COM-App `Uix.TestApp.Sap`; Probe P-S1 vorab | `FakeSapGuiApi` (Zähler: 0 COM-Aufrufe ohne `sap::`), Router-Tests, Test-COM-App über die ROT (prozessübergreifend, Hänger, Busy, Kalibrierung), `uix.exe` mit `UIX_SAP_TEST_ROT`; AK-S1…S3 |
 | ✅ | **S30b SAP-Aktionen & Abschluss** | Aktionen hinter dem Guard (`sap` in `ActionPolicy.techs`, `guarded` `saplogon.exe`/`saplgpad.exe`, `actions.sap.allowOkCode`, `ActionDenied okCodeNotAllowed`), `SapActionGrant`, 1 s → `dispatched` + `TargetBusy`, Passwort-Redaction; Python/MCP-Prüfung, manueller Prüfplan, Phase-6-Abschluss | `FakeSapGuiApi`, Test-COM-App mit Action-Log; AK-S4, AK-S5 |
+| ✅ | **S31 Release 1.0 (Abschluss)** | `SPEC.md` v1.0 (verlustfrei konsolidiert, Teil-Specs nach `docs/archive/`, Anhang A alt → neu), `README.md` (Englisch), `LICENSE` (MIT), `THIRD-PARTY-NOTICES.md` (`tools/third_party.py`), `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`; Version `1.0.0-rc.1` zentral (`tools/version.ps1`); `tools/package.ps1` + `tools/smoke-release.ps1` → `artifacts/release/`; CI- und Release-Workflow | Smoke-Tests gegen die gepackten Artefakte, CI-Befehle lokal, Link-Prüfung, Review-Agent |
 
 ### Plan Phase 2 (Stand 2026-11-29)
 - **Was:** `docs/archive/SPEC-PHASE2.md` (verbindlich). Reihenfolge S10 → S11 → S12a → S12b → S13; das Python-Paket kommt zuletzt, damit die
@@ -621,6 +622,67 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
   unverändert. Registry nur über `uix ext install` (HKCU), Tests im App-Hive (`RegLoadAppKey`), echte HKCU-Schreibvorgänge nur opt-in
   (`UIX_TEST_REGISTRY=1`). Test-Browser ist Playwright-Chromium (Skip ohne). Neue Dev-Abhängigkeit nur `@types/chrome` (MIT). SAP
   clean-room ohne SAP-Binaries, nur explizit, `guarded`.
+
+### Übergabe (Stand nach S31 · Release 1.0.0-rc.1 · 2026-12-09)
+- **Stand:** S31 ist fertig und in zwei Commits übergeben: S31a (Spezifikation und Open-Source-Doku) und S31b (Versionierung,
+  Packaging, CI). Es gibt keine neue Funktion und keine Protokoll- oder MCP-Änderung (`protocolVersion` 1, `tools/list` byte-gleich zu
+  `*.phase5.json`). **Phase 1–6 sind damit automatisiert abgeschlossen.** Offen ist nur noch der manuelle Gesamt-Endtest gegen
+  `artifacts/release/` (`docs/manual-tests.md`, Abschnitt „Release-Endtest“). Danach folgt der Tag `v1.0.0` (bzw. erst `1.0.0-rc.2`).
+- **Spezifikation:**
+  - `SPEC.md` v1.0 entstand per Skript aus `SPEC.md` v0.8 und `docs/archive/SPEC-PHASE2..6.md`, Abschnitt für Abschnitt wörtlich. Abschnittsverweise
+    wurden automatisch umnummeriert, mehrdeutige „SPEC §x“ in ARCHITECTURE/manual-tests von Hand.
+  - Neu geschrieben sind nur die Übersichten (§1.3, §2.1, §4.6, §5.15, §6.5/§6.6, §7.6.1, §7.8, §7.9, §8.1, §11.10, §16.8, §17.5, §18.7,
+    §19, §20.1) und Anhang A/B.
+  - Geprüft: Jede Textzeile der Vorgänger steht (bis auf die Verweisnummern) im Ergebnis.
+  - Die meistzitierten Nummern blieben stabil (§3, §5.1–§5.6, §6.1–§6.4, §7.1–§7.3).
+  - Code-Kommentare zitieren weiter `SPEC-PHASEn §x`: Das meint die unveränderte Archivdatei, Anhang A nennt den neuen Ort.
+    Ausnahme: Der Contract-Test `ActionPolicyTests.Protected_process_lists_match_the_specification` liest jetzt `SPEC.md` §11.5.
+- **Version:**
+  - Einzige Quelle ist `<Version>` in `Directory.Build.props`. `tools/version.ps1 -Check|-Set` spiegelt sie nach `pyproject.toml` und
+    `uix.__version__` (PEP 440 `1.0.0rc1`, daher heißen Wheel und sdist `uix_client-1.0.0rc1-…`), nach beide `package.json` samt Lockfile
+    und ins Extension-Manifest (`version` `1.0.0` + `version_name`, erzeugt von `scripts/manifest.mjs`).
+  - Die Extension meldet `version_name` in `ext.hello` und zeigt ihn im Popup.
+- **Packaging:**
+  - `tools/package.ps1` publiziert `uix`, `Uix.Inspector` und `Uix.NativeHost` als Release, framework-abhängig und `win-x64`, in einen
+    Ordner (`-SelfContained` optional) mit `-p:SkipMcpMirror=true`; `artifacts/mcp` bleibt unberührt.
+  - Der Inspector bekommt `wwwroot/` beim Publish über das neue Target `PublishInspectorWeb`.
+  - Ins Paket kommen außerdem `extension/` (Prod-Bundle), `LICENSE`, die Notices und die README, ohne `.pdb`/`.xml`. Daneben entstehen
+    das Extension-Zip, Wheel und sdist (gebaut aus einer Kopie von `python/`, `python/LICENSE` ist eine Kopie von `LICENSE`) und
+    `SHA256SUMS.txt`.
+  - `tools/smoke-release.ps1` prüft die gepackten Artefakte in einem Temp-Ordner:
+    - `--version`/`--help`/`status` auf privater Pipe;
+    - Native Host verweigert fremde Origins;
+    - `uix ext install/status/uninstall` im App-Hive, findet den Host im Release-Ordner;
+    - Inspector-Assets;
+    - Manifeste ohne Test-/WebSocket-Code;
+    - Wheel in frischem venv.
+  - `uix ext install` nennt jetzt den mitgelieferten `extension/`-Ordner, falls vorhanden.
+- **CI:**
+  - `ci.yml` läuft auf `windows-latest`: Release-Build, `SchemaExport --check`, Versions- und Lizenzprüfung, Web/Extension, Python sowie
+    .NET ohne `Category=Desktop|Input|Registry`. Dafür trägt `RegistryOptInTests` jetzt den Trait `Category=Registry`.
+  - Danach Packaging mit Smoke-Tests und Upload.
+  - `release.yml` (Tags `v*`) ruft `ci.yml` auf, prüft „Tag = Version“ und die Prüfsummen und legt mit `GITHUB_TOKEN` ein
+    **Entwurfs**-Release an.
+  - Alle CI-Befehle liefen lokal; der .NET-Lauf war 4× in Folge grün mit 1870 Tests.
+  - Dabei fielen drei lastabhängige Tests auf und sind jetzt ohne Wanduhr-Rennen:
+    - `HardwareExecutorTests.A_window_that_comes_to_the_front_*` zählt Abfragen statt 30 ms.
+    - `WorkerPoolTests.Stuck_worker_*` hat eine Warm-up-Lane und 300 ms.
+    - `OcrPipelineTests.Jobs_queued_before_the_shutdown_*` nutzt ein Start-Signal und wartet auf den begonnenen Shutdown.
+  - `WebViewBridgeHostTests.A_new_connect_replaces_the_old_session` scheiterte einmal unter Volllast (`connectFailed`) und lief
+    danach stabil; bei Wiederholung den Connect-Timeout des Tests prüfen.
+- **Review (Sub-Agent):** 3 mittlere und 11 kleine Befunde, alle behoben:
+  - §1.3 widersprach der Roadmap;
+  - eine verdrehte Bereichsangabe;
+  - `version.ps1 -Set` scheiterte an alten Extension-Manifesten (jetzt `-SkipBuildOutputs`);
+  - `-OutDir` nur noch `artifacts/release` oder Temp;
+  - Source-Maps des Inspectors aus dem Paket entfernt;
+  - schneller Tag-Check vor dem CI-Lauf in `release.yml`;
+  - Doku-Details (Node ≥ 22.12, Chromium nur mit `--browser`, Python-Picker).
+  Verlustfreiheit per Zeilenvergleich und 94 Verweise per Skript bestätigt, keine Lecks in Paket oder Workflows.
+- **Offen:**
+  - manueller Endtest (inkl. Screenshots für die README-Platzhalter);
+  - danach `CHANGELOG.md` „Unreleased“ füllen, `tools/version.ps1 -Set 1.0.0`, Tag `v1.0.0` und das Entwurfs-Release veröffentlichen;
+  - Veröffentlichung in Registries (PyPI, Web Store) ist bewusst nicht Teil von 1.0.
 
 ### Übergabe (Test-Härtung vor dem Endtest · 2026-12-09)
 - **Stand:** Härtungsrunde ohne neue Funktionen und ohne Änderung an `SPEC.md`/Protokoll. Alle vier Punkte erledigt; Budgets und

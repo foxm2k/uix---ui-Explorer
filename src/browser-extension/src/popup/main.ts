@@ -27,7 +27,7 @@ async function refresh(): Promise<void> {
         : status.state === 'waitingForDaemon'
           ? 'Connection: native host running, no Uix daemon'
           : `Connection: not connected${status.detail ? ` (${status.detail})` : ''} – run "uix ext install"`;
-  byId('version').textContent = `Version ${chrome.runtime.getManifest().version}`;
+  byId('version').textContent = `Version ${chrome.runtime.getManifest().version_name ?? chrome.runtime.getManifest().version}`;
   const origin = await activeOrigin();
   const all = await chrome.permissions.contains({ origins: ['<all_urls>'] });
   const site = origin !== undefined && (await chrome.permissions.contains({ origins: [origin] }));

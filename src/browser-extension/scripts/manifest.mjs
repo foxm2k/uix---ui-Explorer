@@ -26,7 +26,9 @@ export function manifest(variant) {
     manifest_version: 3,
     name: variant === 'test' ? 'Uix Bridge (test build)' : 'Uix Bridge',
     description: 'Lets the local Uix daemon read web pages for UI automation (driver web::). Talks only to the Uix native host.',
-    version: pkg.version,
+    // Chromium wants a purely numeric version; the full SemVer (e.g. 1.0.0-rc.1) goes into version_name (SPEC §2.1).
+    version: pkg.version.split(/[-+]/)[0],
+    ...(pkg.version.split(/[-+]/)[0] !== pkg.version ? { version_name: pkg.version } : {}),
     minimum_chrome_version: '120',
     key: key.key,
     background: { service_worker: 'background.js', type: 'module' },

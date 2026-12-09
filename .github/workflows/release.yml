@@ -1,0 +1,73 @@
+# Release for Uix (SPEC §2.1): a tag v<version> runs all CI checks, packages the artifacts and creates a DRAFT GitHub release.
+# Nothing is published automatically: a maintainer reviews the draft (after the manual end test) and publishes it by hand.
+# Uses only the built-in GITHUB_TOKEN (write access to releases of this repository), no other secrets.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check-tag:
+    name: Tag matches the product version
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare tag and Directory.Build.props
+        shell: pwsh
+        run: |
+          $version = [regex]::Match((Get-Content Directory.Build.props -Raw), '<Version>([^<]+)</Version>').Groups[1].Value
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME does not match the product version $version (tools/version.ps1 -Set)." }
+
+  ci:
+    name: CI checks and packaging
+    needs: check-tag
+    uses: ./.github/workflows/ci.yml
+
+  draft-release:
+    name: Draft release
+    needs: ci
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write          # create the draft release and upload its assets
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: uix-release
+          path: release
+      - name: Tag matches the product version
+        id: version
+        shell: pwsh
+        run: |
+          $version = [regex]::Match((Get-Content Directory.Build.props -Raw), '<Version>([^<]+)</Version>').Groups[1].Value
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME does not match the product version $version (tools/version.ps1 -Set)." }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "prerelease=$(if ($version.Contains('-')) { 'true' } else { 'false' })" >> $env:GITHUB_OUTPUT
+      - name: Verify checksums
+        shell: pwsh
+        working-directory: release
+        run: |
+          foreach ($line in Get-Content SHA256SUMS.txt) {
+            $hash, $name = $line -split '  ', 2
+            if ((Get-FileHash $name -Algorithm SHA256).Hash.ToLowerInvariant() -ne $hash) { throw "Checksum mismatch: $name" }
+          }
+      - name: Create draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = '${{ steps.version.outputs.version }}'
+          $notes = "Uix $version – draft created by the release workflow. Review it, run the manual end test against these artifacts, then publish.`n`nSee CHANGELOG.md for the changes and SHA256SUMS.txt for the checksums."
+          $flags = @('--draft', '--verify-tag', '--title', "Uix $version", '--notes', $notes)
+          if ('${{ steps.version.outputs.prerelease }}' -eq 'true') { $flags += '--prerelease' }
+          gh release create $env:GITHUB_REF_NAME @flags (Get-ChildItem release -File).FullName

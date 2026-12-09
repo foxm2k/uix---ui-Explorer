@@ -485,7 +485,7 @@ public sealed class HardwareExecutorTests
     public async Task A_window_that_comes_to_the_front_a_little_later_is_not_denied()
     {
         _hardware.ForegroundPid = 1;
-        _hardware.ClickActivatesAfter = TimeSpan.FromMilliseconds(30); // SendInput returns before Windows processed the click
+        _hardware.ClickActivatesAfterReads = 1; // SendInput returns before Windows processed the click: the first check still sees the old window
         var result = await RunAsync(Edit(), new ActionRequest { Kind = ActionKind.Type, Text = "a" });
         Assert.Equal("click", result.Activation);
         Assert.Equal("a", _control.Value);
@@ -606,8 +606,13 @@ public sealed class HardwareExecutorTests
         /// <summary>A real click into the target window brings it to the front.</summary>
         public bool ClickActivates { get; set; }
 
-        /// <summary>The click activates the target, but only after this delay (Windows processes injected input asynchronously).</summary>
-        public TimeSpan? ClickActivatesAfter { get; set; }
+        /// <summary>
+        /// The click activates the target, but only after this many foreground reads (Windows processes injected input
+        /// asynchronously). Counted, not timed: a wall-clock delay raced the executor's settle deadline under parallel test load.
+        /// </summary>
+        public int? ClickActivatesAfterReads { get; set; }
+
+        private int _activationReadsLeft;
 
         public bool UserModifier { get; set; }
 
@@ -627,7 +632,16 @@ public sealed class HardwareExecutorTests
 
         public bool IsDesktopLocked() => Locked;
 
-        public int ForegroundProcessId() => ForegroundPid;
+        public int ForegroundProcessId()
+        {
+            var pid = ForegroundPid;
+            if (_activationReadsLeft > 0 && --_activationReadsLeft == 0)
+            {
+                ForegroundPid = FakeActionPlatform.AppPid;
+            }
+
+            return pid;
+        }
 
         public bool TrySetForeground(long topLevelWindow)
         {
@@ -695,9 +709,9 @@ public sealed class HardwareExecutorTests
                         {
                             ForegroundPid = FakeActionPlatform.AppPid;
                         }
-                        else if (ClickActivatesAfter is { } delay)
+                        else if (ClickActivatesAfterReads is { } reads)
                         {
-                            _ = Task.Delay(delay).ContinueWith(_ => ForegroundPid = FakeActionPlatform.AppPid, TaskScheduler.Default);
+                            _activationReadsLeft = reads;
                         }
                     }
 

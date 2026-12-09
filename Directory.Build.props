@@ -15,7 +15,8 @@
     <!-- Explicit, otherwise nested Directory.Build.props (tests/) would get their own artifacts folder. -->
     <ArtifactsPath>$(MSBuildThisFileDirectory)artifacts</ArtifactsPath>
 
-    <Version>0.1.0</Version>
+    <!-- Single source of the product version (SPEC §2.1); tools/version.ps1 -Check/-Set keeps Python, npm and the extension in step. -->
+    <Version>1.0.0-rc.1</Version>
     <Product>Uix</Product>
     <Company>Uix</Company>
     <Copyright>Uix contributors</Copyright>

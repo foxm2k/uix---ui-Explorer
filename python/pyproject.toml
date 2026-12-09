@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "uix-client"
-version = "0.1.0"
+version = "1.0.0rc1"
 description = "Python client for the Uix daemon (Windows UI Automation explorer and selector engine)"
 readme = "README.md"
 requires-python = ">=3.11"

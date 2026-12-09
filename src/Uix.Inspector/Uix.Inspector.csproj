@@ -55,4 +55,13 @@
     <RemoveDir Directories="$(OutDir)wwwroot" />
     <Copy SourceFiles="@(InspectorWebFile)" DestinationFiles="@(InspectorWebFile->'$(OutDir)wwwroot\%(RecursiveDir)%(Filename)%(Extension)')" />
   </Target>
+
+  <!-- dotnet publish (tools/package.ps1): the frontend belongs next to the published exe as well. -->
+  <Target Name="PublishInspectorWeb" AfterTargets="Publish">
+    <ItemGroup>
+      <InspectorWebPublishFile Include="$(InspectorWebDist)**\*" />
+    </ItemGroup>
+    <RemoveDir Directories="$(PublishDir)wwwroot" />
+    <Copy SourceFiles="@(InspectorWebPublishFile)" DestinationFiles="@(InspectorWebPublishFile->'$(PublishDir)wwwroot\%(RecursiveDir)%(Filename)%(Extension)')" />
+  </Target>
 </Project>

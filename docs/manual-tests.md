@@ -13,6 +13,31 @@ Apps der Testmatrix). Alles, was sich automatisieren ließ, ist in Unit-, Contra
 - Monitore / DPI:
 - Build / Commit:
 
+## Release-Endtest 1.0.0-rc.1 (S31, gegen `artifacts/release/`)
+Der Gesamt-Endtest läuft gegen das gepackte Release, nicht gegen `artifacts\bin`. Danach folgt der Tag `v1.0.0`; Befunde gehen
+in `CHANGELOG.md` „Unreleased“.
+
+Vorbereitung:
+- `pwsh tools/package.ps1` erzeugt die Artefakte und führt die Smoke-Tests aus (Ende: „All smoke checks passed“).
+- `uix-1.0.0-rc.1-win-x64.zip` nach z. B. `C:\Tools\uix` entpacken; im Text unten steht `uix` dann für `C:\Tools\uix\uix.exe`,
+  `Inspector` für `C:\Tools\uix\Uix.Inspector.exe`.
+- Vorher laufende Daemons beenden: `artifacts\bin\Uix.Cli\debug\uix.exe stop`. Ein Daemon aus `artifacts\mcp` gehört zur
+  MCP-Sitzung und wird beim Stoppen neu gestartet.
+- Die TestApps kommen weiter aus dem Build (`artifacts\bin\Uix.TestApp.*`).
+
+- [ ] R-01 `SHA256SUMS.txt` mit `Get-FileHash` gegen die Zips/Wheel prüfen → alle Hashes gleich
+- [ ] R-02 Im Explorer „Eigenschaften“ von `uix.exe`/`Uix.Inspector.exe` → Produktversion `1.0.0-rc.1+<commit>`, Copyright „Uix contributors“
+- [ ] R-03 `uix --version`, `uix status` (ohne Daemon: „not running“), `uix tree --depth 1` (startet den Daemon aus dem Release-Ordner) → `uix status` zeigt Version `1.0.0-rc.1` und Treiber
+- [ ] R-04 `Inspector` aus dem Release-Ordner → verbindet sich mit dem laufenden bzw. startet `uix.exe` daneben; Oberfläche vollständig (kein leeres Fenster = `wwwroot` vorhanden); Pick, Baum, Editor wie im Schnelldurchlauf Phase 1
+- [ ] R-05 Ohne installierte .NET 10 Desktop Runtime (z. B. frische VM): framework-abhängiges Paket meldet die fehlende Runtime verständlich; ein mit `pwsh tools/package.ps1 -SelfContained` (auf dem Entwicklungsrechner) gebautes Paket läuft dort ohne Runtime
+- [ ] R-06 `uix ext install` (echtes HKCU, bewusst) → Ausgabe nennt `C:\Tools\uix\extension`; Extension aus diesem Ordner in Edge laden (Entwicklermodus) → Popup zeigt „Version 1.0.0-rc.1“, nach Freigabe einer Seite `uix ext status` mit verbundener Sitzung; danach `uix ext uninstall`
+- [ ] R-07 `uix-extension-1.0.0-rc.1.zip` entpacken und laden → identisch zu R-06 (gleiche ID `ojlnpanoofjepfhkkehjgkmfeggbnkbn`)
+- [ ] R-08 Python: frisches venv, `pip install uix_client-1.0.0rc1-py3-none-any.whl`, `UIX_EXE=C:\Tools\uix\uix.exe`, Beispiel aus `README.md` gegen die WPF-TestApp → Treffer, Screenshot geschrieben
+- [ ] R-09 Claude Code mit `.mcp.json` auf `C:\Tools\uix\uix.exe mcp` → 14 Tools, `uix_tree_roots` zeigt die Treiberzeile
+- [ ] R-10 `README.md` im Paket lesen: Quickstarts funktionieren wie beschrieben (Pfade, Befehle); fehlende Screenshots für die README aufnehmen (`docs/images/`)
+- [ ] R-11 Danach die Schnelldurchläufe Phase 1–6 unten mit dem Release-`uix`/`Inspector` (Aktionen: `uix daemon --allow-actions …` aus dem Release-Ordner)
+- [ ] R-12 GitHub (nach dem Push): CI-Lauf grün, Artefakt `uix-release` lädt herunter; ein Test-Tag auf einem Fork erzeugt nur ein **Entwurfs**-Release
+
 ## Schnelldurchlauf Phase 1 (≈ 10 min)
 Für einen ersten Gesamteindruck; die Einträge unten sind die vollständige Checkliste.
 Vorbereitung: `dotnet build Uix.slnx`, `uix stop`, beide TestApps starten, dann `Inspector` (startet den Daemon selbst).

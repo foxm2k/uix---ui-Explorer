@@ -36,7 +36,9 @@ internal static class ExtCommand
                 Console.Out.WriteLine($"  {browser.Name}: HKCU\\{browser.RegistryPath}\\{Protocol.Bridge.BridgeInfo.HostName}");
             }
 
-            Console.Out.WriteLine("Load the extension (artifacts/browser-extension/prod) and grant it site access in its popup.");
+            // Release package: the production bundle sits in extension/ next to uix.exe; in a source build under artifacts/.
+            var bundled = Path.Combine(AppContext.BaseDirectory, "extension");
+            Console.Out.WriteLine($"Load the extension ({(File.Exists(Path.Combine(bundled, "manifest.json")) ? bundled : "artifacts/browser-extension/prod")}) and grant it site access in its popup.");
             return 0;
         }));
 

@@ -137,12 +137,29 @@ public sealed class OcrPipelineTests
     {
         var worker = new OcrWorker(name: "Uix.Ocr.Test");
         using var release = new ManualResetEventSlim();
+        using var started = new ManualResetEventSlim();
         var ran = 0;
-        var first = worker.RunAsync(_ => release.Wait(TimeSpan.FromSeconds(5)), TimeSpan.FromSeconds(10), Ct);
-        await Task.Delay(50, Ct);
+        var first = worker.RunAsync(_ =>
+        {
+            started.Set();
+            return release.Wait(TimeSpan.FromSeconds(5));
+        }, TimeSpan.FromSeconds(10), Ct);
+        // Wait for the first job to run (a fixed delay raced the worker's thread start under parallel test load).
+        Assert.True(started.Wait(TimeSpan.FromSeconds(5), Ct));
         var queued = worker.RunAsync(_ => Interlocked.Increment(ref ran), TimeSpan.FromSeconds(10), Ct);
         var dispose = Task.Run(worker.Dispose, Ct);
-        await Task.Delay(50, Ct);
+        // Release the first job only once the shutdown has begun (new jobs are refused right away), not after a fixed delay.
+        var probes = new List<Task<int>>();
+        for (var deadline = DateTime.UtcNow.AddSeconds(5); DateTime.UtcNow < deadline; await Task.Delay(5, Ct))
+        {
+            probes.Add(worker.RunAsync(_ => 0, TimeSpan.FromSeconds(10), Ct));
+            if (probes[^1].IsFaulted)
+            {
+                break;
+            }
+        }
+
+        Assert.True(probes[^1].IsFaulted, "the shutdown must have begun");
         release.Set();
         await dispose;
         Assert.True(await first);

@@ -10,6 +10,8 @@ namespace Uix.NativeHost.Tests;
 /// <c>uix.bridge</c>), deleted in <c>finally</c>; orphans of aborted earlier runs are removed at the start. Everything else about
 /// <c>uix ext</c> is tested in a private app hive (<see cref="ProcessTests"/>).
 /// </summary>
+// Excluded from CI explicitly (--filter-not-trait "Category=Registry"); it also skips itself without UIX_TEST_REGISTRY=1.
+[Trait("Category", "Registry")]
 public sealed partial class RegistryOptInTests
 {
     private const string Hosts = @"Software\Chromium\NativeMessagingHosts";

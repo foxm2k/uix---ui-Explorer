@@ -2,6 +2,8 @@
 bin/
 obj/
 artifacts/
+# Release artifacts of tools/package.ps1 (already covered by artifacts/, listed explicitly: never commit them)
+artifacts/release/
 TestResults/
 *.user
 *.suo

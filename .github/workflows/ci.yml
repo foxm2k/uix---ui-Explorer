@@ -1,0 +1,145 @@
+# CI for Uix (SPEC §17.5). Windows only: the product is Windows-only and the build needs the Windows desktop SDK.
+# No secrets are used; the workflow only reads the repository.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:          # release.yml runs the same checks before it packages
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "true"
+  NUGET_PACKAGES: ${{ github.workspace }}\.nuget\packages
+  PYTHONUTF8: "1"
+
+jobs:
+  build-test:
+    name: Build and test
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.NUGET_PACKAGES }}
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Packages.props', '**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            src/inspector-web/package-lock.json
+            src/browser-extension/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: python/pyproject.toml
+
+      - name: Python tools
+        # setuptools: the Python tests build a wheel offline (--no-build-isolation); pytest: tests of the opt-in plugin.
+        run: python -m pip install --disable-pip-version-check ruff==0.12.12 build setuptools pytest
+
+      # ---------------------------------------------------------------- web frontends
+      - name: npm ci
+        run: |
+          npm --prefix src/inspector-web ci --no-audit --no-fund
+          npm --prefix src/browser-extension ci --no-audit --no-fund
+      - name: Inspector web – lint, test, build
+        run: |
+          npm --prefix src/inspector-web run lint
+          npm --prefix src/inspector-web run test
+          npm --prefix src/inspector-web run build
+      - name: Browser extension – lint, test, build
+        run: |
+          npm --prefix src/browser-extension run lint
+          npm --prefix src/browser-extension run test
+          npm --prefix src/browser-extension run build:all
+
+      # ---------------------------------------------------------------- .NET build and generated code
+      - name: Build (Release, warnings are errors)
+        run: dotnet build Uix.slnx -c Release -p:TreatWarningsAsErrors=true -p:SkipMcpMirror=true
+      - name: Generated protocol types are current
+        run: dotnet run --project tools/SchemaExport -c Release --no-build -- --check
+      - name: One product version everywhere
+        shell: pwsh
+        run: ./tools/version.ps1 -Check
+      - name: Dependency licenses and THIRD-PARTY-NOTICES.md
+        run: python tools/third_party.py --check
+
+      # ---------------------------------------------------------------- Python client
+      - name: Python – ruff and unit tests
+        working-directory: python
+        run: |
+          ruff check src tests
+          ruff format --check src tests
+          python -m unittest discover -s tests -t .
+
+      # ---------------------------------------------------------------- .NET unit and contract tests
+      # Excluded on purpose:
+      #   Category=Desktop  needs an unlocked interactive desktop (test apps, UI Automation, real browsers); hosted runners
+      #                     run as a service without one. Run locally before a PR (CONTRIBUTING.md).
+      #   Category=Input    injects real mouse/keyboard input (opt-in UIX_TEST_INPUT=1 on a developer machine only).
+      #   Category=Registry writes the real HKCU (opt-in UIX_TEST_REGISTRY=1 only).
+      - name: .NET unit and contract tests
+        run: >-
+          dotnet test --solution Uix.slnx -c Release --no-build
+          --filter-not-trait "Category=Desktop"
+          --filter-not-trait "Category=Input"
+          --filter-not-trait "Category=Registry"
+
+  package:
+    name: Package and smoke-test
+    needs: build-test
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.NUGET_PACKAGES }}
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Packages.props', '**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            src/inspector-web/package-lock.json
+            src/browser-extension/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Python build tool
+        run: python -m pip install --disable-pip-version-check build
+      - name: npm ci
+        run: |
+          npm --prefix src/inspector-web ci --no-audit --no-fund
+          npm --prefix src/browser-extension ci --no-audit --no-fund
+      - name: Package and smoke-test (artifacts/release)
+        shell: pwsh
+        run: ./tools/package.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uix-release
+          path: artifacts/release/
+          if-no-files-found: error
+          retention-days: 14

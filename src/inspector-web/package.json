@@ -1,7 +1,7 @@
 {
   "name": "uix-inspector-web",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0-rc.1",
   "type": "module",
   "engines": {
     "node": ">=22.12.0"
