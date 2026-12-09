@@ -22,13 +22,32 @@ public sealed class UiaSnapshotDesktopTests : IDisposable
     [Fact]
     public async Task Pruned_capture_compacts_to_the_same_snapshot_as_the_complete_read()
     {
+        // The reads happen one after the other and the snapshot shows live state: when another window takes the foreground in between,
+        // "focused" is gone in the later one. The comparison only counts if the complete reads around the pruned one agree.
+        const int Attempts = 5;
         var window = await FindTestAppWindowAsync();
-        var complete = await _driver.GetSnapshotAsync(window.NativeElement, includeOffscreen: true, cancellationToken: Ct);
-        var pruned = await _driver.GetSnapshotAsync(window.NativeElement, includeOffscreen: false, cancellationToken: Ct);
+        var before = await CompleteAsync();
+        for (var attempt = 1; ; attempt++)
+        {
+            var pruned = await _driver.GetSnapshotAsync(window.NativeElement, includeOffscreen: false, cancellationToken: Ct);
+            var after = await CompleteAsync();
+            Assert.False(pruned.Incomplete);
+            if (before == after)
+            {
+                Assert.Equal(before, Render(pruned.Root));
+                return;
+            }
 
-        Assert.False(complete.Incomplete);
-        Assert.False(pruned.Incomplete);
-        Assert.Equal(Render(complete.Root), Render(pruned.Root));
+            Assert.True(attempt < Attempts, $"The TestApp window changed during each of {Attempts} attempts.");
+            before = after;
+        }
+
+        async Task<string> CompleteAsync()
+        {
+            var complete = await _driver.GetSnapshotAsync(window.NativeElement, includeOffscreen: true, cancellationToken: Ct);
+            Assert.False(complete.Incomplete);
+            return Render(complete.Root);
+        }
     }
 
     [Fact]
