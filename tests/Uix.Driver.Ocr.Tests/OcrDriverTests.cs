@@ -263,7 +263,8 @@ public sealed class OcrDriverTests
     [Fact]
     public async Task The_engine_runs_on_one_worker_and_a_hung_run_times_out()
     {
-        using var h = new OcrHarness(new OcrOptions { RunTimeout = TimeSpan.FromMilliseconds(300) });
+        // Long enough for the normal runs on a saturated machine; failing fast below means clearly less than this limit.
+        using var h = new OcrHarness(new OcrOptions { RunTimeout = TimeSpan.FromSeconds(2) });
         h.Screen.Line(140, 160, "Rechnung");
         await MatchAsync(h, "window >> ocr::word");
         var worker = h.Engine.WorkerThread;
@@ -282,7 +283,7 @@ public sealed class OcrDriverTests
         h.Screen.Line(140, 300, "Neu");
         var started = DateTime.UtcNow;
         await Assert.ThrowsAsync<TimeoutException>(() => h.Driver.FromPointAsync(150, 165, Ct));
-        Assert.True(DateTime.UtcNow - started < TimeSpan.FromMilliseconds(250));
+        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(1));
         gate.Set();
     }
 

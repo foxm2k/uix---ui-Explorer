@@ -96,6 +96,8 @@ jobs:
       #                     run as a service without one. Run locally before a PR (CONTRIBUTING.md).
       #   Category=Input    injects real mouse/keyboard input (opt-in UIX_TEST_INPUT=1 on a developer machine only).
       #   Category=Registry writes the real HKCU (opt-in UIX_TEST_REGISTRY=1 only).
+      # One test module at a time: many tests simulate hangs with limits of 150-500 ms, and parallel modules starve each other on the
+      # few cores of a hosted runner.
       - name: .NET unit and contract tests
         run: >-
           dotnet test --solution Uix.slnx -c Release --no-build
@@ -103,6 +105,7 @@ jobs:
           --filter-not-trait "Category=Input"
           --filter-not-trait "Category=Registry"
           --filter-not-trait "Category=Performance"
+          --max-parallel-test-modules 1
 
       # The wall-clock budgets of the specification, unchanged, but without other test modules competing for the few cores of a
       # hosted runner. Exit code 8 = module without such tests.

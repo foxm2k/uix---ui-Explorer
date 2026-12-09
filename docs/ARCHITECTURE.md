@@ -673,7 +673,7 @@ gesammelt und erst am Ende von Phase 1 vom User durchlaufen.
     wartet jetzt 5 s (Produktwert unverändert).
   - Erste Läufe auf GitHub: Das neuere SDK (10.0.405 per `rollForward`) meldete zwei ungenutzte `using`s, danach rissen zwei
     Zeitbudgets auf dem Hosted Runner, weil mehrere Testmodule gleichzeitig liefen. Die fünf reinen Laufzeit-Budgets tragen jetzt
-    `Category=Performance` und laufen in der CI seriell in einem eigenen Schritt, mit unveränderten Budgets.
+    `Category=Performance` und laufen in der CI in einem eigenen Schritt, mit unveränderten Budgets. Auch der Unit-Schritt führt die Testmodule dort nacheinander aus.
   - Dabei gefunden: ein echter Fehler im Nachrichtenweg (seit S1). StreamJsonRpc las Parameter aus einem schon zurückgegebenen Puffer,
     unter Last also auch aus einer anderen Nachricht. Behoben in `UixWire` (`OwnedBufferFormatter`), Regressionstest
     `WireBufferLifetimeTests`; 240 Stressläufe von `Uix.Driver.Sap.Tests` danach ohne Fehler (vorher 1 von 120).
